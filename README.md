@@ -8,6 +8,15 @@
   <a href="CONTRIBUTING.md">Contribute</a>
 </div>
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/dark.png">
+  <img src="docs/light.png" alt="Bytween Send screen with a file drop target and two nearby example devices">
+</picture>
+
+[Latest builds](https://github.com/AppsForMac/Bytween/actions/workflows/native.yml) · [Glacier Blue](docs/light.png) · [Lavender](docs/dark.png) · [Phone](docs/mobile.png) · [TV](docs/tv.png)
+
+*App previews use sample devices. The TV screenshot is from an emulator.*
+
 ## First transfer
 
 1. Open Bytween on both devices on the same Wi-Fi, Ethernet network or local hotspot.

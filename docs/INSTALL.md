@@ -1,0 +1,81 @@
+# Install Bytween
+
+Start at [Releases](https://github.com/AppsForMac/Bytween/releases/latest). Download the package for each device and the matching `SHA256SUMS.txt`. Source archives are for building the app. Use the same release on both devices.
+
+## Check your download
+
+Run the appropriate command in the download directory and compare the full result with the line for your file. Change the filename if you chose another package.
+
+```sh
+# macOS
+shasum -a 256 Bytween-1.0.0-macOS.dmg
+# Linux
+sha256sum Bytween-1.0.0-Linux-amd64.deb
+```
+
+```powershell
+Get-FileHash .\Bytween-1.0.0-Windows-x64-Setup.exe -Algorithm SHA256
+```
+
+A matching hash detects a changed download. It cannot authenticate the publisher if someone has replaced both files. This community release lacks Apple notarization and a Windows publisher signature. Follow your organization's software policy. Stop if the checksum differs or a security product reports a threat.
+
+## Android phone or tablet
+
+1. Download **Android-and-TV.apk** on a device running Android 7 or newer. The single package contains ARMv7, ARM64 and x86-64 builds.
+2. Open the APK in your file manager. If your device permits installation from this source, approve it for this installation only. Select **Install**. Remove that permission after installation.
+3. Open Bytween. Grant local network access where prompted. Camera access is only needed to scan a QR. Notifications help track active transfers.
+4. Select a completed batch in **Transfers → Export files** and choose a folder in the system picker. Keep a separate copy before uninstalling or clearing app data.
+
+## Android TV, Google TV and compatible Fire TV devices
+
+1. Use the same signed APK. Copy it to a USB drive or download it using a trusted file manager on the TV. Check that the TV supports Android APKs and Android 7 or later. This release does not run on webOS, Tizen, tvOS or non-Android Fire TV systems.
+2. Open the APK using the TV file manager, allow the installer temporarily if permitted, install and launch **Bytween** from Apps. Disable the installer permission afterward.
+3. Navigate with the directional pad, OK and Back. Enable **Receive** in Settings. Send from the other device, check the sender and file list on the TV and choose **Accept**.
+4. In **Transfers**, use **Export files**. Android 10+ exports files under `Download/Bytween/<batch>`. Older TVs use app-specific Downloads storage which may disappear on uninstall. The TV export copies files and their parent paths. Standalone empty directories remain in the original inbox.
+5. If the TV lacks a file picker, use **From inbox** to forward a received batch. Otherwise choose local files as on a phone. A video transfers as a file. Use your own player after export.
+
+For an installation error, check free storage, OS version, APK support and package signature. An existing development build may use another key. Export your files before removing it.
+
+## macOS
+
+Open the **macOS.dmg** on macOS 12 or later, drag **Bytween** to Applications and open it from there. If Gatekeeper cannot verify the developer, review the source and hash first. On a Mac where local policy permits, use the app-specific **Open Anyway** entry in System Settings → Privacy & Security. Leave system-wide protection enabled. Allow Local Network when prompted. Use **Transfers → Show files** to find a received batch.
+
+## Windows
+
+Close running copies. Open **Windows-x64-Setup.exe** on Windows 10 or 11 x64. Setup requires an administrator to install into Program Files and configure inbound firewall rules on private/domain networks. The optional public-network component is off by default. Leave it off on shared Wi-Fi. When publisher verification is required, ask your administrator to build and sign the [source](BUILD.md). Start Bytween from the Start menu. Right-click a file in Explorer and use **Send to → Send with Bytween** to prepare a draft. **Show files** opens a completed batch.
+
+## Linux
+
+Use an x86-64 graphical desktop with a running Secret Service keyring. The package is built on Ubuntu 24.04. On a compatible Debian-based desktop, run:
+
+```sh
+sudo apt install ./Bytween-1.0.0-Linux-amd64.deb
+bytween
+```
+
+For the portable build, keep the extracted directory together. Start it as your regular desktop user.
+
+```sh
+tar -xzf Bytween-1.0.0-Linux-x86_64.tar.gz
+./Bytween/Bytween
+```
+
+The archive needs GTK 3, libsecret, EGL/GLES and a compatible C++ runtime. Unlock your keyring before launch. Avahi helps nearby discovery. On older distributions, [build locally](BUILD.md). Select **Show files** to open the saved folder.
+
+## iPhone and iPad
+
+The release ZIP runs in Xcode's **iOS Simulator** on a compatible Mac. It cannot be installed on an iPhone or iPad. Unzip it, boot a compatible simulator in Xcode and drag `Runner.app` onto it. To run on a physical iOS 15+ device, follow [signing and build steps](BUILD.md#ios). There is no App Store or TestFlight distribution in this release.
+
+Allow Local Network, keep Bytween in the foreground and open completed files in **Files → On My iPhone/iPad → Bytween → Received**. A Share Sheet selection creates a draft. Open Bytween to review and send it.
+
+## Pair and verify
+
+Start with a small folder containing two files in different subdirectories. Open both apps on the same trusted network. Enable receiving. Pick the destination, compare the pairing code directly or use a fresh QR, then send and explicitly accept. Confirm the names, folder structure and file contents before removing any originals.
+
+- **No device appears**. Check local network permissions and guest network isolation. Try Add device with the address and port displayed on the receiver. A VPN or a separate VLAN may prevent direct connections.
+- **Connection refused**. Check Receive is on and the receiver is awake. The usual listener is TCP 47437. UDP 5353 and 47438 support discovery. If the port is occupied, check the actual address shown. Never forward these ports from the internet.
+- **Request expired**. Start a new offer with both screens awake. On a phone sending to a computer, use My QR → Show receive QR on the computer and scan it from the phone.
+- **Interrupted**. Leave the source in place, check destination space, reconnect and resume. A picker permission or QR may need renewing. A changed device code requires a fresh identity check.
+- **Changing installations**. First export all wanted files and verify those copies. A different app ID or signing key can create a separate installation with its own inbox and identity. Pair again. The app does not import other installations' private keys or erase their files.
+
+[Back to the project](../README.md) · [Report a security concern](../SECURITY.md)
