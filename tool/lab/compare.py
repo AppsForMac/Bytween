@@ -244,7 +244,8 @@ def compare(profile, count, size):
 
 for directory in ('tx', 'rx', *(t for t in TOOLS if t not in BT)):
     Path(directory).mkdir()
-sp.run(endpoint('tx', 'ssh', '-F', 'ssh.conf', IP, 'true'), check=True, timeout=10)
+if not os.getenv('BYTWEEN_STORE'):
+    sp.run(endpoint('tx', 'ssh', '-F', 'ssh.conf', IP, 'true'), check=True, timeout=10)
 observer = sp.Popen(endpoint('rx', PEER, 'observe'), stdout=sp.PIPE, text=True)
 check(observer.stdout.readline().strip() == 'Listening', 'Discovery observer failed')
 sp.run(endpoint('tx', PEER, 'announce'), check=True, timeout=10)

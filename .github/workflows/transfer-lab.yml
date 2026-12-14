@@ -16,7 +16,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     env:
-      STORAGE_TEST: ${{ inputs.storage || github.ref == 'refs/heads/perf/storage' }}
+      STORAGE_TEST: ${{ inputs.storage || (github.event_name == 'push' && github.ref == 'refs/heads/perf/storage') }}
     steps:
       - uses: actions/checkout@v6
         with:

@@ -31,6 +31,12 @@ for side in tx rx; do
   sudo ip -n bt-$side route show table all
 done
 
+# The storage comparison uses no SSH tools or SSH credentials.
+if [[ -n "${BYTWEEN_STORE:-}" ]]; then
+  python3 -u "$base/tool/lab/compare.py" "$base/build/lab"
+  exit 0
+fi
+
 # Temporary keys and a pinned host, reachable only over the test cable.
 ssh-keygen -q -t ed25519 -N '' -f host
 ssh-keygen -q -t ed25519 -N '' -f client
