@@ -26,16 +26,21 @@ jobs:
         with:
           flutter-version: '3.50.1'
           cache: true
+      - uses: actions/setup-go@v6
+        with:
+          go-version: '1.27.5'
+          cache: false
       - name: Compile the production transfer core
         run: |
           flutter pub get --enforce-lockfile
           mkdir -p build/lab build/baseline/tool/lab
           revision=b7fae77d07f6abfc15bb03fa7e05f5a99407f210
-          if [[ "$STORAGE_TEST" == true ]]; then revision=65d13ea40c430fa4edb064380d23bfaafcd2cba8; fi
+          if [[ "$STORAGE_TEST" == true ]]; then revision=70e99502278acaac4cea327ee31ec8116655b345; fi
           git archive "$revision" lib pubspec.yaml pubspec.lock third_party assets | tar -x -C build/baseline
           cp tool/lab/peer.dart build/baseline/tool/lab/
           (cd build/baseline && flutter pub get --enforce-lockfile && dart compile exe tool/lab/peer.dart -o ../lab/legacy)
-          dart compile exe tool/lab/peer.dart -o build/lab/peer
+          bash tool/build-lanes.sh linux build/lab/lib
+          dart compile exe tool/lab/worker_peer.dart -o build/lab/peer
       - name: Verify the upstream LocalSend CLI and prepare network tools
         run: |
           cd build/lab
@@ -65,10 +70,16 @@ jobs:
               BYTWEEN_STORE=$store bash tool/lab/run.sh
             done | tee build/storage.log
             python3 tool/lab/storage.py < build/storage.log >> "$GITHUB_STEP_SUMMARY"
+            python3 tool/lab/storage.py --jsonl < build/storage.log > build/storage.jsonl
             exit 0
           fi
           bash tool/lab/run.sh | tee build/lab.log
           python3 tool/lab/report.py < build/lab.log >> "$GITHUB_STEP_SUMMARY"
+      - if: inputs.storage
+        uses: actions/upload-artifact@v4
+        with:
+          name: storage-results
+          path: build/storage.jsonl
   boundaries:
     strategy:
       fail-fast: false
