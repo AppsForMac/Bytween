@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:bytween/core/identity.dart';
 import 'package:bytween/core/journal.dart';
+import 'package:bytween/core/lan_beacon.dart';
 import 'package:bytween/core/models.dart';
 import 'package:bytween/core/receiver.dart';
 import 'package:bytween/core/sender.dart';
@@ -12,6 +13,33 @@ const host = '10.71.0.2';
 Future<void> main(List<String> args) async {
   if (Platform.environment['BYTWEEN_LAB'] != 'isolated') {
     throw StateError('Use the isolated CI lab');
+  }
+  if (args.first == 'announce') {
+    final beacon = LanBeacon('a' * 64, () {});
+    await beacon.refresh();
+    beacon.publish('Lab', defaultPort, true);
+    await Future<void>.delayed(const Duration(milliseconds: 300));
+    beacon.dispose();
+    return;
+  }
+  if (args.first == 'observe') {
+    final socket = await RawDatagramSocket.bind(
+      InternetAddress.anyIPv4,
+      LanBeacon.port,
+    );
+    stdout.writeln('Listening');
+    await for (final event in socket.timeout(const Duration(seconds: 8))) {
+      if (event != RawSocketEvent.read) continue;
+      final packet = socket.receive();
+      if (packet == null || packet.data.length <= 4) continue;
+      final hint = LanBeacon.parse(packet.data, packet.address.address);
+      stdout.writeln(
+        'Broadcast discovery: packet received, parsed=${hint != null}',
+      );
+      socket.close();
+      return;
+    }
+    throw StateError('Missing announcement');
   }
   final receive = args.first == 'receive';
   final role = receive ? 'rx' : 'tx';

@@ -17,6 +17,8 @@ for line in sys.stdin:
     key = (row['profile'], row['files'], row['bytes'], row['tool'])
     seconds, after = row['seconds'], row['after_approval']
     if (row['trial'] in groups[key] or row['verified'] is not True
+            or row['layout'] not in ('preserved', 'flat')
+            or (row['layout'] == 'flat' and (row['tool'] != 'LocalSend' or row['files'] == 1))
             or not (0 < seconds < math.inf)
             or (after is None) != (row['tool'] in ('SCP', 'rsync'))
             or (after is not None and not 0 < after <= seconds)):

@@ -107,10 +107,20 @@ def destination(tool):
 
 def verify(tool, expected):
     dest = destination(tool)
-    check(digest_tree(dest) == expected, f'{tool}: file tree or SHA-256 mismatch')
+    actual = digest_tree(dest)
+    layout = 'preserved'
+    if tool == 'LocalSend' and actual != expected and len(expected) > 1:
+        # The v1.19.1 CLI receiver strips directories. Require unique basenames
+        # and an exact mapping of each one to its original file digest.
+        flat = {Path(k).name: v for k, v in expected.items()}
+        check(len(flat) == len(expected) and flat == actual, 'LocalSend: name or SHA-256 mismatch')
+        layout = 'flat'
+    else:
+        check(actual == expected, f'{tool}: file tree or SHA-256 mismatch')
     shutil.rmtree(dest)
     if tool != 'Bytween':
         dest.mkdir()
+    return layout
 
 
 def transfer(tool, path, expected):
@@ -132,8 +142,8 @@ def transfer(tool, path, expected):
         if receiver:
             print(receiver.tail)
         raise RuntimeError(f'{tool}: {proc.stdout[-800:]!r} {proc.stderr[-800:]!r}')
-    verify(tool, expected)
-    return round(end - start, 6), round(end - receiver.approved, 6) if receiver else None
+    layout = verify(tool, expected)
+    return round(end - start, 6), round(end - receiver.approved, 6) if receiver else None, layout
 
 
 def network_checks():
@@ -180,15 +190,20 @@ def compare(profile, count, size):
         json.dumps(expected, sort_keys=True).encode()).hexdigest())
     for i in range(6):
         for tool in TOOLS[i % 4:] + TOOLS[:i % 4]:
-            elapsed, accepted = transfer(tool, path, expected)
+            elapsed, accepted, layout = transfer(tool, path, expected)
             row = dict(profile=profile, files=count, bytes=count * size, trial=i,
-                       tool=tool, seconds=elapsed, after_approval=accepted, verified=True)
+                       tool=tool, seconds=elapsed, after_approval=accepted, verified=True, layout=layout)
             print('SAMPLE', json.dumps(row, separators=(',', ':')))
 
 
 for directory in ('tx', 'rx', 'LocalSend', 'SCP', 'rsync'):
     Path(directory).mkdir()
 sp.run(endpoint('tx', 'ssh', '-F', 'ssh.conf', IP, 'true'), check=True, timeout=10)
+observer = sp.Popen(endpoint('rx', PEER, 'observe'), stdout=sp.PIPE, text=True)
+check(observer.stdout.readline().strip() == 'Listening', 'Discovery observer failed')
+sp.run(endpoint('tx', PEER, 'announce'), check=True, timeout=10)
+print(observer.communicate(timeout=12)[0].strip())
+check(observer.returncode == 0, 'No discovery packet observed')
 receivers = {'Bytween': Receiver(PEER, 'receive')}
 check(receivers['Bytween'].ready.wait(10), receivers['Bytween'].tail)
 receivers['LocalSend'] = Receiver(LS, '--alias', 'Target', '--destination', str(WORK / 'LocalSend'))
