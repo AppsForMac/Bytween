@@ -56,7 +56,7 @@ jobs:
           rsync --version | head -1
           uname -srmo
           lscpu | grep 'Model name'
-      - name: Test separate peers and measure encrypted deliveries
+      - name: Verify recovery and measure encrypted and unencrypted deliveries
         run: |
           set -o pipefail
           bash tool/lab/run.sh | tee build/lab.log

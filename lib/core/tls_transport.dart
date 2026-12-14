@@ -290,9 +290,11 @@ class _TlsSocket extends Stream<Uint8List> implements Socket {
   );
 
   Iterable<Uint8List> _encode(List<int> data) sync* {
-    for (var i = 0; i < data.length; i += _capacity) {
+    // HttpServer may finalize a chunked response after its peer vanished.
+    // Do not re-enter a disposed engine, including after a suspended yield.
+    for (var i = 0; i < data.length && !stopped; i += _capacity) {
       engine.encrypt(data, i, (data.length - i).clamp(0, _capacity));
-      while (true) {
+      while (!stopped) {
         final bytes = engine.drain();
         if (bytes == null) break;
         yield bytes;
