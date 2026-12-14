@@ -112,6 +112,15 @@ def destination(tool):
 
 def verify(tool, expected):
     dest = destination(tool)
+    if os.getenv('LANE_TEST'):
+        # Same completion boundary across workflows, without changing the
+        # reported foreground timer. Excludes directory lookup and hashing.
+        files = [p for p in dest.rglob('*') if p.is_file()]
+        begin = CLOCK()
+        for file in files:
+            with file.open('rb') as received:
+                os.fsync(received.fileno())
+        verify.sync = round(CLOCK()-begin,6)
     if os.getenv('BYTWEEN_STORE'):
         start = CLOCK()
         with (dest / 'blob.bin').open('rb') as received:
@@ -253,6 +262,8 @@ def compare(profile, count, size):
             elapsed, accepted, layout = transfer(tool, path, expected)
             row = dict(profile=profile, files=count, bytes=count * size, trial=i,
                        tool=tool, seconds=elapsed, after_approval=accepted, verified=True, layout=layout)
+            if os.getenv('LANE_TEST'):
+                row['sync']=verify.sync
             print('SAMPLE', json.dumps(row, separators=(',', ':')))
 
 
@@ -302,6 +313,8 @@ if os.getenv('LANE_TEST'):
         for n,size in [(1,128*MIB),(8,65536)]:
             print('PREFLIGHT',name,n,transfer(name,*source(n,size)))
     network_checks()
+    for role in ('old-tx','old-rx'):
+        print('COMPAT',role,transfer(role,*source(1,128*MIB)))
     shape('delay','0ms')
     compare('uncapped',1,128*MIB)
     compare('uncapped',1,512*MIB)

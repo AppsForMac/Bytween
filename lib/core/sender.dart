@@ -210,10 +210,23 @@ class Sender {
       onUpdate();
       if (channels.paused) return;
       ({int port, String ticket, String key})? plainBatch;
-      final offer = reconnect
+      var offer = reconnect
           // A missing checkpoint must not create a new offer automatically.
           ? await channels.request('/v1/status', headers: _credentials(job))
           : await _offer(job, channels, connectedInvite);
+      // A restarted sender can arrive before the previous TCP streams
+      // have drained. Re-read the durable offsets after their owners exit.
+      for (var attempt = 0; offer['activeRanges'] == true; attempt++) {
+        if (channels.cancelling || channels.paused) return;
+        if (attempt >= 32) {
+          throw const TransferException('Receiver is saving a chunk', 409);
+        }
+        await Future<void>.delayed(const Duration(milliseconds: 250));
+        offer = await channels.request(
+          '/v1/status',
+          headers: _credentials(job),
+        );
+      }
       if (channels.cancelling) return;
       job.state = JobState.values.byName(offer['state'] as String);
       final offsets = List<int>.from(offer['offsets'] as List);

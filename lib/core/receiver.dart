@@ -738,6 +738,7 @@ class Receiver {
         ? JobState.cancelled.name
         : job.state.name,
     'keepCompletedOnCancel': true,
+    if (_uploads.containsKey(job.id)) 'activeRanges': true,
     'offsets': job.offsets,
     'maxChunk': maxTransferRange,
     'parallelFiles': true,
