@@ -17,9 +17,19 @@ flutter run -d DEVICE_ID
 
 Use main instead of a tag for contributions. Keep the pinned dependencies and both local plugin overrides in `third_party`. Tests use temporary files and loopback sockets. Performance output is diagnostic and varies by host.
 
+## Parallel range workers on main
+
+The main branch adds an optional Go library on Linux and Android. The release tag above predates this change. For the accelerated build, check out main and use the Go toolchain pinned in [native CI](../.github/workflows/native.yml) and a C compiler. The library only uses the Go standard library. Its [notice](../native/lanes/GO-LICENSE) is bundled with the app. The portable Dart path works without this library. To disable the workers when comparing builds, pass `--dart-define=BYTWEEN_PORTABLE=true`.
+
+```sh
+(cd native/lanes && go vet ./... && go test -race ./...)
+```
+
 ## Android and TV
 
 Install Android Studio, the Android SDK (API 36), platform tools and a compatible JDK. CI uses JDK 21. Install the SDK and NDK components requested by Gradle. Run `flutter doctor --android-licenses` to review the SDK terms.
+
+For accelerated Android and TV builds, run `bash tool/android-lanes.sh` before building the APK on Linux or macOS. Set `ANDROID_NDK_HOME` to your NDK directory. The script generates libraries under `android/app/src/main/jniLibs` for ARMv7, ARM64 and x86-64. Rebuild them after worker changes. The Android TV lab creates a separate disposable test APK in a GitHub runner. Never distribute that APK or use it on a personal device.
 
 ```sh
 flutter build apk --debug
@@ -58,7 +68,7 @@ The script builds the x64 app and packages the full runtime in `build/*Setup.exe
 
 ## Linux
 
-The current main branch can use the distribution's OpenSSL 3 library (`libssl.so.3`) at runtime. Keep your OS security updates current. No OpenSSL headers or extra manual linking are required. If unavailable, Bytween uses Dart TLS. To compare both paths on Linux, run `flutter test` and `flutter test --dart-define=BYTWEEN_DART_TLS=true`. The two OpenSSL-specific tests skip when the library is disabled. See the [transport notes](PROTOCOL.md#encrypted-transport-and-compatibility).
+The packaging script builds the range library into the Linux bundle. The current main branch can use the distribution's OpenSSL 3 library (`libssl.so.3`) at runtime. Keep your OS security updates current. No OpenSSL headers or extra manual linking are required. If unavailable, Bytween uses Dart TLS. To compare both paths on Linux, run `flutter test` and `flutter test --dart-define=BYTWEEN_DART_TLS=true`. The two OpenSSL-specific tests skip when the library is disabled. See the [transport notes](PROTOCOL.md#encrypted-transport-and-compatibility).
 
 Use Ubuntu 24.04 x86-64 or an equivalent desktop environment. Install Flutter and these build dependencies:
 

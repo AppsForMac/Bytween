@@ -1,3 +1,5 @@
+> This report covers the earlier implementation. See the [parallel transfers and TV results](parallel.md) for the current development build.
+
 # Transfer lab · 14 December 2026
 
 **Bytween finished first on both folder tests. croc finished first on all three single-file tests.**

@@ -1,9 +1,6 @@
 name: TV transfer lab
 on:
   workflow_dispatch:
-  push:
-    branches: [perf/parallel-lanes]
-    paths: ['tool/tv_lab/**', '.github/workflows/tv-lab.yml']
 permissions:
   contents: read
 jobs:

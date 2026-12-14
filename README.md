@@ -52,28 +52,41 @@ This repository contains the standalone transfer application. It excludes persis
 
 ## Transfer benchmarks
 
-**Bytween finished first on both folder tests. croc finished first on all three single-file tests.**
+**Bytween led two of seven encrypted Linux tests by time to completion and six of seven when every tool also waited for outstanding file writes.** croc finished first on the other five completion tests. The 32 MiB limited link still favoured croc under both measures. Raw tar over TCP reported completion first in all seven Linux clear-payload comparisons.
 
-This [Linux CI comparison](https://github.com/AppsForMac/Bytween/actions/runs/49241012199) on 14 December 2026 tested [development code](https://github.com/AppsForMac/Bytween/tree/f1c008360bdff5d2e4911182388af51c272d977d) and rebuilt 1.0.0 on the same runner. The 1.0.0 downloads do not include these changes.
+Median delivery time in seconds on GitHub-hosted Linux runners. **Lower is faster.** The first seven rows are encrypted. Previous Bytween is a control. The last two rows compare clear file bytes in the lab only. Bold marks the fastest median in each category.
 
-Median seconds from launch to completion, including setup and automated approval where applicable. **Lower is faster.** The last two columns simulate 100 Mbit/s, 20 ms round trip and 0.1% loss per direction. Both endpoints share one virtual machine. Physical Wi-Fi, mobile devices and graphical apps were outside this test.
+| Seconds ↓ | 128 MiB | 512 MiB | 128 small files | 4 × 64 MiB | Limited 32 MiB | Limited 32 small files | 1 GiB¹ |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Bytween | 0.639 | 2.612 | **0.136** | 1.171 | 3.668 | **0.498** | 4.290 |
+| croc | **0.263** | **0.665** | 0.198 | **0.413** | **3.308** | 0.628 | **1.412** |
+| LocalSend CLI | 3.283 | 5.428 | 2.704 | 3.827 | 5.733 | 3.608 | 9.489 |
+| SCP | 0.613 | 1.513 | 0.327 | 0.897 | 3.513 | 3.573 | 2.874 |
+| rsync | 0.700 | 1.672 | 0.396 | 1.012 | 3.673 | 0.871 | 3.173 |
+| tar over SSH | 0.663 | 1.669 | 0.414 | 1.009 | 3.430 | 0.717 | 3.233 |
+| rclone | 0.783 | 2.247 | 0.621 | 1.050 | 3.800 | 3.015 | 4.516 |
+| Previous Bytween | 0.735 | 2.951 | 0.122 | 1.878 | 3.876 | 0.498 | 4.579 |
+| Bytween clear | 0.719 | 3.008 | 0.229 | 1.239 | 4.374 | 0.550 | 4.893 |
+| tar over TCP | **0.298** | **1.140** | **0.031** | **0.568** | **4.145** | **0.321** | **2.797** |
 
-| Delivery in seconds ↓ | 128 MiB | 512 MiB | 128 × 64 KiB | Limited 32 MiB | Limited 32 × 64 KiB |
-|---|---:|---:|---:|---:|---:|
-| Bytween | 0.709 | 2.892 | **0.102** | 3.850 | **0.466** |
-| Bytween 1.0 | 1.410 | 5.583 | 0.115 | 4.380 | 0.477 |
-| LocalSend CLI | 3.237 | 5.222 | 2.676 | 5.797 | 3.598 |
-| SCP | 0.547 | 1.315 | 0.290 | 3.668 | 3.783 |
-| rsync | 0.637 | 1.391 | 0.366 | 3.469 | 0.840 |
-| tar over SSH | 0.577 | 1.387 | 0.325 | 3.506 | 0.696 |
-| rclone | 0.710 | 2.067 | 0.583 | 3.988 | 3.033 |
-| croc | **0.226** | **0.550** | 0.192 | **3.285** | 0.582 |
+### Android TV emulator
 
-**Large files after approval.** On 128 MiB, Bytween went from 92.6 to **188.7 MiB/s**. LocalSend CLI reached **205.9 MiB/s** on that runner. On 512 MiB, Bytween reached **178.9 MiB/s** against **196.4 MiB/s** for LocalSend CLI. LocalSend CLI spent about 2.62 seconds on setup before approval. Bytween saves progress to disk for recovery. The SSH tools and croc used preconfigured credentials or a transfer code.
+| Seconds ↓ | 128 MiB | 512 MiB | 128 small files | 4 × 64 MiB | Limited 32 MiB | Limited 32 small files | 1 GiB¹ |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Bytween | 0.968 | 2.637 | 1.117 | 1.423 | 4.373 | **0.866** | 5.060 |
+| croc | **0.749** | **2.174** | **0.741** | **1.324** | **3.317** | 3.193 | **4.278** |
+| Bytween clear | 1.422 | 4.485 | 0.916 | 2.126 | 4.724 | 0.866 | 8.525 |
+| tar over TCP | **0.717** | **2.577** | **0.072** | **1.272** | **3.034** | **0.328** | **5.103** |
 
-Five measured runs per cell after one warm-up. All 200 measured copies matched their original SHA-256 hashes. LocalSend CLI saved the files in a single directory. All other workflows preserved the folder tree.
+On TV, Bytween finished the limited 32-file transfer in 0.866 s against 3.193 s for croc. Croc finished first on the other six encrypted tests. Bytween took 7.5% longer on four 64 MiB files and 18.3% longer on 1 GiB. Raw tar over TCP led all seven TV clear-payload tests.
 
-[Complete results and limitations](docs/benchmarks/README.md) · [Storage experiment](docs/benchmarks/storage.md) · [Raw data](docs/benchmarks/comparison.jsonl) · [Original 1.0.0 report](docs/benchmarks/1.0.0.md)
+**How to read these tests.** Small files are 64 KiB each. Limited tests simulate 100 Mbit/s with a 20 ms round trip and 0.1% loss per direction. ¹ Each 1 GiB test ran on a separate host. Both endpoints shared one runner per comparison. We used five timed trials on Linux and three on TV after a warm-up. All 434 timed copies matched the source hashes. LocalSend CLI flattened subfolders on Linux.
+
+The new build cut the four-file Linux time by 38% against the previous build. On 128 small files it took 14 ms longer. On 1 GiB, croc reported completion in 1.412 s against 4.290 s for Bytween. Waiting for pending file writes changed the totals to 6.327 s for croc and 4.290 s for Bytween. Bytween saves progress to disk before confirming receipt.
+
+These are development measurements. The optional workers accelerate direct transfers between compatible Linux and Android builds. The 1.0.0 downloads are unchanged. The app keeps encryption enabled. Physical Wi-Fi and TV hardware remain untested.
+
+[Results, raw data and instructions](docs/benchmarks/parallel.md) · [Linux CI](https://github.com/AppsForMac/Bytween/actions/runs/49253928835) · [TV CI](https://github.com/AppsForMac/Bytween/actions/runs/49260007149) · [Previous comparison](docs/benchmarks/README.md) · [Original 1.0.0 report](docs/benchmarks/1.0.0.md)
 
 ### Shared Wi-Fi
 

@@ -42,6 +42,17 @@ On Linux x86-64, encrypted parallel ranges of 16 MiB or larger can use [early wr
 
 For small files, each receiving connection can overlap up to 16 file writes with a combined pending payload limit of 2 MiB. Completion still follows bundle order and waits for data and journal flushes.
 
+## Optional parallel workers
+
+The design follows [croc’s concurrent writes at explicit offsets](https://github.com/schollz/croc/blob/v11.7.2/src/croc/croc.go#L3889-L3891). Bytween uses its own [worker implementation](../native/lanes/main.go) and protocol. It does not depend on a croc relay or interoperate with croc.
+
+1. Updated Linux and Android builds with a loaded worker library advertise `rangeWorker: 1`. The sender must already have approval. Direct peers use up to four lanes. A single file can be split into ranges and different files can be written concurrently. Reverse connections and peers missing the extension stay on the existing transport.
+2. The pinned HTTPS request to `/v1/worker` carries the existing job credentials, file index, range and ordering mode. The receiver validates the request under its normal file lock. It chooses the file from the accepted manifest. A remote peer cannot name an arbitrary destination.
+3. The receiver returns a temporary TCP port and a fresh random ticket inside the existing HTTPS response headers. The listener accepts a single connection from the same IPv4 address with a five-second connection deadline. Encrypted jobs require TLS 1.3 and the exact device certificate fingerprint before sending the ticket or file data. The receiver checks the ticket before writing. If the separate connection is unavailable, the sender can retry the range over the normal encrypted upload path.
+4. Each worker transfers a bounded byte range in blocks of up to 256 KiB. The receiver waits for its file flush and journal update before returning a final offset in the HTTPS response body. A header alone never confirms delivery. A reconnect checks whether old writes are still finishing before fetching the latest offsets. An incomplete range is retried from the saved position.
+
+The CI-only clear-payload test uses a separate approved plaintext job. Large clear ranges authenticate the bytes with a one-use HMAC-SHA256 key delivered over the encrypted control channel. They offer no confidentiality. The test sender also disables TLS bundling for small clear files. The public app keeps encryption enabled. Do not expose the test harness to a shared network.
+
 ## Data boundaries
 
 The recipient owns a local copy. A sender cannot revoke or delete that copy after delivery. Received files, job records, settings and saved identities remain on the device. Transport encryption does not encrypt exported files at rest. Clearing history is separate from deleting exported files.

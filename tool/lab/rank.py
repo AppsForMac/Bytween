@@ -70,6 +70,23 @@ def main():
                                  r['trial'], r['trial'] == 0, r['seconds'],
                                  round(r['bytes'] / MIB / r['seconds'], 3),
                                  r.get('after_approval'), r.get('sync'), r['layout'], r['verified']])
+    # Keep the previous build as a control. Compare the encrypted and
+    # clear-payload categories separately using unrounded medians.
+    print('### Elapsed time relative to the fastest alternative')
+    print('\nNegative percentages mean Bytween took less time.\n')
+    print('| Workload | Encrypted rank | Best alternative | Difference | Clear vs tar over TCP |')
+    print('|---|---:|---|---:|---:|')
+    others = [n for n in names if n not in ('previous', 'Bytween', 'clear', 'tar-TCP')]
+    for link, count, size, label in SHAPES:
+        times = {n: median(r['seconds'] for i, r in groups[link, count, size, n].items() if i)
+                 for n in names}
+        best = min(others, key=times.get)
+        rank = 1 + sum(times[n] < times['Bytween'] for n in others)
+        encrypted = times['Bytween'] / times[best] - 1
+        clear = times['clear'] / times['tar-TCP'] - 1
+        print(f'| {label} | {rank}/{len(others)+1} | {NAMES[best]} | '
+              f'{encrypted:+.1%} | {clear:+.1%} |')
+    print()
     for mode in (['exit'] if args.tv else ['exit', 'sync', 'accepted']):
         print({'exit': '### Delivery time in seconds', 'sync': '### Delivery plus file sync in seconds',
                'accepted': '### Speed after approval in MiB/s'}[mode])

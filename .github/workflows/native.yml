@@ -15,6 +15,13 @@ jobs:
       - run: dart format --output=none --set-exit-if-changed lib test tool
       - run: flutter analyze
       - run: flutter test
+      - name: Validate archived transfer trials and recompute comparisons
+        run: |
+          python3 tool/lab/rank.py docs/benchmarks/linux-ranges.jsonl
+          python3 tool/lab/rank.py --gib docs/benchmarks/linux-gib.jsonl
+          python3 tool/lab/rank.py --tv docs/benchmarks/tv-ranges.jsonl
+          python3 tool/lab/rank.py --tv --gib docs/benchmarks/tv-gib.jsonl
+          python3 tool/lab/storage.py < docs/benchmarks/worker-storage.jsonl
       - uses: actions/setup-go@v6
         with:
           go-version: '1.27.5'

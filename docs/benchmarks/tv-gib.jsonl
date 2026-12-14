@@ -1,0 +1,16 @@
+{"profile": "uncapped", "files": 1, "bytes": 1073741824, "trial": 0, "tool": "Bytween", "seconds": 5.854876, "verified": true, "layout": "preserved"}
+{"profile": "uncapped", "files": 1, "bytes": 1073741824, "trial": 0, "tool": "croc", "seconds": 5.480739, "verified": true, "layout": "preserved"}
+{"profile": "uncapped", "files": 1, "bytes": 1073741824, "trial": 0, "tool": "clear", "seconds": 8.483355, "verified": true, "layout": "preserved"}
+{"profile": "uncapped", "files": 1, "bytes": 1073741824, "trial": 0, "tool": "tar-TCP", "seconds": 5.229991, "verified": true, "layout": "preserved"}
+{"profile": "uncapped", "files": 1, "bytes": 1073741824, "trial": 1, "tool": "croc", "seconds": 4.291024, "verified": true, "layout": "preserved"}
+{"profile": "uncapped", "files": 1, "bytes": 1073741824, "trial": 1, "tool": "clear", "seconds": 8.387922, "verified": true, "layout": "preserved"}
+{"profile": "uncapped", "files": 1, "bytes": 1073741824, "trial": 1, "tool": "tar-TCP", "seconds": 5.19929, "verified": true, "layout": "preserved"}
+{"profile": "uncapped", "files": 1, "bytes": 1073741824, "trial": 1, "tool": "Bytween", "seconds": 5.100955, "verified": true, "layout": "preserved"}
+{"profile": "uncapped", "files": 1, "bytes": 1073741824, "trial": 2, "tool": "clear", "seconds": 8.580742, "verified": true, "layout": "preserved"}
+{"profile": "uncapped", "files": 1, "bytes": 1073741824, "trial": 2, "tool": "tar-TCP", "seconds": 4.952051, "verified": true, "layout": "preserved"}
+{"profile": "uncapped", "files": 1, "bytes": 1073741824, "trial": 2, "tool": "Bytween", "seconds": 5.059616, "verified": true, "layout": "preserved"}
+{"profile": "uncapped", "files": 1, "bytes": 1073741824, "trial": 2, "tool": "croc", "seconds": 4.252159, "verified": true, "layout": "preserved"}
+{"profile": "uncapped", "files": 1, "bytes": 1073741824, "trial": 3, "tool": "tar-TCP", "seconds": 5.10284, "verified": true, "layout": "preserved"}
+{"profile": "uncapped", "files": 1, "bytes": 1073741824, "trial": 3, "tool": "Bytween", "seconds": 4.89811, "verified": true, "layout": "preserved"}
+{"profile": "uncapped", "files": 1, "bytes": 1073741824, "trial": 3, "tool": "croc", "seconds": 4.277767, "verified": true, "layout": "preserved"}
+{"profile": "uncapped", "files": 1, "bytes": 1073741824, "trial": 3, "tool": "clear", "seconds": 8.524853, "verified": true, "layout": "preserved"}

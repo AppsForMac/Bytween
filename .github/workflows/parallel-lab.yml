@@ -6,9 +6,6 @@ on:
         type: boolean
         description: Run the separate 1 GiB comparison
         default: false
-  push:
-    branches: [perf/parallel-lanes]
-    paths: [tool/lab/compare.py, .github/workflows/parallel-lab.yml]
 permissions:
   contents: read
 jobs:
@@ -16,7 +13,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     env:
-      GIB_TEST: ${{ github.event_name == 'push' || inputs.gib || false }}
+      GIB_TEST: ${{ inputs.gib || false }}
       LANE_TEST: 1
     steps:
       - uses: actions/checkout@v6
@@ -67,7 +64,7 @@ jobs:
           set -o pipefail
           bash tool/lab/run.sh | tee build/lab.log
           grep '^SAMPLE ' build/lab.log | cut -c8- > build/parallel.jsonl
-          python3 tool/lab/rank.py ${{ (github.event_name == 'push' || inputs.gib) && '--gib' || '' }} build/parallel.jsonl >> "$GITHUB_STEP_SUMMARY"
+          python3 tool/lab/rank.py ${{ inputs.gib && '--gib' || '' }} build/parallel.jsonl >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         with:
           name: parallel-results
