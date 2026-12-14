@@ -1,0 +1,49 @@
+name: fileflow
+description: Direct, resumable file sharing over your local network.
+publish_to: none
+version: 1.0.0+1
+
+environment:
+  sdk: ^3.14.0
+
+dependencies:
+  flutter:
+    sdk: flutter
+  basic_utils: ^5.8.2
+  crypto: ^3.0.7
+  dbus: ^0.7.15
+  desktop_drop: ^0.8.4
+  file_selector: ^1.1.0
+  flutter_secure_storage: ^11.2.0
+  image: ^4.13.1
+  material_ui: ^1.11.1
+  mobile_scanner: ^7.5.0
+  nsd: ^5.0.1
+  path: ^1.9.1
+  path_provider: ^2.1.6
+  qr_flutter: ^4.1.0
+  zxing2: ^0.2.4
+  wakelock_plus: ^1.8.0
+  flutter_local_notifications: ^22.3.3
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+
+dependency_overrides:
+  flutter_secure_storage_windows:
+    path: third_party/flutter_secure_storage_windows
+  nsd_windows:
+    path: third_party/nsd_windows
+
+flutter:
+  uses-material-design: true
+  fonts:
+    - family: Geist
+      fonts:
+        - asset: assets/fonts/Geist.ttf
+  assets:
+    - assets/brand/mark.png
+    - assets/fonts/Geist-OFL.txt
+    - assets/brand/tv_banner.png

@@ -1,0 +1,54 @@
+[CmdletBinding()]
+param()
+
+$ErrorActionPreference = 'Stop'
+$bundle = $null
+Push-Location (Split-Path $PSScriptRoot -Parent)
+try {
+    $versionLine = Select-String -Path pubspec.yaml -Pattern '^version:\s*([0-9.]+)\+' |
+        Select-Object -First 1
+    if (-not $versionLine) { throw 'Could not read the app version.' }
+    $version = $versionLine.Matches[0].Groups[1].Value
+
+    $nsis = Get-Command makensis.exe -ErrorAction SilentlyContinue
+    $makensis = if ($nsis) { $nsis.Source } else {
+        Join-Path ${env:ProgramFiles(x86)} 'NSIS\makensis.exe'
+    }
+    if (-not (Test-Path $makensis)) { throw 'Install NSIS 3 with x64 stub support.' }
+
+    flutter build windows --release
+    if ($LASTEXITCODE -ne 0) { throw 'Flutter Windows build failed.' }
+
+    $runner = Resolve-Path 'build\windows\x64\runner\Release'
+    $bundle = Join-Path $PWD "build\installer-bundle-$([guid]::NewGuid().ToString('N'))"
+    New-Item -ItemType Directory -Path $bundle -Force | Out-Null
+    Get-ChildItem -Path $runner -Force |
+        Where-Object { $_.Extension -notin '.pdb', '.lib' } |
+        Copy-Item -Destination $bundle -Recurse -Force
+    if (-not (Get-ChildItem -Path $bundle -Filter 'datadash_open.exe')) {
+        throw 'The installer bundle is missing datadash_open.exe.'
+    }
+
+    $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+    if (Test-Path $vswhere) {
+        $runtime = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -find 'VC\Redist\MSVC\**\x64\Microsoft.VC143.CRT\msvcp140.dll' |
+            Select-Object -First 1
+        if ($runtime) {
+            foreach ($dll in 'msvcp140.dll', 'vcruntime140.dll', 'vcruntime140_1.dll') {
+                Copy-Item (Join-Path (Split-Path $runtime) $dll) $bundle -Force
+            }
+        }
+    }
+
+    $output = Join-Path $PWD "build\Datadash-$version-Windows-x64-Setup.exe"
+    $icon = Join-Path $PWD 'windows\runner\resources\app_icon.ico'
+    $stubArgs = @(); if ($env:NSIS_X86_STUB) { $stubArgs = @('/DX86_STUB') }
+    & $makensis /WX @stubArgs "/DVERSION=$version" "/DBUNDLE=$bundle" "/DAPP_ICON=$icon" "/DOUTPUT=$output" 'tool\fileflow-windows.nsi'
+    if ($LASTEXITCODE -ne 0) { throw 'NSIS installer build failed.' }
+    Write-Output "Installer created at $output"
+} finally {
+    if ($bundle -and (Test-Path -LiteralPath $bundle)) {
+        Remove-Item -LiteralPath $bundle -Recurse -Force
+    }
+    Pop-Location
+}

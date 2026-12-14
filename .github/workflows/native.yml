@@ -1,0 +1,71 @@
+name: Native builds
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.50.1'
+          cache: true
+      - run: flutter pub get --enforce-lockfile
+      - run: dart format --output=none --set-exit-if-changed lib test tool
+      - run: flutter analyze
+      - run: flutter test
+  native:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: linux
+            os: ubuntu-24.04
+            build: bash tool/build-linux.sh
+            files: build/packages/*
+          - target: windows
+            os: windows-latest
+            build: powershell -ExecutionPolicy Bypass -File tool/build-windows.ps1
+            files: build/*Setup.exe
+          - target: macos
+            os: macos-latest
+            build: bash tool/build-macos-dmg.sh build/Datadash-1.0.0-macOS.dmg
+            files: build/*.dmg
+          - target: ios-simulator
+            os: macos-latest
+            build: flutter build ios --simulator --debug
+            files: build/*Simulator.zip
+          - target: android-tv
+            os: ubuntu-24.04
+            build: flutter build apk --debug
+            files: build/app/outputs/flutter-apk/app-debug.apk
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - if: matrix.target == 'linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev libsecret-1-dev libjsoncpp-dev liblzma-dev
+      - if: matrix.target == 'windows'
+        run: choco install nsis -y --no-progress
+      - if: matrix.target == 'android-tv'
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.50.1'
+          cache: true
+      - run: flutter pub get --enforce-lockfile
+      - run: ${{ matrix.build }}
+        env:
+          NSIS_X86_STUB: '1'
+      - if: matrix.target == 'ios-simulator'
+        run: ditto -c -k --sequesterRsrc --keepParent build/ios/iphonesimulator/Runner.app build/Datadash-1.0.0-iOS-Simulator.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: datadash-${{ matrix.target }}
+          path: ${{ matrix.files }}
+          if-no-files-found: error

@@ -1,0 +1,149 @@
+import 'dart:async';
+
+import 'package:flutter/foundation.dart'
+    show LicenseRegistry, LicenseEntryWithLineBreaks;
+import 'package:flutter/services.dart' show rootBundle, LogicalKeyboardKey;
+import 'package:material_ui/material_ui.dart';
+
+import 'app_state.dart';
+import 'tv/tv_platform.dart';
+
+import 'ui/home.dart';
+import 'ui/incoming_requests.dart';
+import 'ui/theme.dart';
+
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  LicenseRegistry.addLicense(() async* {
+    yield LicenseEntryWithLineBreaks(const [
+      'Geist',
+    ], await rootBundle.loadString('assets/fonts/Geist-OFL.txt'));
+  });
+  // Android TV, Google TV and Fire TV get the 10-foot layout.
+  runApp(FileFlowApp(tv: await TvPlatform.isTv()));
+}
+
+class FileFlowApp extends StatefulWidget {
+  const FileFlowApp({super.key, this.tv = false});
+  final bool tv;
+
+  @override
+  State<FileFlowApp> createState() => _FileFlowState();
+}
+
+class _FileFlowState extends State<FileFlowApp> {
+  final _navigator = GlobalKey<NavigatorState>();
+  final _loaded = ValueNotifier<AppState?>(null);
+  late Future<AppState> load = _load();
+
+  Future<AppState> _load() async {
+    final state = await AppState.load();
+    if (widget.tv &&
+        (state.name == 'localhost' || state.name == 'Datadash device')) {
+      final name = await TvPlatform.deviceName();
+      if (name != null && name.trim().isNotEmpty) {
+        await state
+            .updateSettings(deviceName: name.characters.take(24).toString())
+            .catchError((_) {});
+      }
+    }
+    if (mounted) {
+      _loaded.value = state;
+      state.appearance.addListener(_retheme);
+      state.collection.addListener(_retheme);
+      _retheme();
+    }
+    return state;
+  }
+
+  void _retheme() {
+    if (mounted) setState(() {});
+  }
+
+  @override
+  void dispose() {
+    _loaded.value?.appearance.removeListener(_retheme);
+    _loaded.value?.collection.removeListener(_retheme);
+    _loaded.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => MaterialApp(
+    title: 'Datadash',
+    shortcuts: widget.tv
+        ? {
+            ...WidgetsApp.defaultShortcuts,
+            const SingleActivator(LogicalKeyboardKey.select):
+                const ActivateIntent(),
+            const SingleActivator(LogicalKeyboardKey.gameButtonA):
+                const ActivateIntent(),
+          }
+        : null,
+    theme: fileFlowTheme(
+      brightness: Brightness.light,
+      collection: _loaded.value?.collection.value,
+    ),
+    darkTheme: fileFlowTheme(collection: _loaded.value?.collection.value),
+    themeMode: switch (_loaded.value?.appearance.value) {
+      'light' => ThemeMode.light,
+      'dark' => ThemeMode.dark,
+      _ => ThemeMode.system,
+    },
+    debugShowCheckedModeBanner: false,
+    navigatorKey: _navigator,
+    // Incoming requests float above every page, sheet and dialog.
+    builder: (context, child) => ValueListenableBuilder(
+      valueListenable: _loaded,
+      builder: (context, app, _) => IncomingRequestsHost(
+        app: app,
+        tv: widget.tv,
+        navigatorKey: _navigator,
+        child: child ?? const SizedBox.shrink(),
+      ),
+    ),
+    home: FutureBuilder(
+      future: load,
+      builder: (context, snapshot) {
+        if (snapshot.data case final state?) {
+          return Home(state: state, tv: widget.tv);
+        }
+        return Scaffold(
+          body: Center(
+            child: snapshot.hasError
+                ? Padding(
+                    padding: const EdgeInsets.all(24),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const Text(
+                          'Datadash couldn’t open its local storage.',
+                          textAlign: TextAlign.center,
+                        ),
+                        const SizedBox(height: 12),
+                        FilledButton(
+                          onPressed: () => setState(() => load = _load()),
+                          child: const Text('Try again'),
+                        ),
+                      ],
+                    ),
+                  )
+                : const Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      BrandMark(size: 76),
+                      SizedBox(height: 24),
+                      SizedBox(
+                        width: 96,
+                        child: LinearProgressIndicator(
+                          semanticsLabel: 'Opening Datadash',
+                        ),
+                      ),
+                    ],
+                  ),
+          ),
+        );
+      },
+    ),
+  );
+}

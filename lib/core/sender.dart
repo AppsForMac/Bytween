@@ -1,0 +1,1243 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+import 'dart:isolate';
+import 'dart:math';
+import 'dart:typed_data';
+
+import 'package:crypto/crypto.dart' as crypto;
+
+import 'identity.dart';
+import 'journal.dart';
+import 'file_blocks.dart' show fileBlockSize, readFileBlocks;
+import 'models.dart';
+import 'receiver.dart';
+
+const _requestTimeout = Duration(seconds: 55);
+const _probeTimeout = Duration(seconds: 5);
+const _plainParallelLatency = Duration(milliseconds: 50);
+
+typedef SourceLease = ({File file, Future<void> Function()? close});
+
+HttpClient _client({bool secure = true}) =>
+    HttpClient(
+        context: secure ? SecurityContext(withTrustedRoots: false) : null,
+      )
+      ..findProxy = ((_) => 'DIRECT')
+      ..connectionTimeout = const Duration(seconds: 5)
+      ..idleTimeout = const Duration(seconds: 15)
+      ..autoUncompress = false;
+
+Future<Peer> probePeer(String host, int port, {String? pin}) async {
+  if (!isLocal(host) || port < 1 || port > 65535) {
+    throw const TransferException('Enter a local IPv4 address and valid port.');
+  }
+  final client = _client();
+  var identityMismatch = false;
+  client.badCertificateCallback = (certificate, address, _) {
+    if (address != host) return false;
+    identityMismatch = pin != null && digest(certificate.der) != pin;
+    return !identityMismatch;
+  };
+  try {
+    final request = await client
+        .getUrl(
+          Uri(scheme: 'https', host: host, port: port, path: '/v1/device'),
+        )
+        .timeout(_probeTimeout);
+    request.followRedirects = false;
+    final response = await request.close().timeout(_probeTimeout);
+    final cert = response.certificate;
+    final result = await _decode(response);
+    if (cert == null ||
+        result['pin'] != digest(cert.der) ||
+        (pin != null && pin != result['pin'])) {
+      throw const TransferException(
+        'Device identity changed. Verify it again.',
+        403,
+      );
+    }
+    return Peer.fromJson({
+      'name': result['name'],
+      'pin': result['pin'],
+      'host': host,
+      'port': port,
+    });
+  } on Exception catch (error) {
+    if (identityMismatch) {
+      throw const TransferException(
+        'Device identity changed. Verify it again.',
+        403,
+      );
+    }
+    if (error is! SocketException && error is! TimeoutException) rethrow;
+    throw TransferException(
+      'No reply from $host:$port. Check that Receive is on in My QR and that '
+      'the address is right. On Windows, open Settings → Network check.',
+      503,
+    );
+  } finally {
+    client.close(force: true);
+  }
+}
+
+Future<Peer> probeNearbyPeer(Peer primary, Iterable<Peer> alternatives) async {
+  final addresses = {
+    (primary.host, primary.port),
+    for (final peer in alternatives)
+      if (peer.pin == primary.pin) (peer.host, peer.port),
+  }.take(maxDiscoveryAddresses + 1).toList();
+  if (addresses.length == 1) {
+    return probePeer(primary.host, primary.port, pin: primary.pin);
+  }
+
+  final result = Completer<Peer>();
+  var failures = 0;
+  TransferException? identityError;
+  for (final (host, port) in addresses) {
+    unawaited(
+      probePeer(host, port, pin: primary.pin).then<void>(
+        (peer) {
+          if (!result.isCompleted) result.complete(peer);
+        },
+        onError: (Object error, StackTrace stack) {
+          if (error is TransferException && error.status == 403) {
+            identityError = error;
+          }
+          if (++failures == addresses.length && !result.isCompleted) {
+            result.completeError(identityError ?? error, stack);
+          }
+        },
+      ),
+    );
+  }
+  return result.future;
+}
+
+class Sender {
+  Sender(
+    this.journal,
+    this.selfName,
+    this.identity,
+    this.onUpdate, {
+    this.parallelism,
+    this.openSource,
+  });
+
+  final Journal journal;
+  final String Function() selfName;
+  final Identity identity;
+  final void Function() onUpdate;
+  final int? parallelism;
+  final Future<SourceLease> Function(String)? openSource;
+  final _running = <String, _Channels>{};
+
+  /// Byte progress is reported at most about ten times a second; state
+  /// changes still call [onUpdate] directly.
+  late final _progress = UpdateThrottle(() => onUpdate());
+
+  Future<Job> create(
+    Peer peer,
+    List<Entry> entries, {
+    required bool encrypted,
+    String? id,
+    bool receiverConnects = false,
+    bool queued = false,
+  }) async {
+    if (id != null && !isId(id)) {
+      throw const FormatException('Invalid transfer ID.');
+    }
+    final job = Job(
+      id: id ?? secret(),
+      token: secret(),
+      peer: peer,
+      entries: entries,
+      encrypted: encrypted,
+      incoming: false,
+      receiverConnects: receiverConnects,
+      created: DateTime.now(),
+      state: queued ? JobState.queued : JobState.waiting,
+    );
+    await journal.write(job);
+    return job;
+  }
+
+  bool isRunning(Job job) => _running.containsKey(job.id);
+
+  Future<void> run(
+    Job job, {
+    Peer? endpoint,
+    SecureSocket? connectedSocket,
+    String? connectedInvite,
+    bool reconnect = false,
+  }) async {
+    if (job.incoming || job.state.terminal || isRunning(job)) return;
+    if (reconnect &&
+        (!job.autoResume ||
+            job.receiverConnects ||
+            job.state != JobState.interrupted)) {
+      return;
+    }
+    if (endpoint != null) {
+      if (endpoint.pin != job.peer.pin) {
+        throw const TransferException(
+          'Resume requires the original receiving device.',
+        );
+      }
+      job.peer = Peer(
+        job.peer.name,
+        endpoint.host,
+        endpoint.port,
+        endpoint.pin,
+        invite: endpoint.invite,
+      );
+    }
+    if (job.receiverConnects && connectedSocket == null) {
+      throw const TransferException(
+        'Make a new connection code to resume this transfer.',
+      );
+    }
+    final channels = _Channels(job.peer, connectedSocket: connectedSocket);
+    _running[job.id] = channels;
+    try {
+      job.state = JobState.waiting;
+      job.error = null;
+      await journal.write(job);
+      onUpdate();
+      if (channels.paused) return;
+      ({int port, String ticket, String key})? plainBatch;
+      final offer = reconnect
+          // A missing checkpoint must not create a new offer automatically.
+          ? await channels.request('/v1/status', headers: _credentials(job))
+          : await _offer(job, channels, connectedInvite);
+      if (channels.cancelling) return;
+      job.state = JobState.values.byName(offer['state'] as String);
+      final offsets = List<int>.from(offer['offsets'] as List);
+      if (offsets.length != job.entries.length) {
+        throw const TransferException(
+          'Receiver returned an invalid checkpoint',
+        );
+      }
+      for (var i = 0; i < offsets.length; i++) {
+        if (offsets[i] < 0 || offsets[i] > job.entries[i].size) {
+          throw const TransferException('Receiver returned an invalid offset');
+        }
+        job.offsets[i] = offsets[i];
+      }
+      job.completedChunks.clear();
+      if (job.state.terminal) return;
+      if (job.state == JobState.paused) {
+        job.state = JobState.interrupted;
+        throw const TransferException('The receiver paused this transfer.');
+      }
+      if (job.state != JobState.receiving &&
+          job.state != JobState.interrupted) {
+        throw const TransferException(
+          'The receiver has not approved this transfer.',
+        );
+      }
+
+      job.autoResume = !job.receiverConnects && !channels.paused;
+      job.state = JobState.sending;
+      if (job.autoResume) await journal.write(job);
+      job.resetTransferMetrics();
+      final advertisedLimit = offer['maxChunk'];
+      final rangeLimit = advertisedLimit is int
+          ? advertisedLimit.clamp(chunkSize, maxTransferRange).toInt()
+          : chunkSize;
+      final rangeFloor = min(2 * chunkSize, rangeLimit);
+      final streamUploads = job.encrypted && offer['streamUploads'] == true;
+      final files = [
+        for (var i = 0; i < job.entries.length; i++)
+          if (!job.entries[i].directory) i,
+      ];
+      final advertisedParallel = offer['parallelUploads'];
+      final canStripe =
+          connectedSocket == null &&
+          advertisedParallel is int &&
+          advertisedParallel >= 2;
+      final concurrency = min(
+        parallelism ?? maxParallelUploads,
+        connectedSocket != null
+            ? 1
+            : canStripe
+            ? advertisedParallel.clamp(2, maxParallelUploads)
+            : offer['parallelFiles'] == true
+            ? 2
+            : 1,
+      );
+      final remainingFiles = files
+          .where((index) => job.offsets[index] < job.entries[index].size)
+          .toList();
+      if (concurrency > 1) {
+        // Start larger files sooner so the second lane has work to overlap.
+        files.sort(
+          (a, b) => (job.entries[b].size - job.offsets[b]).compareTo(
+            job.entries[a].size - job.offsets[a],
+          ),
+        );
+      }
+      final bundles = <List<int>>[];
+      // Receivers that advertise plainBundles take bundles for plaintext jobs
+      // too; they travel over TLS and save a request and hash per file.
+      final bundleFiles = offer['bundleFiles'];
+      final bundleLimit = bundleFiles is int
+          ? bundleFiles.clamp(2, maxBundleFilesAdvertised).toInt()
+          : maxBundleFiles;
+      if (offer['bundleUploads'] == true &&
+          (job.encrypted || offer['plainBundles'] == true)) {
+        final small = [
+          for (final i in files)
+            if (job.offsets[i] == 0 &&
+                job.entries[i].size > 0 &&
+                job.entries[i].size <= maxBundleFileBytes)
+              i,
+        ];
+        if (small.length >= max(8, concurrency * 2)) {
+          // Keep all available connections useful even for batches of tiny files.
+          final fileLimit = min(
+            bundleLimit,
+            max(2, (small.length + concurrency - 1) ~/ concurrency),
+          );
+          var bundle = <int>[];
+          var bytes = 0;
+          for (final index in small) {
+            final size = job.entries[index].size;
+            if (bundle.length == fileLimit || bytes + size > maxBundleBytes) {
+              if (bundle.length > 1) bundles.add(bundle);
+              bundle = [];
+              bytes = 0;
+            }
+            bundle.add(index);
+            bytes += size;
+          }
+          if (bundle.length > 1) bundles.add(bundle);
+          final bundled = bundles.expand((items) => items).toSet();
+          files.removeWhere(bundled.contains);
+        }
+      }
+      final work = files.iterator;
+      final bundleWork = bundles.iterator;
+      final stopwatch = Stopwatch()..start();
+      var lastJournal = 0;
+      Future<void>? pendingJournal;
+      // A finished file is reported at once; progress within a file is
+      // throttled.
+      Future<void> checkpointProgress({bool fileDone = false}) async {
+        final now = stopwatch.elapsedMilliseconds;
+        if (pendingJournal == null && now - lastJournal >= 1000) {
+          lastJournal = now;
+          pendingJournal = journal.write(job);
+          try {
+            await pendingJournal;
+          } finally {
+            pendingJournal = null;
+          }
+        }
+        if (fileDone) {
+          onUpdate();
+        } else {
+          _progress();
+        }
+      }
+
+      onUpdate();
+
+      Future<void> sendRange(
+        int index,
+        File source,
+        int offset,
+        int end, {
+        bool stream = false,
+        bool parallel = false,
+        String? hash,
+        Uint8List? bytes,
+      }) async {
+        final length = end - offset;
+        final rangeHeaders = {
+          'x-index': '$index',
+          'x-offset': '$offset',
+          'x-length': '$length',
+        };
+        var queued = 0;
+        final upload = (
+          length: length,
+          data:
+              (bytes == null
+                      ? _fileBlocks(source, offset, end)
+                      : _bufferBlocks(bytes))
+                  .map((block) {
+                    queued += block.length;
+                    if (job.addTransferBytes(index, block.length)) _progress();
+                    return block;
+                  }),
+        );
+        final Map<String, dynamic> result;
+        try {
+          if (job.encrypted) {
+            result = await channels.request(
+              parallel
+                  ? '/v1/parallel'
+                  : stream
+                  ? '/v1/stream'
+                  : '/v1/chunk',
+              headers: {..._credentials(job), ...rangeHeaders},
+              upload: upload,
+            );
+          } else if (plainBatch case final setup?) {
+            final proof = plaintextChunkProof(
+              setup.key,
+              setup.ticket,
+              index,
+              offset,
+              length,
+              hash!,
+            );
+            result = await channels.request(
+              parallel ? '/v1/plain-parallel' : '/v1/plain-range',
+              upload: upload,
+              plainPort: setup.port,
+              headers: {
+                ...rangeHeaders,
+                'x-relluvio-id': job.id,
+                'x-upload-ticket': setup.ticket,
+                'x-sha256': hash,
+                'x-chunk-proof': base64Url.encode(proof.bytes),
+              },
+            );
+          } else {
+            final permit = await channels.request(
+              '/v1/permit',
+              headers: {
+                ..._credentials(job),
+                ...rangeHeaders,
+                'x-sha256': hash!,
+              },
+            );
+            result = await channels.request(
+              '/v1/plain',
+              upload: upload,
+              plainPort: permit['port'] as int,
+              headers: {'x-relluvio-permit': permit['permit'] as String},
+            );
+          }
+        } finally {
+          job.removeTransferBytes(index, queued);
+        }
+        if (result['offset'] != end) {
+          throw const TransferException(
+            'Receiver returned an invalid acknowledgement',
+          );
+        }
+        if (parallel) {
+          job.recordChunk(index, end);
+        } else {
+          job.offsets[index] = end;
+        }
+        await checkpointProgress(
+          fileDone: job.offsets[index] == job.entries[index].size,
+        );
+      }
+
+      Future<void> sendBundle(List<int> indexes) async {
+        final queued = <int, int>{};
+        Future<Uint8List> load(int index) async {
+          final entry = job.entries[index];
+          final lease = await _open(entry.source!);
+          try {
+            return await _readSmallSource(entry, lease.file);
+          } finally {
+            await lease.close?.call();
+          }
+        }
+
+        Stream<List<int>> payload() async* {
+          // Files are small, so several are read ahead at once and sent in
+          // large writes instead of one open, two stats and a 64 KiB stream
+          // each.
+          const readAhead = 8;
+          final reads = <Future<Uint8List>>[];
+          var nextRead = 0;
+          final block = BytesBuilder(copy: false);
+          var blockFiles = <int, int>{};
+          try {
+            for (var i = 0; i < indexes.length; i++) {
+              while (nextRead < indexes.length && nextRead < i + readAhead) {
+                final read = load(indexes[nextRead++]);
+                read.ignore();
+                reads.add(read);
+              }
+              final bytes = await reads[i];
+              block.add(bytes);
+              blockFiles[indexes[i]] = bytes.length;
+              if (block.length >= uploadBlockSize || i == indexes.length - 1) {
+                for (final MapEntry(:key, :value) in blockFiles.entries) {
+                  queued.update(
+                    key,
+                    (count) => count + value,
+                    ifAbsent: () => value,
+                  );
+                  if (job.addTransferBytes(key, value)) _progress();
+                }
+                blockFiles = {};
+                yield block.takeBytes();
+              }
+            }
+          } finally {
+            // Let reads started ahead finish before their sources close.
+            await Future.wait(
+              reads.map((read) => read.then<void>((_) {}, onError: (_) {})),
+            );
+          }
+        }
+
+        final Map<String, dynamic> result;
+        try {
+          result = await channels.request(
+            '/v1/bundle',
+            headers: {
+              ..._credentials(job),
+              'x-file-indexes': indexes.join(','),
+            },
+            upload: (
+              length: indexes.fold(0, (sum, i) => sum + job.entries[i].size),
+              data: payload(),
+            ),
+          );
+        } finally {
+          for (final entry in queued.entries) {
+            job.removeTransferBytes(entry.key, entry.value);
+          }
+        }
+        final saved = result['completed'];
+        if (saved is! List || saved.length != indexes.length) {
+          throw const TransferException(
+            'Receiver returned an invalid file bundle',
+          );
+        }
+        for (var i = 0; i < indexes.length; i++) {
+          if (saved[i] != indexes[i]) {
+            throw const TransferException(
+              'Receiver returned an invalid file bundle',
+            );
+          }
+        }
+        for (final index in indexes) {
+          job.offsets[index] = job.entries[index].size;
+        }
+        await checkpointProgress(fileDone: true);
+      }
+
+      Future<void> sendLane() async {
+        var rangeSize = chunkSize;
+        try {
+          while (!channels.stopping && work.moveNext()) {
+            final i = work.current;
+            final entry = job.entries[i];
+            final lease = await _open(entry.source!);
+            final source = lease.file;
+            try {
+              await _validateSource(entry, source);
+              if (job.offsets[i] == entry.size) continue;
+              final stream = streamUploads && entry.size >= streamUploadMinimum;
+              ({int end, Future<String?> digest})? nextHash;
+              try {
+                while (job.offsets[i] < entry.size && !channels.stopping) {
+                  final offset = job.offsets[i];
+                  final remaining = entry.size - offset;
+                  final end = stream
+                      ? entry.size
+                      : nextHash?.end ?? offset + min(rangeSize, remaining);
+                  final length = end - offset;
+                  final started = stopwatch.elapsedMilliseconds;
+                  String? hash;
+                  Uint8List? bytes;
+                  if (!job.encrypted &&
+                      nextHash == null &&
+                      length <= _inlineHashBytes) {
+                    final small = await _readSmallRange(source, offset, end);
+                    bytes = small.bytes;
+                    hash = small.hash;
+                    if (channels.stopping) return;
+                  } else if (!job.encrypted) {
+                    hash =
+                        await nextHash?.digest ??
+                        await _hashRange(source.path, offset, end);
+                    nextHash = null;
+                    if (channels.stopping) return;
+                    if (end < entry.size &&
+                        (rangeSize != chunkSize || rangeLimit == chunkSize)) {
+                      final nextEnd = min(end + rangeSize, entry.size);
+                      // Use the first range to tune the size. Subsequent hashes
+                      // can run while the current range gets its permit and sends.
+                      nextHash = (
+                        end: nextEnd,
+                        digest: _hashRange(source.path, end, nextEnd)
+                            .then<String?>(
+                              (hash) => hash,
+                              onError: (Object _) => null,
+                            ),
+                      );
+                    }
+                  }
+                  await sendRange(
+                    i,
+                    source,
+                    offset,
+                    end,
+                    stream: stream,
+                    hash: hash,
+                    bytes: bytes,
+                  );
+                  final now = stopwatch.elapsedMilliseconds;
+                  if (!stream && end < entry.size) {
+                    final nextSize = length * 1000 ~/ max(1, now - started);
+                    rangeSize = nextSize.clamp(rangeFloor, rangeLimit);
+                  }
+                }
+              } finally {
+                // A pause can happen while a hash worker still has a source open.
+                await nextHash?.digest;
+              }
+              if (!channels.stopping) await _validateSource(entry, source);
+            } finally {
+              await lease.close?.call();
+            }
+          }
+          while (!channels.stopping && bundleWork.moveNext()) {
+            await sendBundle(bundleWork.current);
+          }
+        } catch (_) {
+          channels.failed = true;
+          channels.abortUploads();
+          rethrow;
+        }
+      }
+
+      final stripeMinimum = job.encrypted && offer['mediumParallelTls'] == true
+          ? mediumParallelMinimum
+          : parallelFileMinimum;
+      final stripe =
+          remainingFiles.length == 1 &&
+              canStripe &&
+              concurrency > 1 &&
+              job.entries[remainingFiles.single].size >= stripeMinimum
+          ? remainingFiles.single
+          : null;
+      final staged = stripe == null
+          ? const []
+          : (offer['chunks'] as Map<String, dynamic>?)?['$stripe'] as List? ??
+                const [];
+      // Permit reuse pays back the setup request when there are multiple files.
+      final plainRanges =
+          !job.encrypted &&
+          remainingFiles.length > 1 &&
+          offer['plainRanges'] == true;
+      var stripePlain = false;
+      if (!job.encrypted && (stripe != null || plainRanges)) {
+        final latency = Stopwatch()..start();
+        final setup = await channels.request(
+          '/v1/plain-setup',
+          headers: _credentials(job),
+        );
+        stripePlain =
+            stripe != null &&
+            (parallelism != null ||
+                staged.isNotEmpty ||
+                latency.elapsed >= _plainParallelLatency);
+        if (plainRanges || stripePlain) {
+          final ticket = setup['ticket'];
+          final key = setup['key'];
+          final port = setup['port'];
+          if (ticket is! String ||
+              !isId(ticket) ||
+              key is! String ||
+              !isId(key) ||
+              port is! int ||
+              port < 1 ||
+              port > 65535) {
+            throw const TransferException(
+              'Receiver returned an invalid plaintext session',
+            );
+          }
+          plainBatch = (port: port, ticket: ticket, key: key);
+        }
+      }
+      if (stripe != null && (job.encrypted || stripePlain)) {
+        final entry = job.entries[stripe];
+        final lease = await _open(entry.source!);
+        final source = lease.file;
+        try {
+          await _validateSource(entry, source);
+          for (final value in staged) {
+            if (value is! int ||
+                value <= job.offsets[stripe] ||
+                value > entry.size ||
+                job.nextParallelChunkEnd(stripe, value - 1) != value) {
+              throw const TransferException(
+                'Receiver returned an invalid chunk checkpoint',
+              );
+            }
+            job.recordChunk(stripe, value);
+          }
+          // Keep the amount of data ahead of the contiguous checkpoint bounded
+          // even when a single chunk stalls while other connections are fast.
+          while (!channels.stopping && job.offsets[stripe] < entry.size) {
+            var next = job.offsets[stripe];
+            final windowEnd =
+                next + parallelChunkWindow * job.parallelChunkBytes;
+            Future<void> sendChunks() async {
+              try {
+                while (!channels.stopping &&
+                    next < entry.size &&
+                    next < windowEnd) {
+                  final start = next;
+                  final end = job.nextParallelChunkEnd(stripe, start);
+                  next = end;
+                  if (job.completedChunks[stripe]?.contains(end) == true) {
+                    continue;
+                  }
+                  final prepared = job.encrypted
+                      ? null
+                      : await _readVerifiedChunk(source.path, start, end);
+                  if (channels.stopping) return;
+                  await sendRange(
+                    stripe,
+                    source,
+                    start,
+                    end,
+                    parallel: true,
+                    hash: prepared?.hash,
+                    bytes: prepared?.bytes,
+                  );
+                }
+              } catch (_) {
+                channels.failed = true;
+                channels.abortUploads();
+                rethrow;
+              }
+            }
+
+            await Future.wait([
+              for (var i = 0; i < concurrency; i++) sendChunks(),
+            ]);
+          }
+          if (!channels.stopping) await _validateSource(entry, source);
+        } finally {
+          await lease.close?.call();
+        }
+      } else {
+        await Future.wait([
+          for (
+            var i = 0;
+            i < min(concurrency, files.length + bundles.length);
+            i++
+          )
+            sendLane(),
+        ]);
+      }
+      if (channels.paused) return;
+      final finalState = await channels.request(
+        '/v1/finish',
+        headers: _credentials(job),
+      );
+      if (finalState['state'] != JobState.complete.name) {
+        throw const TransferException(
+          'Receiver did not confirm the completed transfer',
+        );
+      }
+      job.state = JobState.complete;
+    } catch (error) {
+      // An interrupted upload may be a cancellation initiated by the other
+      // user. Check status without re-offering the transfer or sending bytes.
+      var stoppedByReceiver = false;
+      if (!channels.paused && job.state == JobState.sending) {
+        try {
+          final status = await channels
+              .request(
+                '/v1/status',
+                headers: _credentials(job),
+                timeout: const Duration(seconds: 2),
+              )
+              .timeout(const Duration(seconds: 3));
+          stoppedByReceiver = status['state'] == JobState.cancelled.name;
+        } catch (_) {
+          // Offline peers can only be queried on the next reconnect.
+        }
+      }
+      if (channels.cancelling || stoppedByReceiver) {
+        job.state = JobState.cancelled;
+        job.error = null;
+      } else {
+        job.state = channels.paused ? JobState.paused : JobState.interrupted;
+        job.error = channels.paused ? null : userError(error);
+        job.autoResume =
+            job.autoResume && !channels.paused && _retryable(error);
+      }
+    } finally {
+      if (job.state.terminal || channels.paused) job.autoResume = false;
+      job.resetTransferMetrics();
+      if (channels.paused &&
+          job.state != JobState.complete &&
+          (!job.state.terminal || channels.cancelling)) {
+        try {
+          if (connectedSocket != null && channels.cancelling) {
+            final remote = await _cancelRemote(
+              job,
+              channels,
+            ).timeout(const Duration(seconds: 5));
+            channels.cancelledRemotely = true;
+            if (remote == JobState.complete) job.state = JobState.complete;
+          } else if (!channels.cancelling) {
+            await channels.request(
+              '/v1/suspend',
+              headers: _credentials(job),
+              timeout: const Duration(seconds: 2),
+            );
+          }
+        } catch (_) {
+          // The receiver can resume at its last durable checkpoint.
+        }
+        if (channels.cancelling && job.state != JobState.complete) {
+          job.state = JobState.cancelled;
+        } else if (!job.state.terminal) {
+          job.state = JobState.paused;
+        }
+      }
+      if (job.state == JobState.complete) job.cancelNoticePending = false;
+      channels.close();
+      try {
+        await journal.write(job);
+      } finally {
+        _running.remove(job.id);
+        channels.settled.complete();
+        onUpdate();
+      }
+    }
+  }
+
+  Future<Map<String, dynamic>> _offer(
+    Job job,
+    _Channels channels,
+    String? connectedInvite,
+  ) {
+    final body = <String, dynamic>{
+      'id': job.id,
+      'token': job.token,
+      'name': selfName(),
+      'pin': identity.pin,
+      'encrypted': job.encrypted,
+      'invite': ?(connectedInvite ?? job.peer.invite),
+      'entries': job.entries.map((entry) => entry.toJson()).toList(),
+    };
+    return channels.request(
+      '/v1/offer',
+      body: utf8.encode(
+        jsonEncode({
+          'offer': body,
+          'certificate': identity.certificate,
+          'signature': identity.sign(job.peer.pin, body),
+        }),
+      ),
+      timeout: const Duration(seconds: 115),
+    );
+  }
+
+  Future<SourceLease> _open(String path) async =>
+      await openSource?.call(path) ?? (file: File(path), close: null);
+
+  void pause(Job job) {
+    final channels = _running[job.id];
+    if (channels == null) return;
+    job.autoResume = false;
+    channels.paused = true;
+    if (job.state == JobState.waiting) {
+      channels.close();
+    } else {
+      channels.abortUploads();
+    }
+  }
+
+  final _notifying = <String>{};
+
+  Future<void> cancel(Job job) async {
+    if (job.state.terminal) return;
+    final running = _running[job.id];
+    final notify = !job.receiverConnects && job.state != JobState.queued;
+    if (running != null) {
+      running.cancelling = true;
+      pause(job);
+    }
+    // Seal the local job before waiting for the network, even when offline.
+    job.autoResume = false;
+    job.state = JobState.cancelled;
+    job.cancelNoticePending = notify;
+    job.error = null;
+    job.resetTransferMetrics();
+    onUpdate();
+    await journal.write(job);
+    if (running != null) await running.settled.future;
+    if (job.state == JobState.complete) return;
+    if (notify) {
+      await deliverCancellation(job);
+    } else if (job.receiverConnects && running?.cancelledRemotely != true) {
+      job.error = 'The connection closed. Cancel the remaining copy on the receiving device.';
+      await journal.write(job);
+      onUpdate();
+    }
+  }
+
+  /// Only send a cancellation notice, never an offer or file content.
+  Future<void> deliverCancellation(Job job, {Peer? endpoint}) async {
+    if (!job.cancelNoticePending ||
+        !job.state.isCancelled ||
+        job.incoming ||
+        job.receiverConnects ||
+        isRunning(job) ||
+        (endpoint != null && endpoint.pin != job.peer.pin) ||
+        !_notifying.add(job.id)) {
+      return;
+    }
+    final channels = _Channels(endpoint ?? job.peer);
+    final oldError = job.error;
+    try {
+      try {
+        final remote = await _cancelRemote(
+          job,
+          channels,
+        ).timeout(const Duration(seconds: 5));
+        job.cancelNoticePending = false;
+        if (remote != null) job.error = null;
+        if (remote == JobState.complete) {
+          job.state = JobState.complete;
+          for (final (index, entry) in job.entries.indexed) {
+            job.offsets[index] = entry.size;
+          }
+        }
+      } catch (error) {
+        if (error is TransferException && error.status == 404) {
+          job.cancelNoticePending = false;
+          job.error = null;
+        } else {
+          job.error = 'Cancelled here. Waiting to notify the receiver.';
+          if (job.error == oldError) return;
+        }
+      }
+      await journal.write(job);
+      onUpdate();
+    } finally {
+      channels.close();
+      _notifying.remove(job.id);
+    }
+  }
+
+  Future<JobState?> _cancelRemote(Job job, _Channels channels) async {
+    {
+      final status = await channels.request(
+        '/v1/status',
+        headers: _credentials(job),
+      );
+      if (status['keepCompletedOnCancel'] != true) {
+        await channels.request('/v1/suspend', headers: _credentials(job));
+        job.error = 'The receiver uses an older version. Manage its copy on that device.';
+        return null;
+      }
+    }
+    final result = await channels.request(
+      '/v1/cancel',
+      headers: {
+        ..._credentials(job),
+        // Preserve completed files on older receivers.
+        'x-fileflow-keep-completed': 'true',
+      },
+    );
+    return result['state'] == JobState.complete.name
+        ? JobState.complete
+        : JobState.cancelled;
+  }
+
+  Map<String, String> _credentials(Job job) => {
+    'x-relluvio-id': job.id,
+    'x-relluvio-token': job.token,
+  };
+}
+
+bool _retryable(Object error) => switch (error) {
+  SocketException() || HttpException() || TimeoutException() => true,
+  TransferException(status: 408 || 429) => true,
+  TransferException(status: 409, message: final reason) =>
+    reason == 'Receiver is saving a chunk' ||
+        reason == 'Checkpoint changed. Resume to continue.' ||
+        reason == 'Invalid or completed parallel chunk',
+  _ => false,
+};
+
+Future<void> _validateSource(Entry entry, File source) async {
+  final stat = await source.stat();
+  if (stat.type != FileSystemEntityType.file ||
+      stat.size != entry.size ||
+      stat.modified.millisecondsSinceEpoch != entry.modified) {
+    throw const TransferException(
+      'A source file has moved or changed. Start a new transfer.',
+    );
+  }
+}
+
+Future<String> _hashRange(String path, int start, int end) =>
+    Isolate.run(() async {
+      final hash = await crypto.sha256
+          .bind(File(path).openRead(start, end))
+          .single;
+      return hash.toString();
+    });
+
+Future<({Uint8List bytes, String hash})> _readVerifiedChunk(
+  String path,
+  int start,
+  int end,
+) => Isolate.run(() async {
+  final handle = await File(path).open();
+  try {
+    final length = end - start;
+    await handle.setPosition(start);
+    final bytes = await handle.read(length);
+    if (bytes.length != length) {
+      throw const TransferException('The source file changed during transfer.');
+    }
+    return (bytes: bytes, hash: digest(bytes));
+  } finally {
+    await handle.close();
+  }
+});
+
+Stream<Uint8List> _bufferBlocks(Uint8List bytes) async* {
+  for (var start = 0; start < bytes.length; start += uploadBlockSize) {
+    yield Uint8List.sublistView(
+      bytes,
+      start,
+      min(start + uploadBlockSize, bytes.length),
+    );
+  }
+}
+
+/// Size of each disk read for an upload. Large reads keep the TLS filter and
+/// the socket busy with few event-loop turns; 64 KiB reads cap a single
+/// connection at well under half of what it can carry.
+const uploadBlockSize = fileBlockSize;
+
+/// Ranges up to this size in plaintext mode are read once and hashed on the
+/// calling isolate instead of being read twice through a short-lived worker.
+const _inlineHashBytes = 256 * 1024;
+
+Stream<Uint8List> _fileBlocks(File source, int start, int end) =>
+    readFileBlocks(
+      source,
+      start,
+      end,
+      changed: () =>
+          const TransferException('The source file changed during transfer.'),
+    );
+
+/// Reads a whole small source file for a bundle and checks that it is still
+/// the file that was offered.
+Future<Uint8List> _readSmallSource(Entry entry, File source) async {
+  final handle = await source.open();
+  try {
+    final bytes = await _readFully(handle, entry.size);
+    if (bytes.length != entry.size) {
+      throw const TransferException(
+        'A source file has moved or changed. Start a new transfer.',
+      );
+    }
+    // One check after the read covers a change before or during it.
+    await _validateSource(entry, source);
+    return bytes;
+  } finally {
+    await handle.close();
+  }
+}
+
+/// Reads up to [length] bytes, looping over short reads (pipes, FUSE and
+/// network files may return less than asked before the end of the file).
+Future<Uint8List> _readFully(RandomAccessFile handle, int length) async {
+  if (length == 0) return Uint8List(0);
+  final first = await handle.read(length);
+  if (first.length == length || first.isEmpty) return first;
+  final bytes = Uint8List(length)..setRange(0, first.length, first);
+  var filled = first.length;
+  while (filled < length) {
+    final read = await handle.readInto(bytes, filled, length);
+    if (read == 0) return Uint8List.sublistView(bytes, 0, filled);
+    filled += read;
+  }
+  return bytes;
+}
+
+/// Reads a small range once and hashes it on this isolate.
+Future<({Uint8List bytes, String hash})> _readSmallRange(
+  File source,
+  int start,
+  int end,
+) async {
+  final handle = await source.open();
+  try {
+    if (start > 0) await handle.setPosition(start);
+    final bytes = await _readFully(handle, end - start);
+    if (bytes.length != end - start) {
+      throw const TransferException('The source file changed during transfer.');
+    }
+    return (bytes: bytes, hash: digest(bytes));
+  } finally {
+    await handle.close();
+  }
+}
+
+class _Channels {
+  _Channels(this.peer, {SecureSocket? connectedSocket}) {
+    _tls.badCertificateCallback = (certificate, address, _) =>
+        address == peer.host && digest(certificate.der) == peer.pin;
+    if (connectedSocket != null) {
+      var used = false;
+      _tls
+        ..maxConnectionsPerHost = 1
+        ..idleTimeout = const Duration(minutes: 2)
+        ..connectionFactory = (_, _, _) async {
+          if (used) {
+            throw const TransferException(
+              'The code connection closed. Make a new code to resume.',
+            );
+          }
+          used = true;
+          return ConnectionTask.fromSocket(
+            Future.value(connectedSocket),
+            connectedSocket.destroy,
+          );
+        };
+    }
+  }
+
+  final Peer peer;
+  final _tls = _client();
+  HttpClient? _plain;
+  final _activeUploads = <HttpClientRequest>{};
+  final settled = Completer<void>();
+  bool cancelling = false;
+  bool cancelledRemotely = false;
+  bool paused = false;
+  bool failed = false;
+  bool get stopping => paused || failed;
+
+  void abortUploads() {
+    for (final request in _activeUploads) {
+      request.abort();
+    }
+  }
+
+  Future<Map<String, dynamic>> request(
+    String path, {
+    String method = 'POST',
+    Map<String, String> headers = const {},
+    List<int> body = const [],
+    ({int length, Stream<List<int>> data})? upload,
+    int? plainPort,
+    Duration timeout = _requestTimeout,
+  }) async {
+    final isPlain = plainPort != null;
+    final client = isPlain ? (_plain ??= _client(secure: false)) : _tls;
+    if (isPlain && (plainPort < 1 || plainPort > 65535)) {
+      throw const TransferException('Invalid bulk transfer address');
+    }
+    final uri = Uri(
+      scheme: isPlain ? 'http' : 'https',
+      host: peer.host,
+      port: plainPort ?? peer.port,
+      path: path,
+    );
+    final request = await client.openUrl(method, uri).timeout(timeout);
+    request.followRedirects = false;
+    headers.forEach(request.headers.set);
+    request.contentLength = upload?.length ?? body.length;
+    final HttpClientResponse response;
+    if (upload == null) {
+      if (body.isNotEmpty) request.add(body);
+      response = await request.close().timeout(timeout);
+    } else {
+      _activeUploads.add(request);
+      // An aborted request can finish before the body stream has unwound.
+      unawaited(request.done.then<void>((_) {}, onError: (Object _) {}));
+      final lastProgress = Stopwatch()..start();
+      final idle = Timer.periodic(const Duration(seconds: 1), (timer) {
+        if (lastProgress.elapsed >= timeout) {
+          timer.cancel();
+          request.abort(TimeoutException('No upload progress', timeout));
+        }
+      });
+
+      try {
+        if (stopping) {
+          request.abort();
+          throw const TransferException('Transfer stopped');
+        }
+        await request.addStream(
+          upload.data.map((block) {
+            lastProgress.reset();
+            return block;
+          }),
+        );
+        idle.cancel();
+        response = await request.close().timeout(timeout);
+      } finally {
+        idle.cancel();
+        _activeUploads.remove(request);
+      }
+    }
+    if (!isPlain &&
+        (response.certificate == null ||
+            digest(response.certificate!.der) != peer.pin)) {
+      throw const TransferException(
+        'The receiving device identity could not be verified.',
+        403,
+      );
+    }
+    return _decode(response);
+  }
+
+  void close() {
+    _tls.close(force: true);
+    _plain?.close(force: true);
+  }
+}
+
+Future<Map<String, dynamic>> _decode(HttpClientResponse response) async {
+  final bytes = <int>[];
+  await for (final chunk in response.timeout(const Duration(seconds: 20))) {
+    if (bytes.length + chunk.length > maxControlBytes) {
+      throw const TransferException('Receiver response is too large.');
+    }
+    bytes.addAll(chunk);
+  }
+  final status = response.statusCode;
+  final result = bytes.isEmpty
+      ? <String, dynamic>{}
+      : jsonDecode(utf8.decode(bytes)) as Map<String, dynamic>;
+  if (status != 200) {
+    throw TransferException(
+      result['error'] as String? ?? 'Receiver returned HTTP $status.',
+      status,
+    );
+  }
+  return result;
+}
+
+String userError(Object e) => switch (e) {
+  TransferException() => e.message,
+  FormatException() => e.message,
+  HandshakeException() =>
+    'Device identity could not be verified. Check the device code.',
+  SocketException() => 'Device is unreachable. Check that Receive is on in My QR, or use Add device → Add by address with its Wi-Fi address and port.',
+  TimeoutException() =>
+    'The connection timed out. Check both devices and try again.',
+  FileSystemException() =>
+    'File access failed. Check storage and source permissions.',
+  _ => 'The action could not be completed. Try again.',
+};

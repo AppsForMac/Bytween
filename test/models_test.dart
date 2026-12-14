@@ -1,0 +1,117 @@
+import 'package:fileflow/core/models.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+void main() {
+  final pin = 'a' * 64;
+
+  test('QR pairing identifies a local receiver and expires', () {
+    final now = DateTime.utc(2026);
+    final peer = Peer(
+      'Studio PC',
+      '192.168.3.8',
+      defaultPort,
+      pin,
+      invite: secret(),
+    );
+    final value = peer.qr(now.add(const Duration(minutes: 2)));
+    final decoded = Peer.parseQr(value, now: now);
+    expect(decoded.toJson(), peer.toJson());
+    expect(decoded.code, 'AAAA AAAA AAAA AAAA');
+    expect(
+      () => Peer.parseQr(value, now: now.add(const Duration(minutes: 3))),
+      throwsFormatException,
+    );
+    expect(
+      () => Peer.parseQr(
+        Peer(
+          'Wrong',
+          '8.8.8.8',
+          defaultPort,
+          pin,
+          invite: secret(),
+        ).qr(now.add(const Duration(minutes: 1))),
+        now: now,
+      ),
+      throwsFormatException,
+    );
+  });
+
+  test(
+    'transfer time uses live bytes and leaves unsampled files waiting',
+    () async {
+      final job = Job(
+        id: secret(),
+        token: secret(),
+        peer: Peer('PC', '192.168.1.2', defaultPort, pin),
+        entries: const [Entry('a.bin', 100), Entry('b.bin', 300)],
+        encrypted: true,
+        incoming: false,
+        state: JobState.sending,
+        created: DateTime.now(),
+        offsets: [50, 0],
+      )..speed = 40;
+      expect(job.remainingBytes, 350);
+      expect(job.eta, const Duration(seconds: 9));
+      job.addTransferBytes(0, 10);
+      expect(job.fileProgress(0), 60);
+      expect(job.eta, const Duration(seconds: 9));
+      expect(job.etaForEntry(0), isNull);
+      expect(job.etaForEntry(1), isNull);
+      await Future<void>.delayed(const Duration(milliseconds: 260));
+      expect(job.addTransferBytes(0, 20), isTrue);
+      expect(job.etaForEntry(0), isNotNull);
+      expect(job.etaForEntry(1), isNull);
+      expect(job.eta, greaterThan(job.etaForEntry(0)!));
+      job.removeTransferBytes(0, 30);
+      job.offsets[0] = 100;
+      expect(job.completedFiles, 1);
+      job.resetTransferMetrics();
+      expect(job.eta, isNull);
+    },
+  );
+
+  test(
+    'rejects unsafe paths, portable filename conflicts, and missing parents',
+    () {
+      for (final path in [
+        '../escape',
+        '/absolute',
+        r'C:\escape',
+        'NUL.txt',
+        'file.',
+        'a//b',
+      ]) {
+        expect(
+          () => Entry.fromJson({'path': path, 'size': 0, 'directory': false}),
+          throwsFormatException,
+          reason: path,
+        );
+      }
+      expect(
+        () => Entry.validate([const Entry('folder/item', 3)]),
+        throwsFormatException,
+      );
+      expect(
+        () => Entry.validate([const Entry('test', 3), const Entry('TEST', 4)]),
+        throwsFormatException,
+      );
+    },
+  );
+
+  test('cleanName never ends a cut long name with a dot or space', () {
+    for (final name in [
+      '${'a' * 179}.txt',
+      '${'a' * 179} bc',
+      '${'é' * 89}. x',
+    ]) {
+      final clean = cleanName(name);
+      expect(clean, isNot(endsWith('.')));
+      expect(clean, isNot(endsWith(' ')));
+      expect(cleanName(clean), clean);
+      expect(
+        () => Entry.fromJson({'path': clean, 'size': 1, 'directory': false}),
+        returnsNormally,
+      );
+    }
+  });
+}

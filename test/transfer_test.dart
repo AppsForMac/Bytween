@@ -1,0 +1,1515 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+import 'dart:math';
+
+import 'package:crypto/crypto.dart' as crypto;
+import 'package:flutter/services.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:fileflow/app_state.dart';
+import 'package:fileflow/core/identity.dart';
+import 'package:fileflow/core/journal.dart';
+import 'package:fileflow/core/models.dart';
+import 'package:fileflow/core/pickup.dart';
+import 'package:fileflow/core/receiver.dart';
+import 'package:fileflow/core/sender.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:path/path.dart' as p;
+
+import 'support/temp_dir.dart';
+
+class _LoopbackTestBinding extends AutomatedTestWidgetsFlutterBinding {
+  @override
+  bool get overrideHttpClient => false;
+}
+
+class _ParallelJournal extends Journal {
+  _ParallelJournal(super.root, super.received);
+
+  final indices = <int>{};
+  final overlap = Completer<void>();
+
+  @override
+  Future<void> acknowledge(Job job, int index, int offset) async {
+    indices.add(index);
+    if (indices.length == maxParallelUploads && !overlap.isCompleted) {
+      overlap.complete();
+    }
+    await overlap.future.timeout(const Duration(seconds: 6));
+    await super.acknowledge(job, index, offset);
+  }
+}
+
+class _OutOfOrderJournal extends Journal {
+  _OutOfOrderJournal(super.root, super.received);
+
+  final laterChunk = Completer<int>();
+  final writes = <int>[];
+  bool interruptFirst = true;
+
+  @override
+  Future<void> acknowledgeChunk(Job job, int index, int end) async {
+    if (interruptFirst && end == job.parallelChunkBytes) {
+      await laterChunk.future.timeout(const Duration(seconds: 15));
+      throw const FileSystemException(
+        'Simulated failure to save the first chunk',
+      );
+    }
+    await super.acknowledgeChunk(job, index, end);
+    writes.add(end);
+    if (end != job.parallelChunkBytes && !laterChunk.isCompleted) {
+      laterChunk.complete(end);
+    }
+  }
+}
+
+class _FailCancellationWriteJournal extends Journal {
+  _FailCancellationWriteJournal(super.root, super.received);
+
+  bool failCancellation = true;
+  bool failPublication = false;
+
+  @override
+  Future<void> write(Job job) async {
+    if (failCancellation && job.state == JobState.cancelledKept) {
+      failCancellation = false;
+      throw const FileSystemException('Simulated failure to save cancellation');
+    }
+    await super.write(job);
+  }
+
+  @override
+  Future<Directory> publishRecovery(Job job) async {
+    if (failPublication) {
+      failPublication = false;
+      throw const FileSystemException('Simulated failure to publish recovery');
+    }
+    return super.publishRecovery(job);
+  }
+}
+
+void main() {
+  _LoopbackTestBinding();
+  late Directory temporary;
+  late Journal source;
+  late Journal destination;
+  late Receiver receiver;
+  late Identity senderId;
+  late Identity receiverId;
+  late Peer peer;
+  late int offers;
+  const local = '127.0.0.1';
+
+  Future<void> startReceiver({
+    bool plaintext = false,
+    List<Job> jobs = const [],
+    bool accept = true,
+    bool listen = true,
+    void Function()? onUpdate,
+    void Function(ReceiveOffer)? onOffer,
+  }) async {
+    receiver = Receiver(
+      identity: receiverId,
+      journal: destination,
+      jobs: jobs,
+      deviceName: () => 'Studio PC',
+      allowPlain: () => plaintext,
+      onUpdate: onUpdate ?? () {},
+      onOffer: (offer) {
+        if (offer == null) return;
+        offers++;
+        if (onOffer == null) {
+          offer.decide(accept);
+        } else {
+          onOffer(offer);
+        }
+      },
+    );
+    if (listen) {
+      await receiver.start(port: 0, host: local);
+      peer = await probePeer(local, receiver.port!, pin: receiverId.pin);
+    }
+  }
+
+  Future<File> content(String name, int size) async {
+    final file = File(p.join(temporary.path, name));
+    await file.parent.create(recursive: true);
+    final random = Random(2718);
+    await file.writeAsBytes(
+      List<int>.generate(size, (_) => random.nextInt(256)),
+    );
+    return file;
+  }
+
+  Future<File> sparseContent(String name, int size) async {
+    final file = File(p.join(temporary.path, name));
+    final handle = await file.open(mode: FileMode.write);
+    try {
+      await handle.truncate(size);
+      for (final (offset, byte) in [
+        (0, 42),
+        (maxTransferRange - 1, 137),
+        (maxTransferRange, 31),
+        (size - 1, 233),
+      ]) {
+        await handle.setPosition(offset);
+        await handle.writeByte(byte);
+      }
+    } finally {
+      await handle.close();
+    }
+    return file;
+  }
+
+  setUpAll(() {
+    senderId = Identity.generate();
+    receiverId = Identity.generate();
+  });
+
+  setUp(() async {
+    temporary = await Directory.systemTemp.createTemp('relluvio-test-');
+    source = Journal(
+      Directory(p.join(temporary.path, 's')),
+      Directory(p.join(temporary.path, 's-files')),
+    );
+    destination = Journal(
+      Directory(p.join(temporary.path, 'r')),
+      Directory(p.join(temporary.path, 'r-files')),
+    );
+    await source.initialize();
+    await destination.initialize();
+    offers = 0;
+  });
+
+  tearDown(() async {
+    await receiver.stop();
+    await deleteSettled(temporary);
+  });
+
+  test(
+    'queued sends survive restart and can be cancelled while offline',
+    () async {
+      await startReceiver();
+      final state = AppState(source, senderId, [], 'Phone', false);
+      await state.trust(peer);
+      await state.saveDevice(peer);
+      final payload = await content('queued.bin', 128 * 1024);
+      final queued = await state.createJob(
+        peer,
+        [payload.path],
+        true,
+        queued: true,
+      );
+      final cancelled = await state.createJob(
+        peer,
+        [payload.path],
+        true,
+        queued: true,
+      );
+      await state.drainQueue();
+      expect(offers, 0);
+      await receiver.stop();
+      await state.cancel(cancelled);
+
+      final saved = await source.read();
+      expect(
+        saved.singleWhere((job) => job.id == cancelled.id).state,
+        JobState.cancelled,
+      );
+      final resumed = saved.singleWhere((job) => job.id == queued.id);
+      expect(resumed.state, JobState.queued);
+      await startReceiver();
+      final reopened = AppState(source, senderId, saved, 'Phone', false);
+      await reopened.run(resumed, endpoint: peer);
+      expect(resumed.state, JobState.complete, reason: resumed.error);
+      expect(offers, 1);
+      final folder = destination.destination(receiver.jobs[queued.id]!);
+      expect(
+        await File(p.join(folder.path, 'queued.bin')).readAsBytes(),
+        await payload.readAsBytes(),
+      );
+      reopened.dispose();
+      state.dispose();
+    },
+  );
+
+  test(
+    'leased selections stream the original bytes and close their handles',
+    () async {
+      await startReceiver();
+      final payload = await content('provider-bytes.bin', 256 * 1024);
+      final marker = File(p.join(temporary.path, 'document.bin'));
+      await marker.writeAsString('provider handle');
+      final entries = await buildManifest([
+        marker.path,
+      ], statSource: (_) => payload.stat());
+      var closed = false;
+      final sender = Sender(
+        source,
+        () => 'Phone',
+        senderId,
+        () {},
+        openSource: (path) async {
+          expect(path, marker.path);
+          return (
+            file: payload,
+            close: () async {
+              closed = true;
+            },
+          );
+        },
+      );
+      final job = await sender.create(peer, entries, encrypted: true);
+      await sender.run(job);
+      expect(job.state, JobState.complete, reason: job.error);
+      expect(closed, isTrue);
+      final folder = destination.destination(receiver.jobs[job.id]!);
+      expect(
+        digest(await File(p.join(folder.path, 'document.bin')).readAsBytes()),
+        digest(await payload.readAsBytes()),
+      );
+    },
+  );
+
+  test('nearby pairing tries other endpoints for the same device', () async {
+    await startReceiver();
+    final stale = Peer('Studio PC', '127.0.0.2', peer.port, receiverId.pin);
+    final otherDevice = Peer(peer.name, peer.host, peer.port, senderId.pin);
+
+    await expectLater(
+      probeNearbyPeer(stale, [otherDevice]),
+      throwsA(
+        isA<TransferException>().having(
+          (error) => error.message,
+          'message',
+          contains('No reply from ${stale.host}:${stale.port}'),
+        ),
+      ),
+    );
+    final connected = await probeNearbyPeer(stale, [stale, otherDevice, peer]);
+
+    expect(connected.host, peer.host);
+    expect(connected.port, peer.port);
+    expect(connected.pin, receiverId.pin);
+    expect(offers, 0);
+  });
+
+  test(
+    'a stalled pairing connection reports the exact receiver address',
+    () async {
+      await startReceiver();
+      final stalled = await ServerSocket.bind(local, 0);
+      addTearDown(stalled.close);
+      final sockets = <Socket>[];
+      addTearDown(() {
+        for (final socket in sockets) {
+          socket.destroy();
+        }
+      });
+      stalled.listen(sockets.add);
+
+      await expectLater(
+        probePeer(local, stalled.port, pin: receiverId.pin),
+        throwsA(
+          isA<TransferException>().having(
+            (error) => error.message,
+            'message',
+            contains('No reply from $local:${stalled.port}'),
+          ),
+        ),
+      );
+    },
+  );
+
+  test(
+    'encrypted batches preserve two folders, an archive and empty items',
+    () async {
+      await startReceiver();
+      final archive = await content('media.zip', 256 * 1024);
+      final video = await content('Work/Footage/wide.mov', 144 * 1024);
+      final document = await content('Notes/brief.txt', 512);
+      await Directory(p.join(temporary.path, 'Work', 'Empty')).create();
+      await File(p.join(temporary.path, 'Notes', 'blank')).create();
+
+      final sender = Sender(source, () => 'Pixel', senderId, () {});
+      final job = await sender.create(
+        peer,
+        await buildManifest([
+          archive.path,
+          p.join(temporary.path, 'Work'),
+          p.join(temporary.path, 'Notes'),
+        ]),
+        encrypted: true,
+      );
+      await sender.run(job);
+
+      expect(job.error, isNull);
+      expect(job.state, JobState.complete);
+      expect(offers, 1);
+      final received = receiver.jobs[job.id]!;
+      expect(received.state, JobState.complete);
+      expect(received.peer.pin, senderId.pin);
+      final folder = destination.destination(received);
+      for (final (file, relative) in [
+        (archive, 'media.zip'),
+        (video, 'Work/Footage/wide.mov'),
+        (document, 'Notes/brief.txt'),
+      ]) {
+        expect(
+          digest(await File(safePath(folder.path, relative)).readAsBytes()),
+          digest(await file.readAsBytes()),
+        );
+      }
+      expect(
+        await Directory(safePath(folder.path, 'Work/Empty')).exists(),
+        isTrue,
+      );
+      expect(await File(safePath(folder.path, 'Notes/blank')).length(), 0);
+      expect((await destination.read()).single.state, JobState.complete);
+      expect((await source.read()).single.peer.name, 'Studio PC');
+    },
+  );
+
+  for (final encrypted in [true, false]) {
+    test(
+      'parallel ${encrypted ? 'TLS' : 'plaintext'} resumes out-of-order chunks after restart',
+      () async {
+        final journal = _OutOfOrderJournal(
+          destination.root,
+          destination.received,
+        );
+        destination = journal;
+        await startReceiver(plaintext: !encrypted);
+        final file = await sparseContent(
+          'parallel.bin',
+          parallelFileMinimum + 731,
+        );
+        final sender = Sender(
+          source,
+          () => 'Pixel',
+          senderId,
+          () {},
+          parallelism: 4,
+        );
+        final job = await sender.create(
+          peer,
+          await buildManifest([file.path]),
+          encrypted: encrypted,
+        );
+        await sender.run(job);
+        expect(job.state, JobState.interrupted, reason: job.error);
+        expect(journal.laterChunk.isCompleted, isTrue);
+        final finishedEarly = await journal.laterChunk.future;
+
+        await receiver.stop();
+        final incoming = (await journal.read()).single;
+        expect(incoming.offsets.single, 0);
+        expect(incoming.completedChunks[0], contains(finishedEarly));
+        expect(
+          incoming.progress,
+          greaterThanOrEqualTo(incoming.parallelChunkBytes),
+        );
+
+        journal.interruptFirst = false;
+        await startReceiver(plaintext: !encrypted, jobs: [incoming]);
+        final outgoing = (await source.read()).single;
+        await sender.run(outgoing, endpoint: peer);
+        expect(outgoing.state, JobState.complete, reason: outgoing.error);
+        expect(offers, 1);
+        expect(
+          journal.writes.where((end) => end == finishedEarly),
+          hasLength(1),
+        );
+        final received = File(
+          p.join(journal.destination(incoming).path, 'parallel.bin'),
+        );
+        expect(
+          await crypto.sha256.bind(received.openRead()).single,
+          await crypto.sha256.bind(file.openRead()).single,
+        );
+      },
+      timeout: const Timeout(Duration(minutes: 2)),
+    );
+  }
+
+  test('old receiver checkpoints survive discarding out-of-order chunks for a sequential retry', () async {
+    await startReceiver();
+    final file = await sparseContent('fallback.bin', parallelFileMinimum);
+    final sender = Sender(source, () => 'Pixel', senderId, () {});
+    final outgoing = await sender.create(
+      peer,
+      await buildManifest([file.path]),
+      encrypted: true,
+    );
+    final job = Job(
+      id: outgoing.id,
+      token: digestText(outgoing.token),
+      peer: outgoing.peer,
+      entries: outgoing.entries,
+      encrypted: true,
+      incoming: true,
+      state: JobState.interrupted,
+      created: outgoing.created,
+    );
+    await destination.write(job);
+    for (final end in [
+      2 * parallelChunkSize,
+      parallelChunkSize,
+      4 * parallelChunkSize,
+    ]) {
+      await destination.acknowledgeChunk(job, 0, end);
+      job.recordChunk(0, end);
+    }
+    await destination.discardChunks(job, 0);
+    final restored = (await destination.read()).single;
+    expect(restored.offsets.single, 2 * parallelChunkSize);
+    expect(restored.completedChunks, isEmpty);
+    expect(restored.progress, restored.done);
+  });
+
+  test(
+    'pause and resume after both peers reload from disk with a new endpoint',
+    () async {
+      await startReceiver();
+      final file = await content('big.zip', chunkSize * 2 + 500);
+      late Sender sender;
+      Job? outgoing;
+      sender = Sender(source, () => 'Pixel', senderId, () {
+        final job = outgoing;
+        if (job != null &&
+            job.state == JobState.sending &&
+            job.done >= chunkSize) {
+          sender.pause(job);
+        }
+      });
+      final job = await sender.create(
+        peer,
+        await buildManifest([file.path]),
+        encrypted: true,
+      );
+      outgoing = job;
+      await sender.run(job);
+      expect(job.state, JobState.paused, reason: job.error);
+      expect(job.done, chunkSize);
+      expect(
+        await destination.destination(receiver.jobs[job.id]!).exists(),
+        isFalse,
+      );
+      await receiver.stop();
+
+      final log = File(
+        p.join(destination.root.path, 'transfers', 'in-${job.id}.offsets'),
+      );
+      await log.writeAsBytes([250, 251, 252], mode: FileMode.append);
+      final persisted = await destination.read();
+      expect(persisted.single.done, chunkSize);
+      expect(persisted.single.state, JobState.interrupted);
+      expect(await log.length(), 16);
+      // Simulate bytes flushed before the matching checkpoint after a crash.
+      final partial = File(
+        safePath(destination.partial(persisted.single).path, 'big.zip'),
+      );
+      await partial.writeAsBytes(List.filled(768, 77), mode: FileMode.append);
+      await startReceiver(jobs: persisted);
+
+      final reloaded = (await source.read()).single;
+      await Sender(
+        source,
+        () => 'Pixel',
+        senderId,
+        () {},
+      ).run(reloaded, endpoint: peer);
+      expect(reloaded.state, JobState.complete, reason: reloaded.error);
+      expect(offers, 1);
+      final finalFile = File(
+        safePath(
+          destination.destination(receiver.jobs[job.id]!).path,
+          'big.zip',
+        ),
+      );
+      expect(await finalFile.length(), await file.length());
+      expect(
+        digest(await finalFile.readAsBytes()),
+        digest(await file.readAsBytes()),
+      );
+    },
+  );
+
+  test(
+    'an interrupted socket leaves a recoverable receiver checkpoint',
+    () async {
+      Future<void>? closing;
+      await startReceiver(
+        onUpdate: () {
+          if (closing == null &&
+              receiver.jobs.values.any((job) => job.done >= chunkSize)) {
+            closing = receiver.stop();
+          }
+        },
+      );
+      final file = await content('interrupted.bin', chunkSize + 890);
+      final sender = Sender(source, () => 'Pixel', senderId, () {});
+      final job = await sender.create(
+        peer,
+        await buildManifest([file.path]),
+        encrypted: true,
+      );
+      await sender.run(job);
+      await closing;
+      expect(job.state, JobState.interrupted);
+      final persisted = await destination.read();
+      expect(persisted.single.done, chunkSize);
+      await startReceiver(jobs: persisted);
+      await sender.run(job, endpoint: peer);
+      expect(job.state, JobState.complete, reason: job.error);
+      final target = File(
+        safePath(
+          destination.destination(receiver.jobs[job.id]!).path,
+          'interrupted.bin',
+        ),
+      );
+      expect(
+        digest(await target.readAsBytes()),
+        digest(await file.readAsBytes()),
+      );
+    },
+  );
+
+  for (final pauseOnReceiver in [false, true]) {
+    test(
+      pauseOnReceiver
+          ? 'the receiving device can pause an active encrypted stream'
+          : 'an encrypted stream resumes from disk after the socket is cut',
+      () async {
+        Future<void>? interruption;
+        var checkpoint = 0;
+        await startReceiver(
+          onUpdate: () {
+            final incoming = receiver.jobs.values.firstOrNull;
+            if (incoming != null && incoming.done > 0 && checkpoint == 0) {
+              checkpoint = incoming.done;
+              interruption = pauseOnReceiver
+                  ? receiver.setPaused(incoming, true)
+                  : receiver.stop();
+            }
+          },
+        );
+        const size = streamUploadMinimum + 789;
+        final file = await sparseContent('stream.bin', size);
+        final sender = Sender(source, () => 'Pixel', senderId, () {});
+        final job = await sender.create(
+          peer,
+          await buildManifest([file.path]),
+          encrypted: true,
+        );
+        await sender.run(job);
+        await interruption;
+        expect(job.state, JobState.interrupted, reason: job.error);
+        expect(job.done, 0);
+        expect(checkpoint, greaterThan(chunkSize));
+        expect(checkpoint, lessThan(size));
+
+        final persisted = (await destination.read()).single;
+        expect(persisted.done, checkpoint);
+        if (pauseOnReceiver) {
+          expect(persisted.state, JobState.paused);
+          await receiver.setPaused(receiver.jobs[job.id]!, false);
+        } else {
+          expect(persisted.state, JobState.interrupted);
+          await startReceiver(jobs: [persisted]);
+        }
+
+        await sender.run(job, endpoint: peer);
+        expect(job.state, JobState.complete, reason: job.error);
+        expect(offers, 1);
+        final target = File(
+          safePath(
+            destination.destination(receiver.jobs[job.id]!).path,
+            'stream.bin',
+          ),
+        );
+        expect(await target.length(), size);
+        expect(
+          await crypto.sha256.bind(target.openRead()).single,
+          await crypto.sha256.bind(file.openRead()).single,
+        );
+      },
+    );
+  }
+
+  test(
+    'plaintext requires receiver consent and preserves binary bytes',
+    () async {
+      await startReceiver();
+      final file = await content('payload.bin', 64 * 1024);
+      final sender = Sender(source, () => 'Pixel', senderId, () {});
+      final job = await sender.create(
+        peer,
+        await buildManifest([file.path]),
+        encrypted: false,
+      );
+      await sender.run(job);
+      expect(job.error, 'Receiver requires encryption');
+      expect(offers, 0);
+      await receiver.stop();
+      await startReceiver(plaintext: true);
+      await sender.run(job, endpoint: peer);
+      expect(job.state, JobState.complete, reason: job.error);
+      final target = File(
+        safePath(
+          destination.destination(receiver.jobs[job.id]!).path,
+          'payload.bin',
+        ),
+      );
+      expect(
+        digest(await target.readAsBytes()),
+        digest(await file.readAsBytes()),
+      );
+    },
+  );
+
+  test('updated peers use larger checkpoints after the first range', () async {
+    final checkpoints = <int>[];
+    await startReceiver(
+      plaintext: true,
+      onUpdate: () {
+        final done = receiver.jobs.values.firstOrNull?.done ?? 0;
+        if (done > (checkpoints.lastOrNull ?? 0)) checkpoints.add(done);
+      },
+    );
+    final file = File(p.join(temporary.path, 'large.bin'));
+    final handle = await file.open(mode: FileMode.write);
+    final size = 3 * chunkSize + 256;
+    try {
+      await handle.truncate(size);
+      await handle.setPosition(size - 1);
+      await handle.writeByte(42);
+    } finally {
+      await handle.close();
+    }
+    final sender = Sender(source, () => 'Pixel', senderId, () {});
+    final job = await sender.create(
+      peer,
+      await buildManifest([file.path]),
+      encrypted: false,
+    );
+    await sender.run(job);
+    expect(job.state, JobState.complete, reason: job.error);
+    expect(checkpoints.first, chunkSize);
+    expect(checkpoints[1] - checkpoints.first, greaterThan(chunkSize));
+    final target = File(
+      p.join(destination.destination(receiver.jobs[job.id]!).path, 'large.bin'),
+    );
+    expect(
+      digest(await target.readAsBytes()),
+      digest(await file.readAsBytes()),
+    );
+  });
+
+  test('a paused file bundle resumes at complete file boundaries', () async {
+    Future<void>? paused;
+    await startReceiver(
+      onUpdate: () {
+        final incoming = receiver.jobs.values.firstOrNull;
+        // Flushed files are acknowledged in batches, so the count can step
+        // past 2.
+        if (paused == null &&
+            incoming != null &&
+            incoming.completedFiles >= 2) {
+          paused = receiver.setPaused(incoming, true);
+        }
+      },
+    );
+    final files = [
+      for (var i = 1; i <= 10; i++) await content('bundle-$i.bin', i * 8193),
+    ];
+    final sender = Sender(
+      source,
+      () => 'Pixel',
+      senderId,
+      () {},
+      parallelism: 1,
+    );
+    final outgoing = await sender.create(
+      peer,
+      await buildManifest(files.map((file) => file.path).toList()),
+      encrypted: true,
+    );
+    await sender.run(outgoing);
+    await paused;
+    final incoming = receiver.jobs[outgoing.id]!;
+    expect(incoming.state, JobState.paused);
+    final kept = incoming.completedFiles;
+    expect(kept, inInclusiveRange(2, 9));
+    expect(outgoing.state, JobState.interrupted);
+
+    await receiver.setPaused(incoming, false);
+    await sender.run(outgoing);
+    expect(outgoing.state, JobState.complete, reason: outgoing.error);
+    final folder = destination.destination(incoming);
+    for (final file in files) {
+      final received = File(p.join(folder.path, p.basename(file.path)));
+      expect(await received.readAsBytes(), await file.readAsBytes());
+    }
+  });
+
+  test('four files in one batch make progress concurrently', () async {
+    final parallel = _ParallelJournal(destination.root, destination.received);
+    destination = parallel;
+    await startReceiver();
+    final files = [
+      for (var index = 1; index <= maxParallelUploads; index++)
+        await content('file-$index.bin', index * 64 * 1024),
+    ];
+    final sender = Sender(source, () => 'Pixel', senderId, () {});
+    final job = await sender.create(
+      peer,
+      await buildManifest(files.map((file) => file.path).toList()),
+      encrypted: true,
+    );
+    await sender.run(job);
+    expect(job.state, JobState.complete, reason: job.error);
+    expect(parallel.indices, {0, 1, 2, 3});
+    final folder = destination.destination(receiver.jobs[job.id]!);
+    for (final file in files) {
+      final result = File(p.join(folder.path, p.basename(file.path)));
+      expect(
+        digest(await result.readAsBytes()),
+        digest(await file.readAsBytes()),
+      );
+    }
+  });
+
+  test(
+    'code transfer resumes over a new receiver-initiated connection',
+    () async {
+      await startReceiver(listen: false);
+      final file = await content('code-transfer.bin', chunkSize + 512);
+      late Sender sender;
+      Job? job;
+      var pauseOnce = true;
+      sender = Sender(source, () => 'Phone', senderId, () {
+        final outgoing = job;
+        if (pauseOnce &&
+            outgoing != null &&
+            outgoing.state == JobState.sending &&
+            outgoing.done >= chunkSize) {
+          pauseOnce = false;
+          sender.pause(outgoing);
+        }
+      });
+
+      Future<void> connectAndSend() async {
+        final invite = await PickupInvitation.open(local, senderId);
+        try {
+          final code = PickupCode.parse(invite.code.value);
+          final receiving = dialPickup(code, receiverId, 'Laptop').then(
+            (socket) => receiver.receiveConnected(
+              socket,
+              senderPinPrefix: code.pinPrefix,
+            ),
+          );
+          final computer = await invite.request;
+          final connection = await invite.accept(computer);
+          try {
+            job ??= await sender.create(
+              computer,
+              await buildManifest([file.path]),
+              encrypted: true,
+              receiverConnects: true,
+            );
+            await sender.run(
+              job!,
+              endpoint: computer,
+              connectedSocket: connection,
+            );
+          } finally {
+            connection.destroy();
+          }
+          await receiving.timeout(const Duration(seconds: 8));
+        } finally {
+          await invite.close();
+        }
+      }
+
+      await connectAndSend();
+      expect(receiver.port, isNull);
+      expect(job!.state, JobState.paused, reason: job!.error);
+      expect((await destination.read()).single.done, chunkSize);
+      job = (await source.read()).single;
+      expect(job!.receiverConnects, isTrue);
+      await connectAndSend();
+      expect(offers, 1);
+      expect(job!.state, JobState.complete, reason: job!.error);
+      final result = File(
+        p.join(
+          destination.destination(receiver.jobs[job!.id]!).path,
+          'code-transfer.bin',
+        ),
+      );
+      expect(
+        digest(await result.readAsBytes()),
+        digest(await file.readAsBytes()),
+      );
+    },
+  );
+
+  test('code receive rejects an offer from the wrong phone identity', () async {
+    await startReceiver(listen: false);
+    final invite = await PickupInvitation.open(local, senderId);
+    try {
+      final wrongPin = List.filled(64, '1').join();
+      final code = PickupCode.forPhone(local, invite.code.port, wrongPin);
+      final receiving = dialPickup(code, receiverId, 'Laptop').then(
+        (socket) =>
+            receiver.receiveConnected(socket, senderPinPrefix: code.pinPrefix),
+      );
+      final computer = await invite.request;
+      final connection = await invite.accept(computer);
+      try {
+        final file = await content('wrong-phone.bin', 256);
+        final sender = Sender(source, () => 'Phone', senderId, () {});
+        final job = await sender.create(
+          computer,
+          await buildManifest([file.path]),
+          encrypted: true,
+          receiverConnects: true,
+        );
+        await sender.run(job, connectedSocket: connection);
+        expect(job.state, JobState.interrupted);
+        expect(
+          job.error,
+          'This offer does not match the phone’s connection code.',
+        );
+        expect(receiver.jobs, isEmpty);
+        expect(offers, 0);
+      } finally {
+        connection.destroy();
+      }
+      await receiving.timeout(const Duration(seconds: 8));
+    } finally {
+      await invite.close();
+    }
+  });
+
+  test('a corrupt plaintext range is discarded before retry', () async {
+    await startReceiver(plaintext: true);
+    final file = await content('verified.bin', 512 * 1024);
+    final sender = Sender(source, () => 'Pixel', senderId, () {});
+    final job = await sender.create(
+      peer,
+      await buildManifest([file.path]),
+      encrypted: false,
+    );
+    final client = HttpClient(context: SecurityContext(withTrustedRoots: false))
+      ..badCertificateCallback = (cert, _, _) => digest(cert.der) == peer.pin;
+    addTearDown(() => client.close(force: true));
+
+    Future<HttpClientResponse> post(
+      String path, {
+      Map<String, String> headers = const {},
+      List<int> body = const [],
+      int? plainPort,
+    }) async {
+      final request = await client.postUrl(
+        Uri(
+          scheme: plainPort == null ? 'https' : 'http',
+          host: local,
+          port: plainPort ?? peer.port,
+          path: path,
+        ),
+      );
+      headers.forEach(request.headers.set);
+      request.contentLength = body.length;
+      request.add(body);
+      return request.close();
+    }
+
+    final offer = <String, dynamic>{
+      'id': job.id,
+      'token': job.token,
+      'name': 'Pixel',
+      'pin': senderId.pin,
+      'encrypted': false,
+      'entries': job.entries.map((entry) => entry.toJson()).toList(),
+    };
+    final accepted = await post(
+      '/v1/offer',
+      body: utf8.encode(
+        jsonEncode({
+          'offer': offer,
+          'certificate': senderId.certificate,
+          'signature': senderId.sign(peer.pin, offer),
+        }),
+      ),
+    );
+    expect(accepted.statusCode, HttpStatus.ok);
+    await accepted.drain<void>();
+
+    final payload = await file.readAsBytes();
+    final setupResponse = await post(
+      '/v1/plain-setup',
+      headers: {'x-relluvio-id': job.id, 'x-relluvio-token': job.token},
+    );
+    expect(setupResponse.statusCode, HttpStatus.ok);
+    final setup =
+        jsonDecode(await utf8.decoder.bind(setupResponse).join()) as Map;
+    final hash = digest(payload);
+    final proof = plaintextChunkProof(
+      setup['key'] as String,
+      setup['ticket'] as String,
+      0,
+      0,
+      payload.length,
+      hash,
+    );
+    final tampered = await post(
+      '/v1/plain-parallel',
+      plainPort: setup['port'] as int,
+      headers: {
+        'x-relluvio-id': job.id,
+        'x-upload-ticket': setup['ticket'] as String,
+        'x-index': '0',
+        'x-offset': '1',
+        'x-length': '${payload.length}',
+        'x-sha256': hash,
+        'x-chunk-proof': base64Url.encode(proof.bytes),
+      },
+      body: payload,
+    );
+    expect(tampered.statusCode, HttpStatus.forbidden);
+    await tampered.drain<void>();
+    expect(receiver.jobs[job.id]!.done, 0);
+
+    final permitted = await post(
+      '/v1/permit',
+      headers: {
+        'x-relluvio-id': job.id,
+        'x-relluvio-token': job.token,
+        'x-index': '0',
+        'x-offset': '0',
+        'x-length': '${payload.length}',
+        'x-sha256': digest(payload),
+      },
+    );
+    expect(permitted.statusCode, HttpStatus.ok);
+    final permit = jsonDecode(await utf8.decoder.bind(permitted).join()) as Map;
+    payload[0] ^= 1;
+    final rejected = await post(
+      '/v1/plain',
+      plainPort: permit['port'] as int,
+      headers: {'x-relluvio-permit': permit['permit'] as String},
+      body: payload,
+    );
+    expect(rejected.statusCode, 422);
+    await rejected.drain<void>();
+    final incoming = receiver.jobs[job.id]!;
+    expect(incoming.done, 0);
+    expect(
+      await File(p.join(destination.partial(incoming).path, 'verified.bin'))
+          .length(),
+      0,
+    );
+
+    await sender.run(job);
+    expect(job.state, JobState.complete, reason: job.error);
+    final target = File(
+      p.join(destination.destination(incoming).path, 'verified.bin'),
+    );
+    expect(
+      digest(await target.readAsBytes()),
+      digest(await file.readAsBytes()),
+    );
+  });
+
+  test('a legacy receiver keeps the original maximum range size', () async {
+    await startReceiver();
+    final previous = await HttpServer.bindSecure(local, 0, receiverId.context);
+    addTearDown(() => previous.close(force: true));
+    final lengths = <int>[];
+    var total = 0;
+    previous.listen((request) async {
+      await request.drain<void>();
+      final result = switch (request.uri.path) {
+        '/v1/offer' => {
+          'state': 'receiving',
+          'offsets': [0],
+        },
+        '/v1/chunk' => {'offset': total += request.contentLength},
+        _ => {'state': 'complete'},
+      };
+      if (request.uri.path == '/v1/chunk') lengths.add(request.contentLength);
+      request.response.write(jsonEncode(result));
+      await request.response.close();
+    });
+    const size = streamUploadMinimum + 256;
+    final file = await sparseContent('legacy.bin', size);
+    final sender = Sender(source, () => 'Pixel', senderId, () {});
+    final job = await sender.create(
+      Peer(peer.name, local, previous.port, receiverId.pin),
+      await buildManifest([file.path]),
+      encrypted: true,
+    );
+    await sender.run(job);
+    expect(job.state, JobState.complete, reason: job.error);
+    expect(lengths, [...List.filled(size ~/ chunkSize, chunkSize), 256]);
+  });
+
+  test(
+    'pausing aborts a stalled upload without advancing the checkpoint',
+    () async {
+      await startReceiver();
+      final stalled = await HttpServer.bindSecure(local, 0, receiverId.context);
+      addTearDown(() => stalled.close(force: true));
+      final arrived = Completer<void>();
+      stalled.listen((request) async {
+        if (request.uri.path == '/v1/chunk') {
+          arrived.complete();
+          return;
+        }
+        await request.drain<void>();
+        request.response.write(
+          jsonEncode({
+            'state': 'receiving',
+            'offsets': [0],
+          }),
+        );
+        await request.response.close();
+      });
+      final file = await content('stalled.bin', chunkSize + 256);
+      final sender = Sender(source, () => 'Pixel', senderId, () {});
+      final job = await sender.create(
+        Peer(peer.name, local, stalled.port, receiverId.pin),
+        await buildManifest([file.path]),
+        encrypted: true,
+      );
+      final running = sender.run(job);
+      await arrived.future.timeout(const Duration(seconds: 5));
+      sender.pause(job);
+      await running.timeout(const Duration(seconds: 5));
+      expect(job.state, JobState.paused);
+      expect(job.done, 0);
+      expect(job.progress, 0);
+    },
+  );
+
+  test(
+    'wrong certificate pin and declined offer cannot upload files',
+    () async {
+      await startReceiver(accept: false);
+      final file = await content('private.txt', 1024);
+      final sender = Sender(source, () => 'Pixel', senderId, () {});
+      final wrong = Peer('Imposter', local, receiver.port!, senderId.pin);
+      final entries = await buildManifest([file.path]);
+      final wrongJob = await sender.create(wrong, entries, encrypted: true);
+      await sender.run(wrongJob);
+      expect(wrongJob.state, JobState.interrupted);
+      expect(receiver.jobs, isEmpty);
+      expect(offers, 0);
+      final declined = await sender.create(peer, entries, encrypted: true);
+      await sender.run(declined);
+      expect(declined.state, JobState.declined, reason: declined.error);
+      expect(
+        await destination.partial(receiver.jobs[declined.id]!).exists(),
+        isFalse,
+      );
+    },
+  );
+
+  test('rejects a stale QR invite before offering a transfer', () async {
+    await startReceiver();
+    final current = receiver.invite('192.168.0.40');
+    final scanned = Peer.parseQr(current.value);
+    final paired = Peer(
+      peer.name,
+      peer.host,
+      peer.port,
+      scanned.pin,
+      invite: scanned.invite,
+    );
+    receiver.invite('192.168.0.40'); // Rotates the outstanding invite.
+    final file = await content('offer.txt', 300);
+    final sender = Sender(source, () => 'Laptop', senderId, () {});
+    final job = await sender.create(
+      paired,
+      await buildManifest([file.path]),
+      encrypted: true,
+    );
+    await sender.run(job);
+    expect(job.error, 'Pairing code expired. Scan a new code.');
+    expect(offers, 0);
+  });
+
+  test(
+    'saved devices persist only verified endpoints and survive reload',
+    () async {
+      await startReceiver();
+      const paths = MethodChannel('plugins.flutter.io/path_provider');
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(paths, (_) async => temporary.path);
+      FlutterSecureStorage.setMockInitialValues({
+        'peer-tls-identity-v1': jsonEncode({
+          'cert': senderId.certificate,
+          'key': senderId.privateKey,
+        }),
+      });
+      addTearDown(() {
+        messenger.setMockMethodCallHandler(paths, null);
+        FlutterSecureStorage.setMockInitialValues({});
+      });
+      final app = await AppState.load();
+      final invite = Peer(
+        peer.name,
+        peer.host,
+        peer.port,
+        peer.pin,
+        invite: secret(),
+      );
+      await expectLater(
+        app.saveDevice(invite),
+        throwsA(isA<TransferException>()),
+      );
+      await app.trust(invite);
+      await app.saveDevice(invite);
+
+      final restored = await AppState.load();
+      expect(restored.savedDevices.single.toJson(), peer.toJson());
+      expect(restored.savedDevices.single.invite, isNull);
+      await receiver.stop();
+      await startReceiver();
+      await restored.trust(
+        await probePeer(peer.host, peer.port, pin: peer.pin),
+      );
+      expect((await AppState.load()).savedDevices.single.port, peer.port);
+
+      await restored.removeSavedDevice(peer.pin);
+      final removed = await AppState.load();
+      expect(removed.savedDevices, isEmpty);
+      expect(removed.verified, contains(peer.pin));
+      await removed.saveDevice(peer);
+      await removed.forgetDevices();
+      final forgotten = await AppState.load();
+      expect(forgotten.savedDevices, isEmpty);
+      expect(forgotten.verified, isEmpty);
+    },
+  );
+
+  test('a fresh QR invite is accepted and consumed once', () async {
+    await startReceiver();
+    final qr = receiver.invite('192.168.0.40');
+    final scanned = Peer.parseQr(qr.value);
+    final paired = Peer(
+      peer.name,
+      peer.host,
+      peer.port,
+      scanned.pin,
+      invite: scanned.invite,
+    );
+    final pairedBack = <Peer>[];
+    receiver.onInvitePaired = pairedBack.add;
+    final file = await content('invite.txt', 1234);
+    final sender = Sender(source, () => 'Laptop', senderId, () {});
+    final entries = await buildManifest([file.path]);
+    final accepted = await sender.create(paired, entries, encrypted: true);
+    await sender.run(accepted);
+    expect(accepted.state, JobState.complete, reason: accepted.error);
+    final reused = await sender.create(paired, entries, encrypted: true);
+    await sender.run(reused);
+    expect(reused.error, 'Pairing code expired. Scan a new code.');
+    expect(offers, 1);
+    expect(pairedBack.map((p) => p.pin), [senderId.pin]);
+  });
+
+  test(
+    'cancelling a paused send removes partial files on the receiver',
+    () async {
+      await startReceiver();
+      final file = await content('discard.bin', chunkSize + 10);
+      late Sender sender;
+      Job? outgoing;
+      sender = Sender(source, () => 'Laptop', senderId, () {
+        final job = outgoing;
+        if (job != null &&
+            job.state == JobState.sending &&
+            job.done >= chunkSize) {
+          sender.pause(job);
+        }
+      });
+      final job = await sender.create(
+        peer,
+        await buildManifest([file.path]),
+        encrypted: true,
+      );
+      outgoing = job;
+      await sender.run(job);
+      expect(job.state, JobState.paused, reason: job.error);
+      final incoming = receiver.jobs[job.id]!;
+      expect(await destination.partial(incoming).exists(), isTrue);
+      await sender.cancel(job);
+      expect(job.state, JobState.cancelled);
+      expect(incoming.state, JobState.cancelled);
+      final recovered = destination.completedPartial(incoming);
+      expect(
+        await File(p.join(recovered.path, 'discard.bin')).exists(),
+        isFalse,
+      );
+      expect(await destination.partial(incoming).exists(), isFalse);
+    },
+  );
+
+  for (final keep in [true, false]) {
+    test(
+      'paused export survives cancellation with keep completed set to $keep',
+      () async {
+        await startReceiver();
+        final first = await content('done.bin', 128);
+        final second = await content('partial.bin', chunkSize + 10);
+        late Sender sender;
+        Job? outgoing;
+        sender = Sender(source, () => 'Laptop', senderId, () {
+          final job = outgoing;
+          if (job != null &&
+              job.state == JobState.sending &&
+              job.offsets[0] == 128) {
+            sender.pause(job);
+          }
+        }, parallelism: 1);
+        final job = await sender.create(
+          peer,
+          await buildManifest([first.path, second.path]),
+          encrypted: true,
+        );
+        outgoing = job;
+        await sender.run(job);
+        expect(job.state, JobState.paused);
+        final incoming = receiver.jobs[job.id]!;
+        final exported = await receiver.exportCompleted(incoming);
+        expect(
+          await File(p.join(exported.path, 'done.bin')).readAsBytes(),
+          await first.readAsBytes(),
+        );
+        expect(
+          await File(p.join(exported.path, 'partial.bin')).exists(),
+          isFalse,
+        );
+        expect(await destination.partial(incoming).exists(), isTrue);
+        await sender.cancel(job);
+        expect(job.state, JobState.cancelled);
+        expect(incoming.state, JobState.cancelled);
+        expect(incoming.fileChoicePending, isTrue);
+        expect((await destination.read()).single.fileChoicePending, isTrue);
+        await receiver.forget(incoming);
+        expect(receiver.jobs.containsKey(incoming.id), isTrue);
+        await sender.run(job);
+        await sender.run(job, reconnect: true);
+        expect(job.state, JobState.cancelled);
+        expect(offers, 1);
+        await receiver.cancel(incoming, keepCompleted: keep);
+        expect(incoming.fileChoicePending, isFalse);
+        expect(
+          incoming.state,
+          keep ? JobState.cancelledKept : JobState.cancelled,
+        );
+        final recovered = destination.completedPartial(incoming);
+        expect(await recovered.exists(), keep);
+        if (keep) {
+          expect(
+            await File(p.join(recovered.path, 'done.bin')).readAsBytes(),
+            await first.readAsBytes(),
+          );
+          expect(
+            await File(p.join(recovered.path, 'partial.bin')).exists(),
+            isFalse,
+          );
+        }
+        expect(await destination.partial(incoming).exists(), isFalse);
+        await receiver.forget(incoming);
+        expect(await exported.exists(), isTrue);
+        expect(await recovered.exists(), keep);
+      },
+    );
+  }
+
+  for (final initiatedBy in ['sender', 'receiver', 'offline sender']) {
+    test('permanent cancellation by $initiatedBy survives restart', () async {
+      await startReceiver();
+      final file = await content('unfinished.bin', chunkSize * 4 + 10);
+      late Sender sender;
+      Job? outgoing;
+      Future<void>? stop;
+      var triggered = false;
+      sender = Sender(source, () => 'Laptop', senderId, () {
+        final job = outgoing;
+        if (triggered ||
+            job == null ||
+            job.state != JobState.sending ||
+            job.done < chunkSize) {
+          return;
+        }
+        triggered = true;
+        if (initiatedBy == 'sender') {
+          stop = sender.cancel(job);
+        } else if (initiatedBy == 'receiver') {
+          stop = receiver.cancel(receiver.jobs[job.id]!, keepCompleted: false);
+        } else {
+          sender.pause(job);
+        }
+      }, parallelism: 1);
+      final job = await sender.create(
+        peer,
+        await buildManifest([file.path]),
+        encrypted: true,
+      );
+      outgoing = job;
+      await sender.run(job);
+      expect(triggered, isTrue);
+      await stop;
+      final offline = initiatedBy == 'offline sender';
+      if (offline) {
+        expect(job.state, JobState.paused);
+        await receiver.stop();
+        job.state = JobState.interrupted;
+        job.autoResume = true;
+        await sender.cancel(job);
+      }
+      expect(job.state, JobState.cancelled, reason: job.error);
+      expect(job.autoResume, isFalse);
+      final restored = (await source.read()).single;
+      expect(restored.state, JobState.cancelled);
+      expect(restored.cancelNoticePending, offline);
+      expect(restored.autoResume, isFalse);
+      if (offline) {
+        await startReceiver(jobs: await destination.read());
+        await sender.deliverCancellation(restored, endpoint: peer);
+        expect(restored.cancelNoticePending, isFalse);
+      }
+      await sender.run(restored, reconnect: true);
+      await sender.run(restored);
+      expect(offers, 1);
+      expect(restored.state, JobState.cancelled);
+      final incoming = receiver.jobs[job.id]!;
+      expect(incoming.state, JobState.cancelled);
+      expect(await destination.partial(incoming).exists(), isFalse);
+      expect((await destination.read()).single.state, JobState.cancelled);
+    });
+  }
+
+  test('retrying Keep completed recovers files finished after a failed cancellation', () async {
+    final failingJournal = _FailCancellationWriteJournal(
+      destination.root,
+      destination.received,
+    );
+    destination = failingJournal;
+    await startReceiver();
+    final first = await content('first.bin', 128);
+    final second = await content('second.bin', 256);
+    final third = await content('third.bin', 512);
+    late Sender sender;
+    late Job outgoing;
+    var pauseAfter = 1;
+    sender = Sender(source, () => 'Laptop', senderId, () {
+      if (outgoing.state == JobState.sending &&
+          outgoing.completedFiles == pauseAfter) {
+        sender.pause(outgoing);
+      }
+    }, parallelism: 1);
+    outgoing = await sender.create(
+      peer,
+      await buildManifest([first.path, second.path, third.path]),
+      encrypted: true,
+    );
+    await sender.run(outgoing);
+    var incoming = receiver.jobs[outgoing.id]!;
+    await expectLater(
+      receiver.cancel(incoming),
+      throwsA(isA<FileSystemException>()),
+    );
+    expect(await destination.completedPartial(incoming).exists(), isFalse);
+    await receiver.stop();
+    await startReceiver(jobs: await destination.read());
+
+    pauseAfter = 2;
+    await sender.run(outgoing, endpoint: peer);
+    incoming = receiver.jobs[outgoing.id]!;
+    expect(incoming.completedFiles, 2);
+    failingJournal.failPublication = true;
+    await expectLater(
+      receiver.cancel(incoming),
+      throwsA(isA<FileSystemException>()),
+    );
+    expect(incoming.state, JobState.cancelledKept);
+    expect(await destination.partial(incoming).exists(), isTrue);
+    await receiver.stop();
+    await startReceiver(jobs: await destination.read());
+    incoming = receiver.jobs[outgoing.id]!;
+    final recovered = await receiver.exportCompleted(incoming);
+    expect(
+      await File(p.join(recovered.path, 'first.bin')).readAsBytes(),
+      await first.readAsBytes(),
+    );
+    expect(
+      await File(p.join(recovered.path, 'second.bin')).readAsBytes(),
+      await second.readAsBytes(),
+    );
+    expect(await File(p.join(recovered.path, 'third.bin')).exists(), isFalse);
+    expect(await destination.partial(incoming).exists(), isFalse);
+  });
+
+  test('an active send can withdraw an offer awaiting approval', () async {
+    final offered = Completer<ReceiveOffer>();
+    await startReceiver(onOffer: offered.complete);
+    final file = await content('withdraw.bin', 128);
+    final sender = Sender(source, () => 'Laptop', senderId, () {});
+    final job = await sender.create(
+      peer,
+      await buildManifest([file.path]),
+      encrypted: true,
+    );
+    final running = sender.run(job);
+    final offer = await offered.future;
+    expect(sender.isRunning(job), isTrue);
+    await sender.cancel(job);
+    await running;
+    expect(job.state, JobState.cancelled);
+    expect(offer.job.state, JobState.declined);
+    expect(await destination.partial(offer.job).exists(), isFalse);
+  });
+
+  test('rejects an altered signed offer', () async {
+    await startReceiver();
+    final body = <String, dynamic>{
+      'id': secret(),
+      'token': secret(),
+      'name': 'Pixel',
+      'pin': senderId.pin,
+      'encrypted': true,
+      'entries': const <Map<String, Object?>>[],
+    };
+    final signature = senderId.sign(peer.pin, body);
+    body['name'] = 'Another device';
+    final client = HttpClient(
+      context: SecurityContext(withTrustedRoots: false),
+    );
+    client.badCertificateCallback = (cert, _, _) =>
+        digest(cert.der) == peer.pin;
+    try {
+      final request = await client.postUrl(
+        Uri(scheme: 'https', host: local, port: peer.port, path: '/v1/offer'),
+      );
+      request.write(
+        jsonEncode({
+          'offer': body,
+          'signature': signature,
+          'certificate': senderId.certificate,
+        }),
+      );
+      final response = await request.close();
+      expect(response.statusCode, 403);
+      await response.drain<void>();
+      expect(offers, 0);
+    } finally {
+      client.close(force: true);
+    }
+  });
+}
