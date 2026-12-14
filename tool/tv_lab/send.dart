@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:bytween/core/identity.dart';
+import 'package:bytween/core/range_worker.dart';
 import 'package:bytween/core/journal.dart';
 import 'package:bytween/core/models.dart';
 import 'package:bytween/core/sender.dart';
@@ -27,7 +28,7 @@ Future<void> main(List<String> args) async {
   );
   if (!pin.existsSync()) pin.writeAsStringSync(peer.pin);
   if (args.first == 'probe') return;
-  final sender = Sender(j, () => 'TV lab', id, () {});
+  final sender = Sender(j, () => 'TV lab', id, () {}, bundlePlain: false);
   final job = args.first == 'resume'
       ? (await j.read()).singleWhere((x) => x.state == JobState.interrupted)
       : await sender.create(
@@ -37,6 +38,12 @@ Future<void> main(List<String> args) async {
         );
   File('tx.pid').writeAsStringSync('$pid');
   await sender.run(job);
+  if (job.state == JobState.complete &&
+      job.entries.any((e) => e.size >= compactParallelMinimum) &&
+      args.first != 'resume' &&
+      completedWorkerRanges == 0) {
+    throw StateError('No native ranges used');
+  }
   if (job.state ==
       (args.first == 'decline' ? JobState.declined : JobState.complete)) {
     return;

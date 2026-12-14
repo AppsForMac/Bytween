@@ -13,7 +13,7 @@ def call(*args, timeout=30):
     return sp.check_output(args, timeout=timeout, text=True).strip()
 
 def shell(cmd):
-    return call('adb', 'shell', cmd)
+    return call('adb', 'shell', cmd, timeout=90)
 
 def app(cmd):
     return shell(f"run-as {pkg} sh -c '{cmd}'")
@@ -77,9 +77,11 @@ def verify(folder,expected,external=False):
 
 def launch():
     shell(f'am start -W -n {pkg}/.MainActivity')
+    time.sleep(3)
     until(lambda: sp.run(tx('probe'),stderr=sp.DEVNULL).returncode==0,75)
 
-forward(47437)
+for port in [47437,*range(47500,47512),47777]:
+    forward(port)
 launch()
 capture('home')
 path,checks=fixture(4,65536)
@@ -88,7 +90,11 @@ for action in ['decline','send']:
     time.sleep(2)
     capture(action)
     shell('input keyevent '+('22 23' if action=='send' else '23'))
-    assert proc.wait(timeout=20)==0
+    try:
+        assert proc.wait(timeout=12)==0
+    except Exception:
+        capture('failed-'+action)
+        raise
     if action=='decline':
         assert not app('find files/Bytween/Received -type f')
     time.sleep(1)
@@ -111,3 +117,99 @@ sp.run(tx('plain',path),check=True,timeout=30)
 verify('files/bench/out',checks)
 app('rm -rf files/bench/out/*')
 print('PASS benchmark adapter')
+
+def shape(*params):
+    for prefix_,dev in [(['sudo'],'labrx'),(['sudo','ip','netns','exec','bt-tx'],'labtx')]:
+        call(*prefix_,'tc','qdisc','replace','dev',dev,'root','netem',*params)
+
+# Isolate both directions, then restore the link. Interrupt a real sender
+# after a durable TV checkpoint, never merely after a sparse write.
+shape('loss','100%')
+assert sp.run(tx('probe'),timeout=9,stderr=sp.DEVNULL).returncode!=0
+shape('delay','10ms','rate','100mbit')
+path,checks=fixture(1,48*mib)
+Path('tx.pid').unlink(missing_ok=True)
+def checkpoints():
+    return set(app('find files/bench/state/transfers -name "*.offsets" -size +0c').splitlines())
+prior=checkpoints()
+proc=sp.Popen(tx('send',path))
+until(lambda: (checkpoints()-prior) and app('find files/bench/out/.incoming -type f | head -1'),15)
+pid=int(Path('tx.pid').read_text())
+assert Path(f'/proc/{pid}/exe').resolve()==base/'send'
+os.kill(pid,9)
+assert proc.wait(timeout=10)!=0
+assert not app('ls files/bench/out')
+time.sleep(1)
+sp.run(tx('resume'),check=True,timeout=50)
+verify('files/bench/out',checks)
+app('rm -rf files/bench/out/*')
+print('PASS TV isolation, restore, interrupted transfer, resume, verified output')
+shape('delay','0ms')
+
+def guest(cmd):
+    return ['adb','shell','cd /data/local/tmp && export HOME=/data/local/tmp TMPDIR=/data/local/tmp && '+cmd]
+
+for port in range(9009,9014):
+    call('adb','reverse',f'tcp:{port}',f'tcp:{port}')
+relay=sp.Popen([base/'croc','relay'],stdout=sp.DEVNULL,stderr=sp.DEVNULL)
+time.sleep(1)
+assert relay.poll() is None
+shell('mkdir -p /data/local/tmp/output')
+def delivery(name,path,checks):
+    if name=='croc':
+        secret=secrets.token_hex(16)
+        flags=['--relay6','','--yes','--no-compress','--disable-clipboard','--ignore-stdin','--no-update-check']
+        command=prefix+['CROC_SECRET='+secret,base/'croc','--relay','10.71.0.2:9009',*flags,'send','--no-local','--transport','relay',path.name]
+        get=guest("cd output && CROC_SECRET="+secret+" ../croc --relay 127.0.0.1:9009 --relay6 '' --yes --no-compress --disable-clipboard --ignore-stdin --no-update-check")
+        start=time.perf_counter()
+        sender=sp.Popen(command,cwd=path.parent,stdout=sp.DEVNULL,stderr=sp.DEVNULL)
+        try:
+            rx=sp.run(get,capture_output=True,timeout=110)
+            if rx.returncode:
+                print(rx.stderr[-480:].decode(errors='replace').replace(secret,'[test code]'))
+                raise RuntimeError('guest croc failed')
+            assert sender.wait(timeout=25)==0
+        finally:
+            if sender.poll() is None:sender.kill()
+    elif name=='tar-TCP':
+        receiver=sp.Popen(guest('cd output && nc -l -p 47777 | tar xf -'))
+        time.sleep(.4)
+        start=time.perf_counter()
+        sp.run(prefix+['bash','-o','pipefail','-c','tar -C src -cf - "$1" | socat -u - TCP:10.71.0.2:47777','tar',path.name],timeout=110,check=True)
+        assert receiver.wait(timeout=15)==0
+    else:
+        start=time.perf_counter()
+        sp.run(tx('send' if name=='Bytween' else 'plain',path),timeout=110,check=True)
+    elapsed=time.perf_counter()-start
+    if name in ('croc','tar-TCP'):
+        verify('/data/local/tmp/output',checks,True)
+        shell('rm -rf /data/local/tmp/output/*')
+    else:
+        verify('files/bench/out',checks)
+        app('rm -rf files/bench/out/*')
+    return round(elapsed,6)
+
+tools=['Bytween','croc','clear','tar-TCP']
+path,checks=fixture(8,65536)
+for name in tools[:]:
+    try:
+        print('preflight',name,delivery(name,path,checks))
+    except Exception as e:
+        if name not in ('croc','tar-TCP'):raise
+        print('Unavailable guest comparison',name,type(e).__name__)
+        tools.remove(name)
+        shell('rm -rf /data/local/tmp/output/*')
+for profile,n,size in [('uncapped',1,128*mib),('uncapped',1,512*mib),('uncapped',128,65536),('uncapped',4,64*mib),('constrained',1,32*mib),('constrained',32,65536)]:
+    if profile=='constrained':
+        shape('delay','10ms','rate','100mbit','loss','0.1%')
+    path,checks=fixture(n,size)
+    for i in range(4):
+        off=i%len(tools)
+        for tool in tools[off:]+tools[:off]:
+            elapsed=delivery(tool,path,checks)
+            row=dict(profile=profile,files=n,bytes=n*size,trial=i,tool=tool,seconds=elapsed,verified=True,layout='preserved')
+            with (base/'tv.jsonl').open('a') as dest:
+                print(json.dumps(row),file=dest)
+            print('TV',tool,profile,n,size,i,elapsed)
+relay.terminate()
+assert len(tools)==4,tools

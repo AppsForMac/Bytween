@@ -7,6 +7,7 @@ import 'package:bytween/main.dart' as ui;
 import 'package:bytween/app_state.dart' show platformFiles;
 import 'package:bytween/core/identity.dart';
 import 'package:bytween/core/receiver.dart';
+import 'package:bytween/core/range_worker.dart';
 import 'package:bytween/core/journal.dart';
 import 'package:bytween/core/models.dart';
 import 'package:bytween/tv/tv_platform.dart';
@@ -22,6 +23,7 @@ Future<void> main() async {
     await ui.main();
     return;
   }
+  if (!hasRangeWorkers) throw StateError('Native library not loaded');
   final dir = Directory('${root.path}/bench');
   final journal = Journal(
     Directory('${dir.path}/state'),

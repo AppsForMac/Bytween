@@ -22,6 +22,10 @@ jobs:
         with:
           flutter-version: '3.50.1'
           cache: true
+      - uses: actions/setup-go@v6
+        with:
+          go-version: '1.27.5'
+          cache: false
       - uses: gradle/actions/setup-gradle@v4
         with:
           cache-read-only: false
@@ -38,8 +42,25 @@ jobs:
           tar xzf build/lab/croc.tgz -C build/lab croc
           file build/lab/croc
           df -h /
+      - uses: actions/cache/restore@v4
+        id: binaries
+        with:
+          path: |
+            build/app/outputs/flutter-apk/app-release.apk
+            build/lab/lib/libbytween_lanes.so
+            build/lab/send
+          key: tv-aot-v1-${{ hashFiles('lib/**','native/lanes/**','tool/tv_lab/*.dart','tool/tv_lab/build.sh','tool/build-lanes.sh','android/**','pubspec*') }}
       - name: Compile the sender and a disposable AOT TV test APK
+        if: steps.binaries.outputs.cache-hit != 'true'
         run: bash tool/tv_lab/build.sh
+      - uses: actions/cache/save@v4
+        if: steps.binaries.outputs.cache-hit != 'true'
+        with:
+          path: |
+            build/app/outputs/flutter-apk/app-release.apk
+            build/lab/lib/libbytween_lanes.so
+            build/lab/send
+          key: ${{ steps.binaries.outputs.cache-primary-key }}
       - name: Boot TV and run the lab
         run: bash tool/tv_lab/run.sh
       - if: always()
