@@ -153,7 +153,11 @@ sp.run(tx('resume'),check=True,timeout=50)
 verify('files/bench/out',checks)
 app('rm -rf files/bench/out/*')
 print('PASS TV isolation, restore, interrupted transfer, resume, verified output')
-shape('delay','0ms')
+for ns,device in [(['sudo'],'labrx'),(['sudo','ip','netns','exec','bt-tx'],'labtx')]:
+    call(*ns,'tc','qdisc','del','dev',device,'root')
+    state=call(*ns,'tc','qdisc','show','dev',device)
+    assert 'netem' not in state and 'rate ' not in state,state
+    print('Uncapped',device,state)
 
 def guest(cmd):
     return ['adb','shell','cd /data/local/tmp && export HOME=/data/local/tmp TMPDIR=/data/local/tmp && '+cmd]

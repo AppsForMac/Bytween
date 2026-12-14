@@ -63,6 +63,8 @@ jobs:
           key: ${{ steps.binaries.outputs.cache-primary-key }}
       - name: Boot TV and run the lab
         run: bash tool/tv_lab/run.sh
+      - name: Validate all TV samples and summarize times
+        run: python3 tool/lab/rank.py --tv build/lab/tv.jsonl >> "$GITHUB_STEP_SUMMARY"
       - if: always()
         uses: actions/upload-artifact@v4
         with:

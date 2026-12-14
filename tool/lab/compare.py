@@ -315,7 +315,12 @@ if os.getenv('LANE_TEST'):
     network_checks()
     for role in ('old-tx','old-rx'):
         print('COMPAT',role,transfer(role,*source(1,128*MIB)))
-    shape('delay','0ms')
+    for side in ('tx','rx'):
+        tc=['sudo','ip','netns','exec','bt-'+side,'tc','qdisc']
+        sp.run([*tc,'del','dev','lab'+side,'root'],check=True)
+        state=sp.check_output([*tc,'show','dev','lab'+side],text=True)
+        check('netem' not in state and 'rate ' not in state, state)
+        print('Uncapped',side,state.strip())
     compare('uncapped',1,128*MIB)
     compare('uncapped',1,512*MIB)
     compare('uncapped',128,65536)

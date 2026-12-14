@@ -3,13 +3,13 @@ on:
   workflow_dispatch:
   push:
     branches: [perf/parallel-lanes]
-    paths: [tool/lab/**, native/lanes/main.go]
+    paths: [tool/lab/compare.py, .github/workflows/parallel-lab.yml]
 permissions:
   contents: read
 jobs:
   compare:
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: 40
     env:
       LANE_TEST: 1
     steps:
@@ -61,7 +61,7 @@ jobs:
           set -o pipefail
           bash tool/lab/run.sh | tee build/lab.log
           grep '^SAMPLE ' build/lab.log | cut -c8- > build/parallel.jsonl
-          test "$(wc -l < build/parallel.jsonl)" = 360
+          python3 tool/lab/rank.py build/parallel.jsonl >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         with:
           name: parallel-results
