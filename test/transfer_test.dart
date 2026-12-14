@@ -370,9 +370,13 @@ void main() {
     },
   );
 
-  for (final encrypted in [true, false]) {
+  for (final (encrypted, size) in [
+    (true, parallelFileMinimum + 731),
+    (false, parallelFileMinimum + 731),
+    (true, 4 * compactChunkSize + 731),
+  ]) {
     test(
-      'parallel ${encrypted ? 'TLS' : 'plaintext'} resumes out-of-order chunks after restart',
+      'parallel ${encrypted ? 'TLS' : 'plaintext'} resumes out-of-order chunks after restart ($size bytes)',
       () async {
         final journal = _OutOfOrderJournal(
           destination.root,
@@ -380,10 +384,7 @@ void main() {
         );
         destination = journal;
         await startReceiver(plaintext: !encrypted);
-        final file = await sparseContent(
-          'parallel.bin',
-          parallelFileMinimum + 731,
-        );
+        final file = await sparseContent('parallel.bin', size);
         final sender = Sender(
           source,
           () => 'Pixel',

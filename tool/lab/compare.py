@@ -201,11 +201,14 @@ def network_checks():
     transfer('Bytween', path, expected)
     print('PASS reconnect and hash check')
     # Abrupt sender interruption after a checkpoint, then reload its journal.
-    path, expected = source(1, 32 * MIB)
+    path, expected = source(1, 48 * MIB)
+    checkpoints = Path('rx-state/transfers')
+    previous = set(checkpoints.glob('*.offsets'))
     proc = sp.Popen(endpoint('tx', PEER, 'interrupt', path))
     deadline = CLOCK() + 15
     while CLOCK() < deadline and proc.poll() is None:
-        if any(f.stat().st_size >= 8 * MIB for f in RX.rglob('blob.bin')):
+        # A parallel write can extend a sparse file before any chunk is saved.
+        if any(f.stat().st_size >= 16 for f in set(checkpoints.glob('*.offsets')) - previous):
             break
         time.sleep(.02)
     else:
@@ -226,7 +229,8 @@ def compare(profile, count, size):
     print('Fixture', profile, count, size, hashlib.sha256(
         json.dumps(expected, sort_keys=True).encode()).hexdigest())
     for i in range(6):
-        for tool in TOOLS[i % len(TOOLS):] + TOOLS[:i % len(TOOLS)]:
+        start = (3 * i) % len(TOOLS)
+        for tool in TOOLS[start:] + TOOLS[:start]:
             elapsed, accepted, layout = transfer(tool, path, expected)
             row = dict(profile=profile, files=count, bytes=count * size, trial=i,
                        tool=tool, seconds=elapsed, after_approval=accepted, verified=True, layout=layout)

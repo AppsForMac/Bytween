@@ -615,7 +615,10 @@ class Sender {
         }
       }
 
-      final stripeMinimum = job.encrypted && offer['mediumParallelTls'] == true
+      final stripeMinimum =
+          job.compactRanges && offer['compactParallelTls'] == compactChunkSize
+          ? compactParallelMinimum
+          : job.encrypted && offer['mediumParallelTls'] == true
           ? mediumParallelMinimum
           : parallelFileMinimum;
       final stripe =

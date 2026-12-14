@@ -13,6 +13,8 @@ const maxDiscoveryAddresses = 8;
 const chunkSize = 4 * 1024 * 1024;
 const maxTransferRange = 32 * 1024 * 1024;
 const streamUploadMinimum = 64 * 1024 * 1024;
+const compactChunkSize = 8 * 1024 * 1024;
+const compactParallelMinimum = 3 * compactChunkSize;
 const parallelChunkSize = 32 * 1024 * 1024;
 const plainParallelChunkSize = 8 * 1024 * 1024;
 // Earlier receivers reject parallel ranges below 256 MiB.
@@ -473,8 +475,18 @@ class Job {
         _savedAhead(index, completedChunks[index] ?? const <int>{}),
   );
 
-  int get parallelChunkBytes =>
-      encrypted ? parallelChunkSize : plainParallelChunkSize;
+  // Only batches too small for legacy parallel uploads can use the new
+  // geometry. The manifest is immutable, including across a restart.
+  bool get compactRanges =>
+      encrypted &&
+      total >= compactParallelMinimum &&
+      total < streamUploadMinimum;
+
+  int get parallelChunkBytes {
+    if (compactRanges) return compactChunkSize;
+    return encrypted ? parallelChunkSize : plainParallelChunkSize;
+  }
+
   int get progress => min(
     total,
     done +

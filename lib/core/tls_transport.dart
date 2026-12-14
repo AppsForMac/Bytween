@@ -33,7 +33,18 @@ void _require(bool condition) {
 // Shared scratch space is used only within synchronous calls on this isolate.
 // No native-backed view survives a call or travels through a Dart stream.
 const _capacity = 256 * 1024;
-final _scratch = calloc<Uint8>(_capacity);
+
+// One allocation per isolate, freed when its backing view is collected.
+class _Buffer {
+  final pointer = calloc<Uint8>(_capacity);
+  late final bytes = pointer.asTypedList(
+    _capacity,
+    finalizer: calloc.nativeFree,
+  );
+}
+
+final _buffer = _Buffer();
+Pointer<Uint8> get _scratch => _buffer.pointer;
 
 class _Engine {
   _Engine(this.api, Identity? identity) {
@@ -80,7 +91,7 @@ class _Engine {
     try {
       final data = ascii.encode(pem);
       _require(data.length <= _capacity);
-      final bytes = _scratch.asTypedList(data.length);
+      final bytes = Uint8List.sublistView(_buffer.bytes, 0, data.length);
       bytes.setAll(0, data);
       final n = api.bioWrite(bio, _scratch.cast(), data.length);
       bytes.fillRange(0, data.length, 0);
@@ -117,7 +128,7 @@ class _Engine {
     _require(ssl != nullptr);
     for (var i = 0; i < bytes.length; i += _capacity) {
       final n = (bytes.length - i).clamp(0, _capacity);
-      _scratch.asTypedList(n).setRange(0, n, bytes, i);
+      _buffer.bytes.setRange(0, n, bytes, i);
       _require(api.bioWrite(input, _scratch.cast(), n) == n);
     }
   }
@@ -167,7 +178,7 @@ class _Engine {
 
   void encrypt(List<int> bytes, int i, int n) {
     _require(ssl != nullptr && !closed);
-    _scratch.asTypedList(n).setRange(0, n, bytes, i);
+    _buffer.bytes.setRange(0, n, bytes, i);
     api.errClearError();
     _require(api.sslWrite(ssl, _scratch.cast(), n) == n);
   }
@@ -402,14 +413,16 @@ class SystemTlsServer extends Stream<Socket> implements ServerSocket {
   @override
   InternetAddress get address => raw.address;
   Future<void> _accept(Socket socket) async {
-    if (accepted.isClosed ||
-        pending.length >= 32 ||
-        !isLocal(socket.remoteAddress.address)) {
+    if (accepted.isClosed || pending.length >= 32) {
       socket.destroy();
       return;
     }
     pending.add(socket);
     try {
+      if (!isLocal(socket.remoteAddress.address)) {
+        socket.destroy();
+        return;
+      }
       final tls = await _wrap(socket, identity: identity);
       if (accepted.isClosed || !pending.contains(socket)) {
         tls.destroy();

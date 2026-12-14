@@ -712,6 +712,7 @@ class Receiver {
     'plainRanges': true,
     'parallelUploads': maxParallelUploads,
     'mediumParallelTls': true,
+    if (job.compactRanges) 'compactParallelTls': compactChunkSize,
     if (job.completedChunks.isNotEmpty)
       'chunks': {
         for (final entry in job.completedChunks.entries)
@@ -811,8 +812,7 @@ class Receiver {
       var block = Uint8List(0);
       var blockOffset = 0;
       final folder = journal.partial(job).path;
-      // Each file is written in large blocks and closed without waiting for
-      // its flush, so the next file is written while the disk syncs. Files
+      // Overlap file opens, writes and flushes with network reads. Files
       // are acknowledged in bundle order as their flushes complete; every
       // file whose flush is done shares one journal append. A pause keeps
       // the files acknowledged so far, as before.
@@ -829,6 +829,7 @@ class Receiver {
         if (acking != null || ackError != null || upload.interrupted) return;
         final batch = <int>[];
         while (acked + batch.length < order.length &&
+            batch.length < max(1, order.length ~/ 2) &&
             flushed.contains(order[acked + batch.length])) {
           batch.add(order[acked + batch.length]);
         }
@@ -862,58 +863,59 @@ class Receiver {
                 });
       }
 
+      Future<void> save(int index, Uint8List bytes) async {
+        final file = File(safePath(folder, job.entries[index].path));
+        final handle = await file.open(mode: FileMode.write);
+        try {
+          upload.checkInterrupted();
+          await handle.writeFrom(bytes);
+          written[index] = bytes.length;
+          if (job.addTransferBytes(index, bytes.length)) _progress();
+          await handle.flush();
+        } finally {
+          await handle.close();
+        }
+        flushed.add(index);
+        acknowledgeReady();
+      }
+
       try {
+        var queuedBytes = 0;
         for (final index in order) {
           upload.checkInterrupted();
           if (ackError case final error?) throw error;
-          final entry = job.entries[index];
-          final handle = await File(safePath(folder, entry.path))
-              .open(mode: FileMode.write);
-          var closing = false;
-          try {
-            var remaining = entry.size;
-            final pending = BytesBuilder(copy: false);
-            while (remaining > 0) {
-              upload.checkInterrupted();
-              if (blockOffset == block.length) {
-                if (!await body.moveNext()) {
-                  throw const TransferException('Incomplete file bundle');
-                }
-                block = body.current;
-                blockOffset = 0;
-              }
-              final count = min(remaining, block.length - blockOffset);
-              pending.add(
-                Uint8List.sublistView(block, blockOffset, blockOffset + count),
-              );
-              remaining -= count;
-              blockOffset += count;
-              if (pending.length >= _writeSize || remaining == 0) {
-                final data = pending.takeBytes();
-                await handle.writeFrom(data);
-                written.update(
-                  index,
-                  (bytes) => bytes + data.length,
-                  ifAbsent: () => data.length,
-                );
-                if (job.addTransferBytes(index, data.length)) _progress();
-              }
-            }
+          final size = job.entries[index].size;
+          // Bound both open files and their combined payload per connection.
+          while (saving.length - waited >= _bundleFlushWindow ||
+              queuedBytes + size > maxBundleFileBytes) {
+            await saving[waited];
+            queuedBytes -= job.entries[order[waited++]].size;
             upload.checkInterrupted();
-            closing = true;
-            final saved = handle.flush().whenComplete(handle.close).then((_) {
-              flushed.add(index);
-              acknowledgeReady();
-            });
-            saved.ignore();
-            saving.add(saved);
-            // Bound the handles that wait for their flush.
-            if (saving.length - waited >= _bundleFlushWindow) {
-              await saving[waited++];
-            }
-          } finally {
-            if (!closing) await handle.close();
           }
+          final pending = BytesBuilder(copy: false);
+          while (pending.length < size) {
+            upload.checkInterrupted();
+            if (blockOffset == block.length) {
+              if (!await body.moveNext()) {
+                throw const TransferException('Incomplete file bundle');
+              }
+              block = body.current;
+              blockOffset = 0;
+            }
+            final count = min(
+              size - pending.length,
+              block.length - blockOffset,
+            );
+            pending.add(
+              Uint8List.sublistView(block, blockOffset, blockOffset + count),
+            );
+            blockOffset += count;
+          }
+          upload.checkInterrupted();
+          final saved = save(index, pending.takeBytes());
+          saved.ignore();
+          saving.add(saved);
+          queuedBytes += size;
         }
         if (blockOffset != block.length || await body.moveNext()) {
           throw const TransferException('Incorrect upload length');
@@ -979,7 +981,11 @@ class Receiver {
       final prefix = job.offsets[index];
       final start = job.parallelChunkStart(end);
       if (size <
-              (job.encrypted ? mediumParallelMinimum : parallelFileMinimum) ||
+              (job.compactRanges
+                  ? compactParallelMinimum
+                  : job.encrypted
+                  ? mediumParallelMinimum
+                  : parallelFileMinimum) ||
           start > prefix + job.parallelChunkBytes * parallelChunkWindow ||
           end != job.nextParallelChunkEnd(index, offset) ||
           offset != (start < prefix ? prefix : start) ||

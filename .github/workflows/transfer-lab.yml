@@ -49,7 +49,10 @@ jobs:
           uname -srmo
           lscpu | grep 'Model name'
       - name: Test separate peers and measure encrypted deliveries
-        run: bash tool/lab/run.sh
+        run: |
+          set -o pipefail
+          bash tool/lab/run.sh | tee build/lab.log
+          python3 tool/lab/report.py < build/lab.log >> "$GITHUB_STEP_SUMMARY"
   boundaries:
     strategy:
       fail-fast: false
@@ -69,5 +72,5 @@ jobs:
       - name: Consent, interruption, pairing, discovery and file integrity
         run: >-
           flutter test --no-pub --reporter expanded
-          test/transfer_test.dart test/pickup_qr_test.dart test/lan_release_test.dart
+          test/transfer_test.dart test/tls_transport_test.dart test/pickup_qr_test.dart test/lan_release_test.dart
           test/models_test.dart test/peer_diagnostics_test.dart

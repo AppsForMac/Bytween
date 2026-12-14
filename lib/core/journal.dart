@@ -143,6 +143,9 @@ class Journal {
       File(p.join(_records.path, 'in-${job.id}.offsets'));
 
   static const _chunkRecord = 1 << 31;
+  // A previous reader sees an out-of-bounds index and stops safely. It must
+  // never interpret an 8 MiB tail as a complete 32 MiB range after downgrade.
+  static const _compact = 1 << 30;
 
   // The receiver flushes the file data before appending this fixed-size record.
   // Validation during replay discards an incomplete final record after a crash.
@@ -150,7 +153,11 @@ class Journal {
       _recordCheckpoint(job, index, offset);
 
   Future<void> acknowledgeChunk(Job job, int index, int end) =>
-      _recordCheckpoint(job, index | _chunkRecord, end);
+      _recordCheckpoint(
+        job,
+        index | _chunkRecord | (job.compactRanges ? _compact : 0),
+        end,
+      );
 
   Future<void> discardChunks(Job job, int index) async {
     // Preserve the contiguous prefix before recording that a legacy upload
@@ -232,9 +239,12 @@ class Journal {
         final record = ByteData.sublistView(bytes);
         final tag = record.getUint32(0);
         final chunk = (tag & _chunkRecord) != 0;
-        final index = tag & ~_chunkRecord;
+        final compact = (tag & _compact) != 0;
+        final index = tag & ~(_chunkRecord | _compact);
         final offset = record.getUint64(4);
-        if (record.getUint32(12) != _checksum(bytes) ||
+        if ((compact && (!chunk || !job.compactRanges)) ||
+            (chunk && offset != 0 && compact != job.compactRanges) ||
+            record.getUint32(12) != _checksum(bytes) ||
             index >= job.entries.length ||
             offset < 0 ||
             offset > job.entries[index].size) {
