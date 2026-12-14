@@ -9,6 +9,7 @@ import 'package:crypto/crypto.dart' as crypto;
 
 import 'identity.dart';
 import 'tls_transport.dart';
+import 'writeback.dart';
 import 'journal.dart';
 import 'models.dart';
 import 'peer_diagnostics.dart';
@@ -1039,6 +1040,9 @@ class Receiver {
     );
     final handle = await file.open(mode: FileMode.append);
     var inFlight = 0;
+    final writeback = parallel && job.encrypted && length >= 16 * 1024 * 1024
+        ? Writeback.start(file, offset)
+        : null;
     var durable = offset;
     Future<void> checkpoint(int cursor) async {
       await handle.flush();
@@ -1093,6 +1097,7 @@ class Receiver {
             inFlight += block.length;
             if (job.addTransferBytes(index, block.length)) _progress();
             cursor += block.length;
+            writeback?.submitted(cursor);
             await hasher?.add(block);
             final pending = cursor - job.offsets[index];
             if (streaming &&
@@ -1124,6 +1129,7 @@ class Receiver {
         rethrow;
       }
     } finally {
+      writeback?.close();
       job.removeTransferBytes(index, inFlight);
       await handle.close();
     }

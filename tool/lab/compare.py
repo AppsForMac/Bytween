@@ -112,6 +112,11 @@ def destination(tool):
 
 def verify(tool, expected):
     dest = destination(tool)
+    if os.getenv('BYTWEEN_STORE'):
+        start = CLOCK()
+        with (dest / 'blob.bin').open('rb') as received:
+            os.fsync(received.fileno())
+        verify.sync = CLOCK() - start
     actual = digest_tree(dest)
     layout = 'preserved'
     if tool == 'LocalSend' and actual != expected and len(expected) > 1:
@@ -256,6 +261,23 @@ receivers['LocalSend'] = Receiver(LS, '--alias', 'Target', '--destination', str(
 time.sleep(1)
 check(receivers['LocalSend'].proc.poll() is None, receivers['LocalSend'].tail)
 check(relay.poll() is None, 'croc relay failed')
+if os.getenv('BYTWEEN_STORE'):
+    # Compare the same engine with and without early writeback. Keep the
+    # normal completion timer separate from the extra file sync at the end.
+    candidates = ['Bytween', 'Bytween-1.0', 'croc', 'LocalSend']
+    for size in (128, 512):
+        path, expected = source(1, size * MIB)
+        with path.open('rb') as src:
+            os.fsync(src.fileno())
+        for i in range(5):
+            start = i % len(candidates)
+            for tool in candidates[start:] + candidates[:start]:
+                elapsed, accepted, layout = transfer(tool, path, expected)
+                print('STORAGE', json.dumps(dict(store=os.environ['BYTWEEN_STORE'],
+                    tool='prior' if tool == 'Bytween-1.0' else tool, mib=size,
+                    trial=i, seconds=elapsed, after=accepted, sync=round(verify.sync, 6),
+                    verified=True), separators=(',', ':')))
+    sys.exit(0)
 for tool in ('croc', 'rclone', 'tar-SSH'):
     transfer(tool, *source(8, 65536))
     print('PASS', tool, 'folder preflight')

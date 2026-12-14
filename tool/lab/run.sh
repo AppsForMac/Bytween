@@ -4,7 +4,9 @@ set -euo pipefail
 [[ "${GITHUB_ACTIONS:-}" == true && "${RUNNER_ENVIRONMENT:-}" == github-hosted ]]
 umask 077
 base=$PWD
-work=$(mktemp -d "$HOME/bytween-lab.XXXXXXXX")
+root=$HOME
+if [[ "${BYTWEEN_STORE:-}" == memory ]]; then root=/dev/shm; fi
+work=$(mktemp -d "$root/bytween-lab.XXXXXXXX")
 cd "$work"
 cleanup() {
   for ns in bt-tx bt-rx; do
