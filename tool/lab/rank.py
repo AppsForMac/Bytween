@@ -54,7 +54,10 @@ def main():
     parser.add_argument('file')
     parser.add_argument('--tv', action='store_true')
     parser.add_argument('--csv')
+    parser.add_argument('--gib', action='store_true')
     args = parser.parse_args()
+    if args.gib:
+        SHAPES[:] = [('uncapped', 1, 1024*MIB, '1 GiB')]
     rows, groups, names = load(args.file, args.tv)
     if args.csv:
         with open(args.csv, 'w', newline='', encoding='utf-8') as stream:

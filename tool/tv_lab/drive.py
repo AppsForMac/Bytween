@@ -177,7 +177,7 @@ def delivery(name,path,checks):
         start=time.perf_counter()
         sender=sp.Popen(command,cwd=path.parent,stdout=sp.DEVNULL,stderr=sp.DEVNULL)
         try:
-            rx=sp.run(get,capture_output=True,timeout=110)
+            rx=sp.run(get,capture_output=True,timeout=180)
             if rx.returncode:
                 print(rx.stderr[-480:].decode(errors='replace').replace(secret,'[test code]'))
                 raise RuntimeError('guest croc failed')
@@ -188,11 +188,11 @@ def delivery(name,path,checks):
         receiver=sp.Popen(guest('cd output && nc -l -p 47777 | tar xf -'))
         time.sleep(.4)
         start=time.perf_counter()
-        sp.run(prefix+['bash','-o','pipefail','-c','tar -C src -cf - "$1" | socat -u - TCP:10.71.0.2:47777','tar',path.name],timeout=110,check=True)
+        sp.run(prefix+['bash','-o','pipefail','-c','tar -C src -cf - "$1" | socat -u - TCP:10.71.0.2:47777','tar',path.name],timeout=180,check=True)
         assert receiver.wait(timeout=15)==0
     else:
         start=time.perf_counter()
-        sp.run(tx('send' if name=='Bytween' else 'plain',path),timeout=110,check=True)
+        sp.run(tx('send' if name=='Bytween' else 'plain',path),timeout=180,check=True)
     elapsed=time.perf_counter()-start
     if name in ('croc','tar-TCP'):
         verify('/data/local/tmp/output',checks,True)
@@ -212,7 +212,10 @@ for name in tools[:]:
         print('Unavailable guest comparison',name,type(e).__name__)
         tools.remove(name)
         shell('rm -rf /data/local/tmp/output/*')
-for profile,n,size in [('uncapped',1,128*mib),('uncapped',1,512*mib),('uncapped',128,65536),('uncapped',4,64*mib),('constrained',1,32*mib),('constrained',32,65536)]:
+cases=[('uncapped',1,128*mib),('uncapped',1,512*mib),('uncapped',128,65536),('uncapped',4,64*mib),('constrained',1,32*mib),('constrained',32,65536)]
+if os.getenv('GIB_TEST')=='true':
+    cases=[('uncapped',1,1024*mib)]
+for profile,n,size in cases:
     if profile=='constrained':
         shape('delay','10ms','rate','100mbit','loss','0.1%')
     path,checks=fixture(n,size)

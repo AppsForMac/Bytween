@@ -161,7 +161,7 @@ def croc_copy(path):
     return CLOCK() - start
 
 
-def transfer(tool, path, expected):
+def transfer(tool, path, expected, *, blocked=False):
     dest = f'{IP}:{WORK}/{tool}/'
     commands = {
         'Bytween': [PEER, 'send', path],
@@ -203,7 +203,7 @@ def transfer(tool, path, expected):
         raise RuntimeError(f'{tool}: {proc.stdout[-800:]!r} {proc.stderr[-800:]!r}')
     layout = verify(tool, expected)
     if os.getenv('LANE_TEST') and tool in ('Bytween','clear') and len(expected)==1 and path.stat().st_size>=24*MIB:
-        check(b'WORKERS OK' in proc.stdout, 'Missing native workers '+str(proc.stdout))
+        check((b'WORKERS OK' in proc.stdout) != blocked, 'Unexpected worker state '+str(proc.stdout))
     return round(end - start, 6), round(end - receiver.approved, 6) if receiver else None, layout
 
 
@@ -309,6 +309,19 @@ if os.getenv('BYTWEEN_STORE'):
     sys.exit(0)
 if os.getenv('LANE_TEST'):
     receivers.update({'clear':receivers['Bytween'],'previous':receivers['Bytween-1.0']})
+    if os.getenv('GIB_TEST') == 'true':
+        # Restrict only the disposable sender namespace. Confirm that direct
+        # HTTPS still works when the extra data ports cannot be reached.
+        rule = ['-p','tcp','-d',IP,'!','--dport','47437','-j','REJECT','--reject-with','tcp-reset']
+        firewall = ['sudo','ip','netns','exec','bt-tx','iptables']
+        sp.run([*firewall,'-A','OUTPUT',*rule],check=True)
+        try:
+            transfer('Bytween', *source(1,128*MIB), blocked=True)
+            print('PASS encrypted fallback when only port 47437 is reachable')
+        finally:
+            sp.run([*firewall,'-D','OUTPUT',*rule],check=True)
+        compare('uncapped',1,1024*MIB)
+        sys.exit(0)
     for name in ('Bytween','clear','croc','tar-TCP','previous'):
         for n,size in [(1,128*MIB),(8,65536)]:
             print('PREFLIGHT',name,n,transfer(name,*source(n,size)))

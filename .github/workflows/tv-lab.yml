@@ -1,6 +1,11 @@
 name: TV transfer lab
 on:
   workflow_dispatch:
+    inputs:
+      gib:
+        type: boolean
+        description: Run the separate 1 GiB comparison
+        default: false
   push:
     branches: [perf/parallel-lanes]
     paths: ['tool/tv_lab/**', '.github/workflows/tv-lab.yml']
@@ -10,6 +15,8 @@ jobs:
   tv:
     runs-on: ubuntu-24.04
     timeout-minutes: 40
+    env:
+      GIB_TEST: ${{ github.event_name == 'push' || inputs.gib || false }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -64,7 +71,7 @@ jobs:
       - name: Boot TV and run the lab
         run: bash tool/tv_lab/run.sh
       - name: Validate all TV samples and summarize times
-        run: python3 tool/lab/rank.py --tv build/lab/tv.jsonl >> "$GITHUB_STEP_SUMMARY"
+        run: python3 tool/lab/rank.py ${{ (github.event_name == 'push' || inputs.gib) && '--gib' || '' }} --tv build/lab/tv.jsonl >> "$GITHUB_STEP_SUMMARY"
       - if: always()
         uses: actions/upload-artifact@v4
         with:
