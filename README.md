@@ -50,6 +50,27 @@ Use the [installation guide](docs/INSTALL.md) for per-platform steps, signatures
 
 This repository contains the standalone transfer application. It excludes persistent folder sharing, remote browsing, media streaming, guest web access and messaging.
 
+## Transfer benchmarks
+
+Median time from sender launch to successful exit on 14 December 2026. **Lower is faster.** Two virtual peers shared one GitHub-hosted Linux machine. The constrained link simulated 100 Mbit/s, 20 ms round trip and 0.1% packet loss per direction. Physical Wi-Fi and mobile speeds will vary.
+
+| Encrypted transfer | Bytween core | LocalSend CLI | SCP | rsync over SSH |
+| --- | ---: | ---: | ---: | ---: |
+| Uncapped · 128 MiB file | 1.805 s | 3.334 s | 0.566 s | 0.717 s |
+| Uncapped · 128 × 64 KiB | 0.165 s | 2.692 s | 0.327 s | 0.401 s |
+| Constrained · 32 MiB file | 3.688 s | 5.715 s | 3.512 s | 3.495 s |
+| Constrained · 32 × 64 KiB | 0.720 s | 3.539 s | 3.576 s | 0.858 s |
+
+**Why timing matters.** Overall times include connection setup and, where needed, automated approval. For the uncapped 128 MiB file, the median from approval to sender exit was **1.729 s for Bytween** (74.0 MiB/s) and **0.718 s for LocalSend CLI** (178.4 MiB/s). LocalSend CLI performs discovery before approval. Neither figure measures the graphical apps.
+
+Five measured copies per cell after one warm-up. All 80 measured copies matched the original file names and SHA-256 hashes. Bytween, SCP and rsync kept the nested folders. LocalSend CLI 1.19.1 saved the files together in one directory.
+
+[Full results and method](docs/benchmarks/README.md) · [Raw samples](docs/benchmarks/samples.jsonl) · [CI run](https://github.com/AppsForMac/Bytween/actions/runs/49231690335)
+
+### Shared Wi-Fi
+
+Receive starts enabled. Nearby devices may see your device name and discovery details. Use a trusted network, check both screens before accepting and switch Receive off when finished. When the network blocks devices from reaching each other, pairing by address or QR cannot restore connectivity. Use a private hotspot you control. See [what we tested](docs/benchmarks/README.md#reliability-and-privacy).
+
 ## Project
 
 [How transfers work](docs/PROTOCOL.md) · [Security](SECURITY.md) · [Release history](CHANGELOG.md) · [Third-party notices](third_party/README.md)
