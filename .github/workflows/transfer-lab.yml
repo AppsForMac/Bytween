@@ -2,7 +2,7 @@ name: Transfer lab
 on:
   workflow_dispatch:
   push:
-    branches: [ci/transfer-lab]
+    branches: [ci/transfer-lab, perf/encrypted-transfers]
     paths: [tool/lab/**, .github/workflows/transfer-lab.yml]
 permissions:
   contents: read
@@ -14,6 +14,7 @@ jobs:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
+          fetch-depth: 0
       - uses: subosito/flutter-action@v2
         with:
           flutter-version: '3.50.1'
@@ -21,7 +22,10 @@ jobs:
       - name: Compile the production transfer core
         run: |
           flutter pub get --enforce-lockfile
-          mkdir -p build/lab
+          mkdir -p build/lab build/baseline/tool/lab
+          git archive b7fae77d07f6abfc15bb03fa7e05f5a99407f210 lib pubspec.yaml pubspec.lock third_party assets | tar -x -C build/baseline
+          cp tool/lab/peer.dart build/baseline/tool/lab/
+          (cd build/baseline && flutter pub get --enforce-lockfile && dart compile exe tool/lab/peer.dart -o ../lab/legacy)
           dart compile exe tool/lab/peer.dart -o build/lab/peer
       - name: Verify the upstream LocalSend CLI and prepare network tools
         run: |
@@ -31,9 +35,16 @@ jobs:
           tar -xzf cli.tar.gz
           find . -name localsend-cli -type f -exec install -m 755 {} ls-cli \;
           ./ls-cli --version
+          curl --fail --location --retry 3 -o croc.tar.gz https://github.com/schollz/croc/releases/download/v11.7.2/croc_v11.7.2_Linux-64bit.tar.gz
+          echo "dbd52fdb8095a6a3219fa68775209bf7c98a8531c6b463aadff553f7319e19a7  croc.tar.gz" | sha256sum -c -
+          tar -xzf croc.tar.gz croc
+          ./croc --version
           sudo apt-get update -qq
-          sudo apt-get install -y iproute2 openssh-server rsync ethtool
+          sudo apt-get install -y iproute2 openssh-server rsync ethtool rclone
           ssh -V
+          openssl version
+          rclone version
+          tar --version | head -1
           rsync --version | head -1
           uname -srmo
           lscpu | grep 'Model name'

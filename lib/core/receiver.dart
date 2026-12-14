@@ -8,6 +8,7 @@ import 'dart:typed_data';
 import 'package:crypto/crypto.dart' as crypto;
 
 import 'identity.dart';
+import 'tls_transport.dart';
 import 'journal.dart';
 import 'models.dart';
 import 'peer_diagnostics.dart';
@@ -115,6 +116,7 @@ class Receiver {
   final _controlByHost = <String, int>{};
   int _controlRequests = 0;
   HttpServer? _secure;
+  SystemTlsServer? _listener;
   HttpServer? _plain;
   // v3 shell: several offers can wait for review at once.
   final _pending = <String, ReceiveOffer>{};
@@ -127,12 +129,20 @@ class Receiver {
 
   Future<void> start({int port = defaultPort, String host = '0.0.0.0'}) async {
     if (_secure != null) return;
-    _secure = await HttpServer.bindSecure(
-      host,
-      port,
-      identity.context,
-      shared: false,
-    );
+    if (hasSystemTls) {
+      _listener = SystemTlsServer(
+        await ServerSocket.bind(host, port),
+        identity,
+      );
+      _secure = HttpServer.listenOn(_listener!);
+    } else {
+      _secure = await HttpServer.bindSecure(
+        host,
+        port,
+        identity.context,
+        shared: false,
+      );
+    }
     try {
       if (allowPlain()) _plain = await HttpServer.bind(host, 0, shared: false);
     } catch (_) {
@@ -194,6 +204,8 @@ class Receiver {
     for (final server in servers) {
       await server?.close(force: true);
     }
+    await _listener?.close();
+    _listener = null;
     final uploads = _uploads.values.expand((files) => files.values).toList();
     for (final upload in uploads) {
       upload.interrupt();

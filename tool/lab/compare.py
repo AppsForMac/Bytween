@@ -6,6 +6,7 @@ from pathlib import Path
 import pty
 import random
 import shutil
+import secrets
 import subprocess as sp
 import sys
 import termios
@@ -21,7 +22,10 @@ PEER = str(BIN / 'peer')
 LS = str(BIN / 'ls-cli')
 SSH = f'ssh -F {WORK}/ssh.conf'
 RX = Path('rx-files')
-TOOLS = ('Bytween', 'LocalSend', 'SCP', 'rsync')
+OLD = str(BIN / 'legacy')
+CROC = str(BIN / 'croc')
+TOOLS = ('Bytween', 'Bytween-1.0', 'LocalSend', 'SCP', 'rsync', 'tar-SSH', 'rclone', 'croc')
+BT = {'Bytween', 'Bytween-1.0', 'old-tx', 'old-rx'}
 
 
 def check(ok, message):
@@ -98,9 +102,10 @@ def source(count, size):
 
 
 def destination(tool):
-    if tool != 'Bytween':
+    if tool not in BT:
         return Path(tool)
-    batches = [p for p in RX.iterdir() if p.is_dir() and p.name != '.incoming']
+    root = Path('old-files') if tool in ('Bytween-1.0', 'old-rx') else RX
+    batches = [p for p in root.iterdir() if p.is_dir() and p.name != '.incoming']
     check(len(batches) == 1, f'Expected one batch, found {len(batches)}')
     return batches[0]
 
@@ -118,19 +123,51 @@ def verify(tool, expected):
     else:
         check(actual == expected, f'{tool}: file tree or SHA-256 mismatch')
     shutil.rmtree(dest)
-    if tool != 'Bytween':
+    if tool not in BT:
         dest.mkdir()
     return layout
+
+
+def croc_copy(path):
+    # Dedicated relay in the receiving namespace. No internet route.
+    opts = ['CROC_SECRET=' + secrets.token_hex(16), CROC, '--relay', IP + ':9009',
+            '--relay6', '', '--no-compress', '--yes', '--disable-clipboard',
+            '--ignore-stdin', '--no-update-check']
+    send = endpoint('tx', *opts, 'send', '--no-local', '--transport', 'relay', path.name)
+    get = endpoint('rx', *opts)
+    start = CLOCK()
+    with sp.Popen(send, cwd=path.parent, stdout=sp.DEVNULL, stderr=sp.DEVNULL) as proc:
+        try:
+            result = sp.run(get, cwd='croc', capture_output=True, timeout=60)
+            check(result.returncode == 0, f'croc receive failed: {result.stderr[-350:]!r}')
+            check(proc.wait(timeout=15) == 0, 'croc send failed')
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+    return CLOCK() - start
 
 
 def transfer(tool, path, expected):
     dest = f'{IP}:{WORK}/{tool}/'
     commands = {
         'Bytween': [PEER, 'send', path],
+        'Bytween-1.0': [OLD, 'send', path, '--old'],
+        'old-tx': [OLD, 'send', path],
+        'old-rx': [PEER, 'send', path, '--old'],
+        'tar-SSH': ['bash', '-o', 'pipefail', '-c',
+                    'tar -C src -cf - "$1" | ssh -F ssh.conf 10.71.0.2 tar -C "$2" -xf -',
+                    'tar-SSH', path.name, WORK / tool],
+        'rclone': ['rclone', '--config', '/dev/null', '--sftp-host', IP,
+                   '--sftp-user', os.environ['USER'], '--sftp-key-file', WORK / 'client',
+                   '--sftp-known-hosts-file', WORK / 'known_hosts',
+                   'copy', 'src', f':sftp:{WORK}/rclone'],
         'LocalSend': [LS, '--alias', 'Source', 'send', '--to', IP, path],
         'SCP': ['scp', '-F', 'ssh.conf', '-r', path, dest],
         'rsync': ['rsync', '-r', '-e', SSH, path, dest],
     }
+    if tool == 'croc':
+        elapsed = croc_copy(path)
+        return round(elapsed, 6), None, verify(tool, expected)
     receiver = receivers.get(tool)
     if receiver:
         receiver.approved = None
@@ -189,14 +226,14 @@ def compare(profile, count, size):
     print('Fixture', profile, count, size, hashlib.sha256(
         json.dumps(expected, sort_keys=True).encode()).hexdigest())
     for i in range(6):
-        for tool in TOOLS[i % 4:] + TOOLS[:i % 4]:
+        for tool in TOOLS[i % len(TOOLS):] + TOOLS[:i % len(TOOLS)]:
             elapsed, accepted, layout = transfer(tool, path, expected)
             row = dict(profile=profile, files=count, bytes=count * size, trial=i,
                        tool=tool, seconds=elapsed, after_approval=accepted, verified=True, layout=layout)
             print('SAMPLE', json.dumps(row, separators=(',', ':')))
 
 
-for directory in ('tx', 'rx', 'LocalSend', 'SCP', 'rsync'):
+for directory in ('tx', 'rx', *(t for t in TOOLS if t not in BT)):
     Path(directory).mkdir()
 sp.run(endpoint('tx', 'ssh', '-F', 'ssh.conf', IP, 'true'), check=True, timeout=10)
 observer = sp.Popen(endpoint('rx', PEER, 'observe'), stdout=sp.PIPE, text=True)
@@ -206,10 +243,24 @@ announcement = observer.communicate(timeout=12)[0].strip()
 print(announcement or 'No discovery broadcast observed, continuing with explicit addresses')
 receivers = {'Bytween': Receiver(PEER, 'receive')}
 check(receivers['Bytween'].ready.wait(10), receivers['Bytween'].tail)
+receivers['Bytween-1.0'] = Receiver(OLD, 'receive', '--old')
+check(receivers['Bytween-1.0'].ready.wait(10), receivers['Bytween-1.0'].tail)
+receivers['old-tx'] = receivers['Bytween']
+receivers['old-rx'] = receivers['Bytween-1.0']
+relay = sp.Popen(endpoint('rx', CROC, 'relay'), stdout=sp.DEVNULL, stderr=sp.DEVNULL)
 receivers['LocalSend'] = Receiver(LS, '--alias', 'Target', '--destination', str(WORK / 'LocalSend'))
 time.sleep(1)
 check(receivers['LocalSend'].proc.poll() is None, receivers['LocalSend'].tail)
+check(relay.poll() is None, 'croc relay failed')
+for tool in ('croc', 'rclone', 'tar-SSH'):
+    transfer(tool, *source(8, 65536))
+    print('PASS', tool, 'folder preflight')
+path, expected = source(1, 128 * MIB)
+for i in range(4):
+    for tool in ('old-tx', 'old-rx'):
+        print('MIXED', tool, i, transfer(tool, path, expected))
 compare('uncapped', 1, 128 * MIB)
+compare('uncapped', 1, 512 * MIB)
 compare('uncapped', 128, 65536)
 network_checks()
 shape('delay', '10ms', 'rate', '100mbit', 'loss', '0.1%')

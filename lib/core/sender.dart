@@ -8,6 +8,7 @@ import 'dart:typed_data';
 import 'package:crypto/crypto.dart' as crypto;
 
 import 'identity.dart';
+import 'tls_transport.dart';
 import 'journal.dart';
 import 'file_blocks.dart' show fileBlockSize, readFileBlocks;
 import 'models.dart';
@@ -1096,6 +1097,10 @@ class _Channels {
   _Channels(this.peer, {SecureSocket? connectedSocket}) {
     _tls.badCertificateCallback = (certificate, address, _) =>
         address == peer.host && digest(certificate.der) == peer.pin;
+    if (hasSystemTls && connectedSocket == null) {
+      _pinnedTransport = true;
+      _tls.connectionFactory = (uri, _, _) => connectPinned(peer, uri);
+    }
     if (connectedSocket != null) {
       var used = false;
       _tls
@@ -1118,6 +1123,7 @@ class _Channels {
 
   final Peer peer;
   final _tls = _client();
+  bool _pinnedTransport = false;
   HttpClient? _plain;
   final _activeUploads = <HttpClientRequest>{};
   final settled = Completer<void>();
@@ -1192,6 +1198,7 @@ class _Channels {
       }
     }
     if (!isPlain &&
+        !_pinnedTransport &&
         (response.certificate == null ||
             digest(response.certificate!.der) != peer.pin)) {
       throw const TransferException(

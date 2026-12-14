@@ -41,8 +41,10 @@ Future<void> main(List<String> args) async {
     }
     throw StateError('Missing announcement');
   }
+  final old = args.contains('--old');
+  final port = old ? defaultPort + 1 : defaultPort;
   final receive = args.first == 'receive';
-  final role = receive ? 'rx' : 'tx';
+  final role = receive ? (old ? 'old' : 'rx') : 'tx';
   final journal = Journal(Directory('$role-state'), Directory('$role-files'));
   await journal.initialize();
   final certificate = File('$role.crt');
@@ -68,12 +70,14 @@ Future<void> main(List<String> args) async {
         offer.decide(stdin.readLineSync() == 'y');
       },
     );
-    await server.start(host: host);
+    await server.start(host: host, port: port);
     stdout.writeln('Ready');
     return;
   }
   final mode = args.first;
-  final pin = Identity.certificatePin(File('rx.crt').readAsStringSync());
+  final pin = Identity.certificatePin(
+    File(old ? 'old.crt' : 'rx.crt').readAsStringSync(),
+  );
   if (mode == 'blocked' || mode == 'mismatch') {
     try {
       await probePeer(
@@ -88,7 +92,7 @@ Future<void> main(List<String> args) async {
     }
     throw StateError('Unexpected connection');
   }
-  final peer = await probePeer(host, defaultPort, pin: pin);
+  final peer = await probePeer(host, port, pin: pin);
   final sender = Sender(journal, () => 'Lab sender', identity, () {});
   final job = mode == 'resume'
       ? (await journal.read()).singleWhere(
