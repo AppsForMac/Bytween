@@ -56,7 +56,7 @@ class AppState extends ChangeNotifier {
   late final Receiver receiver;
   late final Sender sender;
 
-  Map<String, ({int folders, bool receives})> _nearbySharing = {};
+  Map<String, bool> _nearbyReceivers = {};
   String name;
   bool allowPlain;
   final collection = ValueNotifier<Collection>(Collection.glacier);
@@ -341,7 +341,7 @@ class AppState extends ChangeNotifier {
     notifyListeners();
   }
 
-  bool acceptsTransfers(String pin) => _nearbySharing[pin]?.receives ?? true;
+  bool acceptsTransfers(String pin) => _nearbyReceivers[pin] ?? true;
   Map<String, int> _nearbyVersions = {};
   int? protocolVersion(String pin) => _nearbyVersions[pin];
   Future<void> saveVerifiedDevice(Peer peer) async {
@@ -441,7 +441,6 @@ class AppState extends ChangeNotifier {
           for (final host in hosts)
             if (isLocal(host) && !host.startsWith('127.')) host,
         ],
-        folders: (int.tryParse(text('sf')) ?? 0).clamp(0, 999),
         version: int.tryParse(text('v')) ?? 1,
         receives: text('rx') != '0',
       ));
@@ -454,14 +453,13 @@ class AppState extends ChangeNotifier {
         name: peer.name,
         port: peer.port,
         hosts: [peer.host],
-        folders: hint.folders,
         version: 2,
         receives: hint.receives,
       ));
     }
     final previous = _nearbyEndpoints;
     final merged = mergeAdverts(adverts);
-    _nearbySharing = merged.sharing;
+    _nearbyReceivers = merged.sharing;
     _nearbyVersions = merged.versions;
     _nearbyEndpoints = merged.endpoints;
     nearby =
@@ -511,7 +509,7 @@ class AppState extends ChangeNotifier {
 
   Future<void> _advertise() async {
     if (receiver.port case final port?) {
-      _beacon.publish(name, port, 0, receiver.acceptTransfers);
+      _beacon.publish(name, port, receiver.acceptTransfers);
     }
     try {
       final service = nsd.Service(
@@ -627,7 +625,7 @@ class AppState extends ChangeNotifier {
     }
   }
 
-  Future<({List<String> paths, String? text})?> takeSharedItems() async {
+  Future<List<String>?> takeSharedItems() async {
     final id = secret();
     final target = p.join(journal.imports.path, id);
     final documents = p.join(journal.documents.path, id);
@@ -637,10 +635,7 @@ class AppState extends ChangeNotifier {
         {'target': target, 'documents': documents},
       );
       if (value == null) return null;
-      return (
-        paths: List<String>.from(value['paths'] as List? ?? []),
-        text: value['text'] as String?,
-      );
+      return List<String>.from(value['paths'] as List? ?? []);
     } on PlatformException catch (error) {
       for (final path in [target, documents]) {
         final folder = Directory(path);
@@ -1342,12 +1337,12 @@ class AppState extends ChangeNotifier {
   @visibleForTesting
   ({
     Map<String, List<Peer>> endpoints,
-    Map<String, ({int folders, bool receives})> sharing,
+    Map<String, bool> sharing,
     Map<String, int> versions,
   })
   mergeAdverts(Map<String, List<DiscoveryAdvert>> adverts) {
     final endpoints = <String, List<Peer>>{};
-    final sharing = <String, ({int folders, bool receives})>{};
+    final sharing = <String, bool>{};
     final versions = <String, int>{};
     for (final MapEntry(key: pin, value: records) in adverts.entries) {
       final verified = _verifiedEndpoints[pin] ?? const {};
@@ -1377,7 +1372,7 @@ class AppState extends ChangeNotifier {
       endpoints[pin] = [
         for (final (host, port) in ranked) Peer(name, host, port, pin),
       ];
-      sharing[pin] = (folders: trusted.folders, receives: trusted.receives);
+      sharing[pin] = trusted.receives;
       versions[pin] = trusted.version;
     }
     return (endpoints: endpoints, sharing: sharing, versions: versions);
@@ -1483,7 +1478,6 @@ typedef DiscoveryAdvert = ({
   String name,
   int port,
   List<String> hosts,
-  int folders,
   int version,
   bool receives,
 });

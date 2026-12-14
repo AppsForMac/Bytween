@@ -243,9 +243,8 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
         try {
           final shared = await app.takeSharedItems();
           if (shared == null || !mounted) return;
-          if (shared.paths.isEmpty) return;
-          if (!mounted) return;
-          final paths = await app.stageMac(shared.paths);
+          if (shared.isEmpty) return;
+          final paths = await app.stageMac(shared);
           if (!mounted) return;
           setState(() {
             page = 0;
@@ -1861,12 +1860,12 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
               trailing: const Icon(Icons.history_outlined),
               title: const Text('Clear finished history'),
               subtitle: const Text(
-                'Removes messages and entries. Received files stay.',
+                'Removes finished transfers from this list. Received files stay.',
               ),
               onTap: () => action(() async {
                 if (await confirm(
                   'Clear finished history?',
-                  'Finished entries and received text messages will be removed. Received files will stay on this device.',
+                  'Finished transfers will disappear from history. Received files will stay on this device.',
                   'Clear history',
                 )) {
                   await app.clearHistory();

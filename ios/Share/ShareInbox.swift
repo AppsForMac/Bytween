@@ -39,8 +39,7 @@ enum ShareInbox {
       at: root, includingPropertiesForKeys: [.creationDateKey], options: .skipsHiddenFiles)
     let batches = entries.filter { batch in
       guard UUID(uuidString: batch.lastPathComponent) != nil else { return false }
-      if manager.fileExists(atPath: batch.appendingPathComponent("files").path)
-        || manager.fileExists(atPath: batch.appendingPathComponent("text").path) {
+      if manager.fileExists(atPath: batch.appendingPathComponent("files").path) {
         return true
       }
       // The app may have quit after moving the files out of this batch.
@@ -49,15 +48,9 @@ enum ShareInbox {
     }.sorted { created($0) < created($1) }
     guard let batch = batches.first else { return (nil, false) }
     let files = batch.appendingPathComponent("files", isDirectory: true)
-    let payload: [String: Any]
-    if manager.fileExists(atPath: files.path) {
-      let names = try manager.contentsOfDirectory(atPath: files.path)
-      try manager.moveItem(at: files, to: target)
-      payload = ["paths": names.sorted().map { target.appendingPathComponent($0).path }]
-    } else {
-      let text = try String(contentsOf: batch.appendingPathComponent("text"), encoding: .utf8)
-      payload = ["text": text]
-    }
+    let names = try manager.contentsOfDirectory(atPath: files.path)
+    try manager.moveItem(at: files, to: target)
+    let payload: [String: Any] = ["paths": names.sorted().map { target.appendingPathComponent($0).path }]
     try? manager.removeItem(at: batch)
     return (payload, batches.count > 1)
   }

@@ -442,22 +442,59 @@ class DropWaves extends CustomPainter {
           colors: [color.withValues(alpha: .125), color.withValues(alpha: 0)],
         ).createShader(halo),
     );
-    for (final r in [1.16, 1.65, 2.19]) {
-      canvas.drawCircle(
-        center,
-        r * y,
+    // Static, clipped ridgelines. The animated folder repaints independently.
+    const profile = [
+      0.49,
+      0.45,
+      0.46,
+      0.38,
+      0.39,
+      0.27,
+      0.32,
+      0.30,
+      0.36,
+      0.41,
+      0.43,
+      0.42,
+      0.45,
+      0.49,
+      0.42,
+      0.44,
+      0.34,
+      0.35,
+      0.23,
+      0.24,
+      0.12,
+      0.21,
+      0.23,
+      0.30,
+      0.29,
+      0.34,
+      0.38,
+    ];
+    final w = size.width, h = size.height;
+    for (int i = 0; i < 3; i++) {
+      final ridge = Path()..moveTo(0, h);
+      for (int j = 0; j < profile.length; j++) {
+        final x = j / (profile.length - 1);
+        final index = i == 1 ? profile.length - 1 - j : j;
+        final level = profile[index] * (1 - i * .17) + i * .135;
+        ridge.lineTo(x * w, h * level);
+      }
+      ridge
+        ..lineTo(w, h)
+        ..close();
+      canvas.drawPath(
+        ridge,
         Paint()
           ..shader = LinearGradient(
             begin: Alignment.topCenter,
             end: Alignment.bottomCenter,
             colors: [
-              color.withValues(alpha: .085),
-              color.withValues(alpha: .05),
+              color.withValues(alpha: .135 - i * .018),
               color.withValues(alpha: 0),
             ],
-          ).createShader(Rect.fromLTWH(0, 0, size.width, y * 1.94))
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = .9,
+          ).createShader(Rect.fromLTWH(0, h * (.12 + i * .135), w, h * .40)),
       );
     }
   }

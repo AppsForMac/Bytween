@@ -88,19 +88,7 @@ final class ShareViewController: UIViewController {
           count = try await stage(provider, type: type, in: directory, count: count)
         }
       } else {
-        var messages: [String] = []
-        for provider in providers {
-          if let value = try await loadText(provider) { messages.append(value) }
-        }
-        if messages.isEmpty {
-          messages = items.compactMap { $0.attributedContentText?.string }
-        }
-        let text = messages.joined(separator: "\n")
-        guard !text.isEmpty else { throw shareError("No supported items were shared.") }
-        guard text.utf8.count <= 16 * 1024 else {
-          throw shareError("Shared text must be 16 KB or smaller.")
-        }
-        try text.write(to: pending.appendingPathComponent("text"), atomically: true, encoding: .utf8)
+        throw shareError("Choose files or a folder to send.")
       }
       try ShareInbox.publish(pending)
     } catch {
@@ -143,28 +131,6 @@ final class ShareViewController: UIViewController {
       } else {
         _ = provider.loadInPlaceFileRepresentation(forTypeIdentifier: type.identifier) { url, _, error in
           copy(url, error)
-        }
-      }
-    }
-  }
-
-  private func loadText(_ provider: NSItemProvider) async throws -> String? {
-    let type: UTType
-    if provider.hasItemConformingToTypeIdentifier(UTType.url.identifier) {
-      type = .url
-    } else if provider.hasItemConformingToTypeIdentifier(UTType.plainText.identifier) {
-      type = .plainText
-    } else {
-      return nil
-    }
-    return try await withCheckedThrowingContinuation { continuation in
-      provider.loadItem(forTypeIdentifier: type.identifier, options: nil) { item, error in
-        if let error {
-          continuation.resume(throwing: error)
-        } else if let url = item as? URL, !url.isFileURL {
-          continuation.resume(returning: url.absoluteString)
-        } else {
-          continuation.resume(returning: (item as? String) ?? (item as? NSAttributedString)?.string)
         }
       }
     }

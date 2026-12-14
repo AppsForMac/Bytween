@@ -6,7 +6,7 @@ import 'dart:io';
 
 import 'models.dart';
 
-typedef LanHint = ({Peer peer, String os, int folders, bool receives});
+typedef LanHint = ({Peer peer, String os, bool receives});
 
 class LanBeacon {
   LanBeacon(this.self, this.changed);
@@ -54,7 +54,6 @@ class LanBeacon {
         return (
           peer: Peer(name, source, port, pin),
           os: os,
-          folders: count,
           receives: receives,
         );
       }
@@ -111,7 +110,6 @@ class LanBeacon {
             if (prev == null ||
                 prev.peer.port != hint.peer.port ||
                 prev.peer.name != hint.peer.name ||
-                prev.folders != hint.folders ||
                 prev.receives != hint.receives ||
                 prev.os != hint.os) {
               _debounce ??= Timer(const Duration(milliseconds: 60), () {
@@ -151,7 +149,7 @@ class LanBeacon {
     _announce();
   }
 
-  void publish(String name, int servicePort, int count, bool receives) {
+  void publish(String name, int servicePort, bool receives) {
     _announcement = utf8.encode(
       jsonEncode([
         'DD4',
@@ -159,7 +157,7 @@ class LanBeacon {
         name,
         servicePort,
         Platform.operatingSystem,
-        count.clamp(0, 999),
+        0, // Reserved wire field.
         receives,
       ]),
     );
