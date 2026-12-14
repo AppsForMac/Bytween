@@ -21,10 +21,12 @@ for side in tx rx; do
   n=1
   if [[ "$side" == rx ]]; then n=2; fi
   sudo ip -n bt-$side link set lo up
-  sudo ip -n bt-$side addr add "10.71.0.$n/30" dev "lab$side"
+  sudo ip -n bt-$side addr add "10.71.0.$n/30" brd + dev "lab$side"
   sudo ip -n bt-$side link set dev "lab$side" up
   sudo ip netns exec bt-$side ethtool -K "lab$side" tso off gso off gro off
-  sudo ip -n bt-$side route
+  # No default route. Limit IPv4 broadcast to the lab cable explicitly.
+  sudo ip -n bt-$side route replace broadcast 255.255.255.255/32 dev "lab$side" table local
+  sudo ip -n bt-$side route show table all
 done
 
 # Temporary keys and a pinned host, reachable only over the test cable.

@@ -202,8 +202,8 @@ sp.run(endpoint('tx', 'ssh', '-F', 'ssh.conf', IP, 'true'), check=True, timeout=
 observer = sp.Popen(endpoint('rx', PEER, 'observe'), stdout=sp.PIPE, text=True)
 check(observer.stdout.readline().strip() == 'Listening', 'Discovery observer failed')
 sp.run(endpoint('tx', PEER, 'announce'), check=True, timeout=10)
-print(observer.communicate(timeout=12)[0].strip())
-check(observer.returncode == 0, 'No discovery packet observed')
+announcement = observer.communicate(timeout=12)[0].strip()
+print(announcement or 'No discovery broadcast observed, continuing with explicit addresses')
 receivers = {'Bytween': Receiver(PEER, 'receive')}
 check(receivers['Bytween'].ready.wait(10), receivers['Bytween'].tail)
 receivers['LocalSend'] = Receiver(LS, '--alias', 'Target', '--destination', str(WORK / 'LocalSend'))
@@ -218,3 +218,5 @@ compare('constrained', 32, 65536)
 for side in ('tx', 'rx'):
     sp.run(['sudo', 'ip', 'netns', 'exec', 'bt-' + side, 'tc', '-s',
             'qdisc', 'show', 'dev', 'lab' + side], check=True)
+check(observer.returncode == 0 and 'parsed=true' in announcement,
+      'Expected the receiver to parse the live broadcast')
