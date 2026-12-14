@@ -16,14 +16,14 @@ cleanup() {
 sudo ip netns add bt-tx
 trap cleanup EXIT
 sudo ip netns add bt-rx
-sudo ip link add tx netns bt-tx type veth peer name rx netns bt-rx
+sudo ip -n bt-tx link add name labtx type veth peer name labrx netns bt-rx
 for side in tx rx; do
   n=1
   if [[ "$side" == rx ]]; then n=2; fi
   sudo ip -n bt-$side link set lo up
-  sudo ip -n bt-$side addr add "10.71.0.$n/30" dev "$side"
-  sudo ip -n bt-$side link set "$side" up
-  sudo ip netns exec bt-$side ethtool -K "$side" tso off gso off gro off
+  sudo ip -n bt-$side addr add "10.71.0.$n/30" dev "lab$side"
+  sudo ip -n bt-$side link set dev "lab$side" up
+  sudo ip netns exec bt-$side ethtool -K "lab$side" tso off gso off gro off
   sudo ip -n bt-$side route
 done
 

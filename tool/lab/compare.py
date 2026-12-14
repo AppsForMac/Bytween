@@ -40,8 +40,8 @@ def endpoint(side, *cmd):
 def shape(*args):
     for side in ('tx', 'rx'):
         tc = ['sudo', 'ip', 'netns', 'exec', 'bt-' + side, 'tc']
-        sp.run([*tc, 'qdisc', 'replace', 'dev', side, 'root', 'netem', *args], check=True)
-        sp.run([*tc, 'qdisc', 'show', 'dev', side], check=True)
+        sp.run([*tc, 'qdisc', 'replace', 'dev', 'lab' + side, 'root', 'netem', *args], check=True)
+        sp.run([*tc, 'qdisc', 'show', 'dev', 'lab' + side], check=True)
 
 
 class Receiver:
@@ -201,4 +201,4 @@ compare('constrained', 1, 32 * MIB)
 compare('constrained', 32, 65536)
 for side in ('tx', 'rx'):
     sp.run(['sudo', 'ip', 'netns', 'exec', 'bt-' + side, 'tc', '-s',
-            'qdisc', 'show', 'dev', side], check=True)
+            'qdisc', 'show', 'dev', 'lab' + side], check=True)

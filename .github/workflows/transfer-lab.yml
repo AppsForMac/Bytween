@@ -39,3 +39,24 @@ jobs:
           lscpu | grep 'Model name'
       - name: Test separate peers and measure encrypted deliveries
         run: bash tool/lab/run.sh
+  boundaries:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.50.1'
+          cache: false
+      - run: flutter pub get --enforce-lockfile
+      - name: Consent, interruption, pairing, discovery and file integrity
+        run: >-
+          flutter test --no-pub --reporter expanded
+          test/transfer_test.dart test/pickup_qr_test.dart test/lan_release_test.dart
+          test/models_test.dart test/peer_diagnostics_test.dart
