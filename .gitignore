@@ -53,3 +53,4 @@ android/.kotlin/
 *.pem
 *.jks
 .env*
+/android/app/src/main/jniLibs/*/libbytween_lanes.*

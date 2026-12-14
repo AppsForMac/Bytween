@@ -14,6 +14,9 @@ if [[ ${2:-} != --from-bundle ]]; then
 fi
 bundle=build/linux/x64/release/bundle
 test -x "$bundle/bytween"
+if [[ ${2:-} != --from-bundle ]]; then
+  bash tool/build-lanes.sh linux "$bundle/lib"
+fi
 version=$(awk '/^version:/{sub(/\+.*/, "", $2); print $2}' pubspec.yaml)
 mkdir -p "$output"
 output=$(realpath "$output")

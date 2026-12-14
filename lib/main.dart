@@ -19,6 +19,11 @@ Future<void> main() async {
       'Geist',
     ], await rootBundle.loadString('assets/fonts/Geist-OFL.txt'));
   });
+  LicenseRegistry.addLicense(() async* {
+    yield LicenseEntryWithLineBreaks(const [
+      'Go standard library',
+    ], await rootBundle.loadString('native/lanes/GO-LICENSE'));
+  });
   // Android TV, Google TV and Fire TV get the 10-foot layout.
   runApp(BytweenApp(tv: await TvPlatform.isTv()));
 }

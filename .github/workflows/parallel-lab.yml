@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
   push:
     branches: [perf/parallel-lanes]
-    paths: [tool/lab/**, native/lanes/**, .github/workflows/parallel-lab.yml]
+    paths: [tool/lab/**, native/lanes/main.go]
 permissions:
   contents: read
 jobs:

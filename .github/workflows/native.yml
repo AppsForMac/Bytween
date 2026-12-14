@@ -15,6 +15,16 @@ jobs:
       - run: dart format --output=none --set-exit-if-changed lib test tool
       - run: flutter analyze
       - run: flutter test
+      - uses: actions/setup-go@v6
+        with:
+          go-version: '1.27.5'
+          cache: false
+      - name: Check range bounds, cancellation, TLS pinning and concurrent writes
+        working-directory: native/lanes
+        run: |
+          test -z "$(gofmt -l .)"
+          go vet ./...
+          go test -race -v ./...
   native:
     strategy:
       fail-fast: false
@@ -59,9 +69,22 @@ jobs:
           flutter-version: '3.50.1'
           cache: true
       - run: flutter pub get --enforce-lockfile
+      - if: matrix.target == 'linux' || matrix.target == 'android-tv'
+        uses: actions/setup-go@v6
+        with:
+          go-version: '1.27.5'
+          cache: false
+      - if: matrix.target == 'android-tv'
+        run: bash tool/android-lanes.sh
       - run: ${{ matrix.build }}
         env:
           NSIS_X86_STUB: '1'
+      - if: matrix.target == 'android-tv'
+        run: |
+          unzip -Z1 build/app/outputs/flutter-apk/app-debug.apk > build/apk.list
+          for abi in x86_64 arm64-v8a armeabi-v7a; do
+            grep -Fx "lib/$abi/libbytween_lanes.so" build/apk.list
+          done
       - if: matrix.target == 'ios-simulator'
         run: ditto -c -k --sequesterRsrc --keepParent build/ios/iphonesimulator/Runner.app build/Bytween-1.0.0-iOS-Simulator.zip
       - uses: actions/upload-artifact@v4

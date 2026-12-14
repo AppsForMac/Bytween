@@ -45,6 +45,7 @@ flutter:
       fonts:
         - asset: assets/fonts/Geist.ttf
   assets:
+    - native/lanes/GO-LICENSE
     - assets/brand/mark.png
     - assets/fonts/Geist-OFL.txt
     - assets/brand/tv_banner.png

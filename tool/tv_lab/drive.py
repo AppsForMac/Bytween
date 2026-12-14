@@ -82,28 +82,37 @@ def launch():
 
 for port in [47437,*range(47500,47512),47777]:
     forward(port)
-launch()
-capture('home')
-path,checks=fixture(4,65536)
-for action in ['decline','send']:
-    proc=sp.Popen(tx(action,path))
-    time.sleep(2)
-    capture(action)
-    shell('input keyevent '+('22 23' if action=='send' else '23'))
-    try:
-        assert proc.wait(timeout=12)==0
-    except Exception:
-        capture('failed-'+action)
-        raise
-    if action=='decline':
-        assert not app('find files/Bytween/Received -type f')
-    time.sleep(1)
-verify('files/Bytween/Received',checks)
-capture('inbox')
-print('PASS TV launch, remote decline, remote accept, folder and SHA-256')
+failures=[]
+try:
+    launch()
+    capture('home')
+    path,checks=fixture(4,65536)
+    for action in ['decline','send']:
+        proc=sp.Popen(tx(action,path))
+        time.sleep(2)
+        capture(action)
+        shell('input keyevent '+('22 23' if action=='send' else '23'))
+        try:
+            assert proc.wait(timeout=12)==0
+        except Exception:
+            capture('failed-'+action)
+            raise
+        if action=='decline':
+            assert not app('find files/Bytween/Received -type f')
+        time.sleep(1)
+    verify('files/Bytween/Received',checks)
+    capture('inbox')
+    print('PASS TV launch, remote decline, remote accept, folder and SHA-256')
+except Exception as exc:
+    import traceback
+    traceback.print_exc()
+    failures.append('remote control')
+    if 'proc' in globals() and proc.poll() is None:
+        proc.terminate()
+    capture('ui-check')
 shell(f'am force-stop {pkg}')
 app('touch files/lab')
-Path('tv.pin').unlink()
+Path('tv.pin').unlink(missing_ok=True)
 launch()
 forward(int(app('cat files/bench/port')))
 sp.run(tx('send',path),check=True,timeout=30)
@@ -213,3 +222,4 @@ for profile,n,size in [('uncapped',1,128*mib),('uncapped',1,512*mib),('uncapped'
             print('TV',tool,profile,n,size,i,elapsed)
 relay.terminate()
 assert len(tools)==4,tools
+assert not failures,failures

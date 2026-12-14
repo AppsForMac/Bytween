@@ -1,0 +1,161 @@
+package main
+
+import (
+	"bytes"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/sha256"
+	"crypto/x509"
+	"encoding/hex"
+	"encoding/pem"
+	"math/big"
+	"os"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+)
+
+func pair(t *testing.T) (spec, spec) {
+	t.Helper()
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cert := &x509.Certificate{SerialNumber: big.NewInt(1), NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour)}
+	der, err := x509.CreateCertificate(rand.Reader, cert, cert, &key.PublicKey, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	encoded, err := x509.MarshalECPrivateKey(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	digest := sha256.Sum256(der)
+	dir := t.TempDir()
+	src := spec{Path: dir + "/source", Host: "127.0.0.1", Pin: hex.EncodeToString(digest[:]), Ticket: strings.Repeat("T", 32), Offset: 19, Length: 512*1024 + 11}
+	dst := src
+	dst.Path = dir + "/dest"
+	dst.Cert = string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}))
+	dst.Key = string(pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: encoded}))
+	data := make([]byte, src.Length+src.Offset+5)
+	rand.Read(data)
+	if err = os.WriteFile(src.Path, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(dst.Path, make([]byte, len(data)), 0600); err != nil {
+		t.Fatal(err)
+	}
+	return src, dst
+}
+
+func runPair(t *testing.T, s, d spec) (error, error) {
+	t.Helper()
+	ln, err := listen("127.0.0.1", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Port = ln.Addr().(*net.TCPAddr).Port
+	stop := make(chan struct{})
+	done := make(chan struct{})
+	defer close(done)
+	result := make(chan error, 1)
+	go func() { result <- (&operation{stop: stop}).transfer(d, ln, done) }()
+	err = (&operation{stop: stop}).transfer(s, nil, done)
+	return err, <-result
+}
+
+func TestRange(t *testing.T) {
+	for _, plain := range []bool{false, true} {
+		s, d := pair(t)
+		s.Plain = plain
+		d.Plain = plain
+		if a, b := runPair(t, s, d); a != nil || b != nil {
+			t.Fatal(a, b)
+		}
+		got, _ := os.ReadFile(d.Path)
+		want, _ := os.ReadFile(s.Path)
+		clear(want[:s.Offset])
+		clear(want[s.Offset+s.Length:])
+		if !bytes.Equal(got, want) {
+			t.Fatal("bytes outside range changed or range incomplete")
+		}
+	}
+}
+
+func TestParallel(t *testing.T) {
+	s, d := pair(t)
+	var wg sync.WaitGroup
+	for i := range 4 {
+		a, b := s, d
+		a.Offset = int64(i) * 131072
+		b.Offset = a.Offset
+		a.Length = 131072
+		b.Length = a.Length
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if x, y := runPair(t, a, b); x != nil || y != nil {
+				t.Error(x, y)
+			}
+		}()
+	}
+	wg.Wait()
+	got, _ := os.ReadFile(d.Path)
+	want, _ := os.ReadFile(s.Path)
+	if !bytes.Equal(got[:524288], want[:524288]) {
+		t.Fatal("bad parallel output")
+	}
+}
+
+func TestMismatch(t *testing.T) {
+	s, d := pair(t)
+	wrong := s
+	wrong.Pin = strings.Repeat("0", 64)
+	if a, b := runPair(t, wrong, d); a == nil || b == nil {
+		t.Fatal("accepted unpinned peer")
+	}
+	s.Ticket = strings.Repeat("A", 32)
+	if _, b := runPair(t, s, d); b == nil {
+		t.Fatal("accepted wrong ticket")
+	}
+	data, _ := os.ReadFile(d.Path)
+	if !bytes.Equal(data, make([]byte, len(data))) {
+		t.Fatal("unexpected encrypted writes")
+	}
+	s.Plain = true
+	d.Plain = true
+	if _, b := runPair(t, s, d); b == nil {
+		t.Fatal("accepted mismatched HMAC")
+	}
+}
+func TestCancelAndTruncate(t *testing.T) {
+	s, d := pair(t)
+	if err := os.Truncate(s.Path, s.Length-1); err != nil {
+		t.Fatal(err)
+	}
+	if a, b := runPair(t, s, d); a == nil || b == nil {
+		t.Fatal("accepted truncated source")
+	}
+	ln, err := listen("127.0.0.1", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stop := make(chan struct{})
+	close(stop)
+	started := time.Now()
+	if (&operation{stop: stop}).transfer(d, ln, make(chan struct{})) == nil || time.Since(started) > 2*time.Second {
+		t.Fatal("cancel missed")
+	}
+}
+func TestBounds(t *testing.T) {
+	s, _ := pair(t)
+	s.Port = 12345
+	for _, n := range []int64{-1, 0, 32<<20 + 1} {
+		s.Length = n
+		if _, err := start(s); err == nil {
+			t.Fatal("accepted invalid size")
+		}
+	}
+}
