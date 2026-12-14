@@ -1,0 +1,50 @@
+name: TV transfer lab
+on:
+  workflow_dispatch:
+  push:
+    branches: [perf/parallel-lanes]
+    paths: ['tool/tv_lab/**', '.github/workflows/tv-lab.yml']
+permissions:
+  contents: read
+jobs:
+  tv:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.50.1'
+          cache: true
+      - name: Set up disposable TV
+        run: |
+          sudo chown "$USER" /dev/kvm
+          sudo apt-get update -qq && sudo apt-get install -y socat
+          mkdir -p build/lab
+          sdkmanager "system-images;android-34;android-tv;x86_64" "emulator" > build/lab/sdk.log
+          echo no | avdmanager create avd -n lab -k "system-images;android-34;android-tv;x86_64" -d tv_1080p
+          curl -fsSL --retry 3 -o build/lab/croc.tgz https://github.com/schollz/croc/releases/download/v11.7.2/croc_v11.7.2_Linux-64bit.tar.gz
+          echo "dbd52fdb8095a6a3219fa68775209bf7c98a8531c6b463aadff553f7319e19a7  build/lab/croc.tgz" | sha256sum -c -
+          tar xzf build/lab/croc.tgz -C build/lab croc
+          file build/lab/croc
+          df -h /
+      - name: Compile the sender and a disposable AOT TV test APK
+        run: bash tool/tv_lab/build.sh
+      - name: Boot TV and run the lab
+        run: bash tool/tv_lab/run.sh
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: tv-evidence
+          path: |
+            build/lab/*.png
+            build/lab/*.xml
+            build/lab/*.jsonl
+            build/lab/emulator.log
+          retention-days: 7
