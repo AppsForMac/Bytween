@@ -1476,6 +1476,136 @@ void main() {
     expect(await destination.partial(offer.job).exists(), isFalse);
   });
 
+  group('shared network and delivery boundaries', () {
+    Future<Job> prepare(Sender sender, List<File> files) async => sender.create(
+      peer,
+      await buildManifest(files.map((f) => f.path).toList()),
+      encrypted: true,
+    );
+
+    test(
+      'no staging while approval is pending, even for a repeat sender',
+      () async {
+        final second = Completer<ReceiveOffer>();
+        await startReceiver(
+          onOffer: (offer) {
+            if (offers == 1) {
+              offer.decide(true);
+            } else {
+              second.complete(offer);
+            }
+          },
+        );
+        final sender = Sender(source, () => 'Phone', senderId, () {});
+        final file = await content('repeat.bin', 1200);
+        final first = await prepare(sender, [file]);
+        await sender.run(first);
+        expect(first.state, JobState.complete);
+        final next = await prepare(sender, [file]);
+        final sending = sender.run(next);
+        final pending = await second.future.timeout(const Duration(seconds: 5));
+        try {
+          expect(next.done, 0);
+          expect(await destination.partial(pending.job).exists(), isFalse);
+          expect(await destination.destination(pending.job).exists(), isFalse);
+        } finally {
+          pending.decide(false);
+          await sending;
+        }
+        expect(next.state, JobState.declined);
+        expect(next.autoResume, isFalse);
+        expect(offers, 2);
+        expect(await destination.destination(pending.job).exists(), isFalse);
+        final original = destination.destination(receiver.jobs[first.id]!);
+        expect(
+          await File(p.join(original.path, 'repeat.bin')).readAsBytes(),
+          await file.readAsBytes(),
+        );
+      },
+    );
+
+    test(
+      'closing Receive during review leaves no published or partial files',
+      () async {
+        final review = Completer<ReceiveOffer>();
+        await startReceiver(onOffer: review.complete);
+        final sender = Sender(source, () => 'Phone', senderId, () {});
+        final job = await prepare(sender, [
+          await content('waiting.bin', 16384),
+        ]);
+        final sending = sender.run(job);
+        final offer = await review.future.timeout(const Duration(seconds: 5));
+        await receiver.stop();
+        await sending.timeout(const Duration(seconds: 8));
+        await offer.settled;
+        expect(receiver.port, isNull);
+        expect(job.state, isNot(JobState.complete));
+        expect(job.done, 0);
+        expect(job.autoResume, isFalse);
+        expect(await destination.partial(offer.job).exists(), isFalse);
+        expect(await destination.destination(offer.job).exists(), isFalse);
+      },
+    );
+
+    test('a changed selection cannot be reported as delivered', () async {
+      await startReceiver();
+      final sender = Sender(source, () => 'Phone', senderId, () {});
+      final file = await content('changed.bin', 8192);
+      final job = await prepare(sender, [file]);
+      await file.writeAsBytes([123]);
+      await sender.run(job);
+      expect(job.state, JobState.interrupted);
+      expect(job.autoResume, isFalse);
+      expect(job.error, isNotEmpty);
+      expect(
+        await destination.destination(receiver.jobs[job.id]!).exists(),
+        isFalse,
+      );
+    });
+
+    test('simultaneous identical filenames stay in separate batches', () async {
+      await startReceiver();
+      final sender = Sender(source, () => 'Phone', senderId, () {});
+      final files = [
+        await content('left/report.bin', 256),
+        await content('right/report.bin', 257),
+      ];
+      final jobs = [
+        for (final file in files) await prepare(sender, [file]),
+      ];
+      await Future.wait(jobs.map((job) => sender.run(job)));
+      expect(offers, 2);
+      for (var i = 0; i < jobs.length; i++) {
+        final job = jobs[i];
+        expect(job.state, JobState.complete, reason: job.error);
+        final folder = destination.destination(receiver.jobs[job.id]!);
+        expect(
+          await File(p.join(folder.path, 'report.bin')).readAsBytes(),
+          await files[i].readAsBytes(),
+        );
+      }
+    });
+
+    test(
+      'same-name device with a different identity cannot resume a job',
+      () async {
+        await startReceiver();
+        final sender = Sender(source, () => 'Phone', senderId, () {});
+        final job = await prepare(sender, [await content('pending.bin', 2048)]);
+        job.state = JobState.interrupted;
+        final changed = Peer(peer.name, peer.host, peer.port, senderId.pin);
+        await expectLater(
+          sender.run(job, endpoint: changed),
+          throwsA(isA<TransferException>()),
+        );
+        expect(job.peer.pin, receiverId.pin);
+        expect(offers, 0);
+        expect(job.done, 0);
+        expect(receiver.jobs, isEmpty);
+      },
+    );
+  });
+
   test('rejects an altered signed offer', () async {
     await startReceiver();
     final body = <String, dynamic>{
