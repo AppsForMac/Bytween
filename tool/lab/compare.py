@@ -104,7 +104,7 @@ def source(count, size):
 def destination(tool):
     if tool not in BT:
         return Path(tool)
-    root = Path('old-files') if tool in ('Bytween-1.0', 'old-rx') else RX
+    root = Path('old-files') if tool in ('Bytween-1.0','previous', 'old-rx') else RX
     batches = [p for p in root.iterdir() if p.is_dir() and p.name != '.incoming']
     check(len(batches) == 1, f'Expected one batch, found {len(batches)}')
     return batches[0]
@@ -156,6 +156,9 @@ def transfer(tool, path, expected):
     dest = f'{IP}:{WORK}/{tool}/'
     commands = {
         'Bytween': [PEER, 'send', path],
+        'clear': [PEER, 'plain', path],
+        'previous': [OLD, 'send', path, '--old'],
+        'tar-TCP': ['bash','-o','pipefail','-c','tar -C src -cf - "$1" | socat -u - TCP:10.71.0.2:49200','tar',path.name],
         'Bytween-1.0': [OLD, 'send', path, '--old'],
         'old-tx': [OLD, 'send', path],
         'old-rx': [PEER, 'send', path, '--old'],
@@ -173,18 +176,25 @@ def transfer(tool, path, expected):
     if tool == 'croc':
         elapsed = croc_copy(path)
         return round(elapsed, 6), None, verify(tool, expected)
+    if tool=='tar-TCP':
+        listener=sp.Popen(endpoint('rx','socat','-u','TCP-LISTEN:49200,bind=10.71.0.2,reuseaddr','EXEC:tar -C tar-TCP -xf -'))
+        time.sleep(.1)
     receiver = receivers.get(tool)
     if receiver:
         receiver.approved = None
     command = endpoint('tx', *commands[tool])
     start = CLOCK()
     proc = sp.run(command, capture_output=True, timeout=90)
+    if tool=='tar-TCP':
+        check(listener.wait(timeout=45)==0,'tar receive failed')
     end = CLOCK()
     if proc.returncode or (receiver and not receiver.approved):
         if receiver:
             print(receiver.tail)
         raise RuntimeError(f'{tool}: {proc.stdout[-800:]!r} {proc.stderr[-800:]!r}')
     layout = verify(tool, expected)
+    if os.getenv('LANE_TEST') and tool in ('Bytween','clear') and len(expected)==1 and path.stat().st_size>=24*MIB:
+        check(b'WORKERS OK' in proc.stdout, 'Missing native workers '+str(proc.stdout))
     return round(end - start, 6), round(end - receiver.approved, 6) if receiver else None, layout
 
 
@@ -242,6 +252,9 @@ def compare(profile, count, size):
             print('SAMPLE', json.dumps(row, separators=(',', ':')))
 
 
+if os.getenv('LANE_TEST'):
+    TOOLS=('Bytween','previous','croc','clear','tar-TCP','LocalSend','SCP','rsync','rclone','tar-SSH')
+    BT.update(('clear','previous'))
 for directory in ('tx', 'rx', *(t for t in TOOLS if t not in BT)):
     Path(directory).mkdir()
 if not os.getenv('BYTWEEN_STORE'):
@@ -251,7 +264,7 @@ check(observer.stdout.readline().strip() == 'Listening', 'Discovery observer fai
 sp.run(endpoint('tx', PEER, 'announce'), check=True, timeout=10)
 announcement = observer.communicate(timeout=12)[0].strip()
 print(announcement or 'No discovery broadcast observed, continuing with explicit addresses')
-receivers = {'Bytween': Receiver(PEER, 'receive')}
+receivers = {'Bytween': Receiver(PEER, 'receive', *(['--test-plain'] if os.getenv('LANE_TEST') else []))}
 check(receivers['Bytween'].ready.wait(10), receivers['Bytween'].tail)
 receivers['Bytween-1.0'] = Receiver(OLD, 'receive', '--old')
 check(receivers['Bytween-1.0'].ready.wait(10), receivers['Bytween-1.0'].tail)
@@ -278,6 +291,22 @@ if os.getenv('BYTWEEN_STORE'):
                     tool='prior' if tool == 'Bytween-1.0' else tool, mib=size,
                     trial=i, seconds=elapsed, after=accepted, sync=round(verify.sync, 6),
                     verified=True), separators=(',', ':')))
+    sys.exit(0)
+if os.getenv('LANE_TEST'):
+    receivers.update({'clear':receivers['Bytween'],'previous':receivers['Bytween-1.0']})
+    for name in ('Bytween','clear','croc','tar-TCP','previous'):
+        for n,size in [(1,128*MIB),(8,65536)]:
+            print('PREFLIGHT',name,n,transfer(name,*source(n,size)))
+    network_checks()
+    shape('delay','0ms')
+    compare('uncapped',1,128*MIB)
+    compare('uncapped',1,512*MIB)
+    compare('uncapped',128,65536)
+    compare('uncapped',4,64*MIB)
+    shape('delay','10ms','rate','100mbit','loss','0.1%')
+    compare('constrained',1,32*MIB)
+    compare('constrained',32,65536)
+    check(observer.returncode==0 and 'parsed=true' in announcement,'Broadcast discovery missing')
     sys.exit(0)
 for tool in ('croc', 'rclone', 'tar-SSH'):
     transfer(tool, *source(8, 65536))

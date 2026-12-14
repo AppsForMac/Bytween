@@ -62,7 +62,7 @@ Future<void> main(List<String> args) async {
       journal: journal,
       jobs: await journal.read(),
       deviceName: () => 'Lab receiver',
-      allowPlain: () => false,
+      allowPlain: () => args.contains('--test-plain'),
       onUpdate: () {},
       onOffer: (offer) {
         if (offer == null) return;
@@ -101,7 +101,7 @@ Future<void> main(List<String> args) async {
       : await sender.create(
           peer,
           await buildManifest([args[1]]),
-          encrypted: true,
+          encrypted: mode != 'plain',
         );
   if (mode == 'interrupt') File('sender.pid').writeAsStringSync('$pid');
   await sender.run(job);

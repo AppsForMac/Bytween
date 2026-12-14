@@ -10,6 +10,7 @@ import 'package:crypto/crypto.dart' as crypto;
 import 'identity.dart';
 import 'tls_transport.dart';
 import 'writeback.dart';
+import 'range_worker.dart';
 import 'journal.dart';
 import 'models.dart';
 import 'peer_diagnostics.dart';
@@ -292,6 +293,18 @@ class Receiver {
         await _diagnostics.respond(request, address);
         return;
       }
+      if (request.uri.path == '/v1/worker') {
+        // A whitespace prefix sends the ticket headers before the data
+        // connection opens. Only a completed journal write returns an offset.
+        try {
+          final reply = await _route(request, address, plain, connected);
+          response.write(jsonEncode(reply));
+        } catch (error) {
+          if (response.headers.value('x-bytween-lane') == null) rethrow;
+          response.write(jsonEncode({'error': 'Range did not finish'}));
+        }
+        return;
+      }
       final result = await _route(request, address, plain, connected);
       response.headers.contentType = ContentType.json;
       response.write(jsonEncode(result));
@@ -429,6 +442,21 @@ class Receiver {
     final index = int.tryParse(request.headers.value('x-index') ?? '') ?? -1;
     final offset = int.tryParse(request.headers.value('x-offset') ?? '') ?? -1;
     final length = int.tryParse(request.headers.value('x-length') ?? '') ?? -1;
+    if (path == '/v1/worker' &&
+        connected == null &&
+        hasRangeWorkers &&
+        (job.encrypted || allowPlain()) &&
+        request.contentLength == 0) {
+      return _upload(
+        request,
+        job,
+        index,
+        offset,
+        length,
+        parallel: true,
+        workerHost: host,
+      );
+    }
     if (path == '/v1/chunk' && job.encrypted) {
       return _upload(request, job, index, offset, length);
     }
@@ -713,6 +741,7 @@ class Receiver {
     'plainRanges': true,
     'parallelUploads': maxParallelUploads,
     'mediumParallelTls': true,
+    if (hasRangeWorkers && (job.encrypted || allowPlain())) 'rangeWorker': 1,
     if (job.compactRanges) 'compactParallelTls': compactChunkSize,
     if (job.completedChunks.isNotEmpty)
       'chunks': {
@@ -961,6 +990,7 @@ class Receiver {
     int length, {
     bool streaming = false,
     bool parallel = false,
+    bool workerPlain = false,
   }) {
     if (job.state.terminal || job.state == JobState.paused) {
       throw TransferException('Receiver: ${job.state.name}', 409);
@@ -986,6 +1016,8 @@ class Receiver {
                   ? compactParallelMinimum
                   : job.encrypted
                   ? mediumParallelMinimum
+                  : workerPlain
+                  ? compactParallelMinimum
                   : parallelFileMinimum) ||
           start > prefix + job.parallelChunkBytes * parallelChunkWindow ||
           end != job.nextParallelChunkEnd(index, offset) ||
@@ -1020,6 +1052,7 @@ class Receiver {
     String? hash,
     bool streaming = false,
     bool parallel = false,
+    String? workerHost,
   }) => _exclusiveFile(job, index, parallel ? offset + length : null, (
     upload,
   ) async {
@@ -1030,8 +1063,9 @@ class Receiver {
       length,
       streaming: streaming,
       parallel: parallel,
+      workerPlain: workerHost != null && !job.encrypted,
     );
-    if (request.contentLength != length) {
+    if (workerHost == null && request.contentLength != length) {
       throw const TransferException('Incorrect upload length');
     }
     _beginUpload(job);
@@ -1081,6 +1115,44 @@ class Receiver {
         if (stored > offset) await handle.truncate(offset);
       }
       await handle.setPosition(offset);
+      if (workerHost != null) {
+        final ticket = secret();
+        final worker = RangeWorker.open(
+          file: file,
+          host: workerHost,
+          ticket: ticket,
+          offset: offset,
+          length: length,
+          encrypted: job.encrypted,
+          receiver: identity,
+        );
+        if (worker == null) return {'unavailable': true};
+        final response = request.response;
+        var abort = false;
+        final task = worker.finish(() => abort || upload.interrupted, (n) {
+          inFlight += n;
+          writeback?.submitted(offset + inFlight);
+          if (job.addTransferBytes(index, n)) _progress();
+        });
+        try {
+          response.headers.contentType = ContentType.json;
+          response.headers.set('x-bytween-lane', worker.port);
+          response.headers.set('x-bytween-ticket', ticket);
+          response.write(' ');
+          await response.flush();
+          if (!await task) return {'unavailable': true};
+        } finally {
+          abort = true;
+          await task;
+        }
+        upload.checkInterrupted();
+        if (!job.encrypted && !allowPlain())
+          throw const TransferException('Encryption required');
+        if (inFlight < length) job.addTransferBytes(index, length - inFlight);
+        inFlight = length;
+        await checkpoint(offset + length);
+        return {'offset': offset + length};
+      }
       try {
         // Plaintext ranges are verified on a worker isolate, so hashing
         // neither blocks the UI isolate nor serializes parallel uploads.

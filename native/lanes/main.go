@@ -1,0 +1,256 @@
+// Bytween bulk transport. Like croc, use independent concurrent workers
+// reading and writing at explicit offsets. The Dart owner still controls
+// consent, job state, range ordering, fsync, checkpoints and publication.
+package main
+
+import "C"
+import (
+	"crypto/hmac"
+	"crypto/sha256"
+	"crypto/tls"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"hash"
+	"io"
+	"net"
+	"os"
+	"strconv"
+	"sync"
+	"sync/atomic"
+	"syscall"
+	"time"
+)
+
+func main() {}
+
+type spec struct {
+	Path, Host, Key, Cert, Pin, Ticket string
+	Offset, Length                     int64
+	Port                               int
+	Plain                              bool
+}
+
+type operation struct {
+	bytes  atomic.Int64
+	status atomic.Int64
+	stop   chan struct{}
+	once   sync.Once
+}
+
+var running sync.Map
+var sequence atomic.Int64
+var slots = make(chan struct{}, 32)
+var invalid = errors.New("invalid transfer")
+
+func listen(ip string, port int) (*net.TCPListener, error) {
+	return net.ListenTCP("tcp4", &net.TCPAddr{IP: net.ParseIP(ip), Port: port})
+}
+
+func start(s spec) (int64, error) {
+	ip := net.ParseIP(s.Host)
+	if ip.To4() == nil || !(ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast()) || s.Length <= 0 || s.Length > 32<<20 || s.Offset < 0 || s.Offset+s.Length < s.Offset || len(s.Ticket) != 32 || s.Port < 0 || s.Port > 65535 {
+		return 0, invalid
+	}
+	var ln *net.TCPListener
+	port := s.Port
+	if s.Cert != "" {
+		bind := "0.0.0.0"
+		if ip.IsLoopback() {
+			bind = "127.0.0.1"
+		}
+		var err error
+		ln, err = listen(bind, s.Port)
+		if err != nil {
+			return 0, err
+		}
+		port = ln.Addr().(*net.TCPAddr).Port
+	} else if s.Port == 0 || len(s.Pin) != 64 {
+		return 0, invalid
+	}
+	id := sequence.Add(1)<<16 | int64(port)
+	op := &operation{stop: make(chan struct{})}
+	running.Store(id, op)
+	go func() {
+		defer func() { <-slots }()
+		done := make(chan struct{})
+		defer close(done)
+		if err := op.transfer(s, ln, done); err != nil {
+			op.status.Store(-2)
+		} else {
+			op.status.Store(-1)
+		}
+	}()
+	return id, nil
+}
+
+func (op *operation) transfer(s spec, ln *net.TCPListener, done <-chan struct{}) error {
+	receiving := ln != nil
+	var conn net.Conn
+	var err error
+	if receiving {
+		defer ln.Close()
+		go func() {
+			select {
+			case <-op.stop:
+				ln.Close()
+			case <-done:
+			}
+		}()
+		ln.SetDeadline(time.Now().Add(5 * time.Second))
+		conn, err = ln.Accept()
+		if err != nil {
+			return err
+		}
+		ln.Close()
+		if !conn.RemoteAddr().(*net.TCPAddr).IP.Equal(net.ParseIP(s.Host)) {
+			conn.Close()
+			return invalid
+		}
+	} else {
+		conn, err = net.DialTimeout("tcp4", net.JoinHostPort(s.Host, strconv.Itoa(s.Port)), 4*time.Second)
+		if err != nil {
+			return err
+		}
+	}
+	raw := conn
+	defer raw.Close()
+	go func() {
+		select {
+		case <-op.stop:
+			raw.Close()
+		case <-done:
+		}
+	}()
+	raw.SetDeadline(time.Now().Add(6 * time.Second))
+	var mac hash.Hash
+	if s.Plain {
+		// Only the isolated test adapter enables clear payloads. The one-use
+		// authentication key travels exclusively over the pinned control channel.
+		mac = hmac.New(sha256.New, []byte(s.Ticket))
+	} else {
+		cfg := &tls.Config{MinVersion: tls.VersionTLS13, DynamicRecordSizingDisabled: true}
+		if receiving {
+			cert, err := tls.X509KeyPair([]byte(s.Cert), []byte(s.Key))
+			if err != nil {
+				return err
+			}
+			cfg.Certificates = []tls.Certificate{cert}
+			conn = tls.Server(raw, cfg)
+			var ticket [32]byte
+			if _, err = io.ReadFull(conn, ticket[:]); err != nil {
+				return err
+			}
+			if !hmac.Equal(ticket[:], []byte(s.Ticket)) {
+				return invalid
+			}
+		} else {
+			// Devices have self-signed certificates. Require the exact pinned DER
+			// from the approved HTTPS peer before sending a ticket or payload.
+			cfg.InsecureSkipVerify = true
+			cfg.VerifyConnection = func(state tls.ConnectionState) error {
+				if len(state.PeerCertificates) == 0 {
+					return invalid
+				}
+				sum := sha256.Sum256(state.PeerCertificates[0].Raw)
+				if hex.EncodeToString(sum[:]) != s.Pin {
+					return invalid
+				}
+				return nil
+			}
+			conn = tls.Client(raw, cfg)
+			if _, err = conn.Write([]byte(s.Ticket)); err != nil {
+				return err
+			}
+		}
+	}
+	flag := os.O_RDONLY
+	if receiving {
+		flag = os.O_WRONLY
+	}
+	f, err := os.OpenFile(s.Path, flag|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil || !info.Mode().IsRegular() {
+		return invalid
+	}
+	buf := make([]byte, 256<<10)
+	for pos := int64(0); pos < s.Length; {
+		raw.SetDeadline(time.Now().Add(20 * time.Second))
+		block := buf[:min(int64(len(buf)), s.Length-pos)]
+		if receiving {
+			if _, err = io.ReadFull(conn, block); err != nil {
+				return err
+			}
+			if _, err = f.WriteAt(block, s.Offset+pos); err != nil {
+				return err
+			}
+		} else {
+			if _, err = f.ReadAt(block, s.Offset+pos); err != nil {
+				return err
+			}
+			if _, err = conn.Write(block); err != nil {
+				return err
+			}
+		}
+		if mac != nil {
+			mac.Write(block)
+		}
+		pos += int64(len(block))
+		op.bytes.Store(pos)
+	}
+	if mac != nil {
+		if receiving {
+			var tag [32]byte
+			if _, err = io.ReadFull(conn, tag[:]); err != nil {
+				return err
+			}
+			if !hmac.Equal(tag[:], mac.Sum(nil)) {
+				return invalid
+			}
+		} else if _, err = conn.Write(mac.Sum(nil)); err != nil {
+			return err
+		}
+	}
+	// File and journal flush follow in Dart. Only its HTTPS response is an ack.
+	return nil
+}
+
+//export BytweenStart
+func BytweenStart(config *C.char) C.longlong {
+	var s spec
+	if config == nil || json.Unmarshal([]byte(C.GoString(config)), &s) != nil {
+		return 0
+	}
+	select {
+	case slots <- struct{}{}:
+	default:
+		return 0
+	}
+	id, err := start(s)
+	if err != nil {
+		<-slots
+		return 0
+	}
+	return C.longlong(id)
+}
+
+//export BytweenPoll
+func BytweenPoll(id C.longlong, stop C.int) C.longlong {
+	v, ok := running.Load(int64(id))
+	if !ok {
+		return -2
+	}
+	op := v.(*operation)
+	if stop != 0 {
+		op.once.Do(func() { close(op.stop) })
+	}
+	if status := op.status.Load(); status != 0 {
+		running.Delete(int64(id))
+		return C.longlong(status)
+	}
+	return C.longlong(op.bytes.Load())
+}

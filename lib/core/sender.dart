@@ -9,6 +9,7 @@ import 'package:crypto/crypto.dart' as crypto;
 
 import 'identity.dart';
 import 'tls_transport.dart';
+import 'range_worker.dart';
 import 'journal.dart';
 import 'file_blocks.dart' show fileBlockSize, readFileBlocks;
 import 'models.dart';
@@ -344,6 +345,8 @@ class Sender {
 
       onUpdate();
 
+      var workers = hasRangeWorkers && offer['rangeWorker'] == 1 && canStripe;
+      final workerPlain = workers && !job.encrypted;
       Future<void> sendRange(
         int index,
         File source,
@@ -375,7 +378,54 @@ class Sender {
         );
         final Map<String, dynamic> result;
         try {
-          if (job.encrypted) {
+          if (parallel && workers) {
+            final reply = await channels.request(
+              '/v1/worker',
+              headers: {..._credentials(job), ...rangeHeaders},
+              worker: (response) async {
+                final port = int.tryParse(
+                  response.headers.value('x-bytween-lane') ?? '',
+                );
+                final ticket = response.headers.value('x-bytween-ticket');
+                if (port == null || ticket == null) return true;
+                final worker = RangeWorker.open(
+                  file: source,
+                  host: job.peer.host,
+                  ticket: ticket,
+                  offset: offset,
+                  length: length,
+                  encrypted: job.encrypted,
+                  peer: job.peer,
+                  port: port,
+                );
+                if (worker == null) return false;
+                return worker.finish(() => channels.stopping, (n) {
+                  queued += n;
+                  if (job.addTransferBytes(index, n)) _progress();
+                });
+              },
+            );
+            if (reply['unavailable'] == true && !channels.stopping) {
+              workers = false;
+              job.removeTransferBytes(index, queued);
+              queued = 0;
+              if (!job.encrypted &&
+                  job.entries[index].size < parallelFileMinimum) {
+                throw const TransferException('Bulk connection unavailable');
+              }
+              return await sendRange(
+                index,
+                source,
+                offset,
+                end,
+                parallel: true,
+                hash: job.encrypted
+                    ? null
+                    : await _hashRange(source.path, offset, end),
+              );
+            }
+            result = reply;
+          } else if (job.encrypted) {
             result = await channels.request(
               parallel
                   ? '/v1/parallel'
@@ -615,8 +665,9 @@ class Sender {
         }
       }
 
-      final stripeMinimum =
-          job.compactRanges && offer['compactParallelTls'] == compactChunkSize
+      final stripeMinimum = workerPlain
+          ? compactParallelMinimum
+          : job.compactRanges && offer['compactParallelTls'] == compactChunkSize
           ? compactParallelMinimum
           : job.encrypted && offer['mediumParallelTls'] == true
           ? mediumParallelMinimum
@@ -646,7 +697,8 @@ class Sender {
         );
         stripePlain =
             stripe != null &&
-            (parallelism != null ||
+            (workerPlain ||
+                parallelism != null ||
                 staged.isNotEmpty ||
                 latency.elapsed >= _plainParallelLatency);
         if (plainRanges || stripePlain) {
@@ -701,7 +753,7 @@ class Sender {
                   if (job.completedChunks[stripe]?.contains(end) == true) {
                     continue;
                   }
-                  final prepared = job.encrypted
+                  final prepared = job.encrypted || workers
                       ? null
                       : await _readVerifiedChunk(source.path, start, end);
                   if (channels.stopping) return;
@@ -711,7 +763,11 @@ class Sender {
                     start,
                     end,
                     parallel: true,
-                    hash: prepared?.hash,
+                    hash:
+                        prepared?.hash ??
+                        (!job.encrypted && !workers
+                            ? await _hashRange(source.path, start, end)
+                            : null),
                     bytes: prepared?.bytes,
                   );
                 }
@@ -1149,6 +1205,7 @@ class _Channels {
     List<int> body = const [],
     ({int length, Stream<List<int>> data})? upload,
     int? plainPort,
+    Future<bool> Function(HttpClientResponse)? worker,
     Duration timeout = _requestTimeout,
   }) async {
     final isPlain = plainPort != null;
@@ -1208,6 +1265,14 @@ class _Channels {
         'The receiving device identity could not be verified.',
         403,
       );
+    }
+    if (worker != null && response.statusCode == 200) {
+      final sent = await worker(response);
+      final result = await _decode(response);
+      if (!sent && result['unavailable'] != true) {
+        throw const TransferException('Bulk transfer failed.');
+      }
+      return result;
     }
     return _decode(response);
   }
