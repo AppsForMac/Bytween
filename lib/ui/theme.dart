@@ -3,7 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import 'glass.dart';
 import 'collection.dart';
 
-// Media surfaces and TV intentionally keep the low-glare palette.
+// Fallback colors for low-glare surfaces without a theme context.
 const ink = Color(0xff0c1425);
 const panel = Color(0xff172338);
 const line = Color(0xff35465f);

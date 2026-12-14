@@ -14,10 +14,10 @@ import 'models.dart';
 
 /// Device pairing QR (direct send): address, port, certificate pin, one-time
 /// invite and expiry.
-const compactPeerPrefix = 'ddp:';
+const compactPeerPrefix = 'btp:';
 
 /// Phone pickup QR shown by a computer: certificate pin, token and expiry.
-const compactPickupPrefix = 'ddr:';
+const compactPickupPrefix = 'btr:';
 
 const _version = 1;
 

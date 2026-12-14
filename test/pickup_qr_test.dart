@@ -178,7 +178,12 @@ void main() {
 
     await send(proveQr: true);
     expect(job!.state, JobState.paused, reason: job!.error);
-    expect((await destination.read()).single.done, chunkSize);
+    // Progress notifications are throttled. The short final range can
+    // already be committed when the pause arrives, before finalization.
+    expect(
+      (await destination.read()).single.done,
+      anyOf(chunkSize, chunkSize + 512),
+    );
     await send(proveQr: true);
     expect(job!.state, JobState.complete, reason: job!.error);
     expect(offers, 1);

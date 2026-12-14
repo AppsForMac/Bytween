@@ -102,7 +102,8 @@ void main() {
     test('builds a PTR query for the Bytween service', () {
       final query = buildDiscoveryQuery(0x1234);
       expect(query.sublist(0, 6), [0x12, 0x34, 0, 0, 0, 1]);
-      expect(utf8.decode(query.sublist(13, 22)), '_bytween');
+      expect(query[12], '_bytween'.length);
+      expect(utf8.decode(query.sublist(13, 13 + query[12])), '_bytween');
       expect(query.sublist(query.length - 4), [0, 12, 0, 1]);
     });
 
