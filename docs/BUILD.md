@@ -58,6 +58,8 @@ The script builds the x64 app and packages the full runtime in `build/*Setup.exe
 
 ## Linux
 
+The current main branch can use the distribution's OpenSSL 3 library (`libssl.so.3`) at runtime. Keep your OS security updates current. No OpenSSL headers or extra manual linking are required. If unavailable, Bytween uses Dart TLS. To compare both paths on Linux, run `flutter test` and `flutter test --dart-define=BYTWEEN_DART_TLS=true`. The two OpenSSL-specific tests skip when the library is disabled. See the [transport notes](PROTOCOL.md#encrypted-transport-and-compatibility).
+
 Use Ubuntu 24.04 x86-64 or an equivalent desktop environment. Install Flutter and these build dependencies:
 
 ```sh

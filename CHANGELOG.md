@@ -1,5 +1,11 @@
 # Release history
 
+## Unreleased
+
+- Batch encrypted network I/O on Linux with system OpenSSL 3 and keep the Dart TLS fallback. Begin writing large ranges to storage earlier on Linux x86-64.
+- Overlap writes for small files and allow parallel, resumable transfers for eligible batches from 24 MiB up to but excluding 64 MiB on updated peers.
+- Compare six other open-source transfer workflows and the original release in the [transfer lab](docs/benchmarks/README.md).
+
 ## 1.0.0 • 2026-12-14
 
 First standalone open-source release. The version sequence starts here.

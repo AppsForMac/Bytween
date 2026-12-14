@@ -32,6 +32,16 @@ The normal app requires encrypted transfers. Some low-level benchmarks and compa
 
 The local journal records progress for interruption and resumption. Keep source files unchanged until completion. A pause may finish an in-flight range. Cancellation can retain completed files when selected. Name normalization and destination filesystem restrictions may change names. Every batch has its own destination.
 
+## Encrypted transport and compatibility
+
+On Linux, direct transfers use [OpenSSL 3](../lib/core/tls_transport.dart) if the system library and required symbols are available. A memory BIO is an in-memory buffer between OpenSSL and the socket. The adapter batches data in up to 256 KiB per call, uses TLS 1.2 or newer, and checks the receiving certificate against the saved SHA-256 fingerprint before handing the connection to the HTTP client. It uses the same device identity and port as the standard transport. Other platforms, reverse connections and direct probes use Dart SecureSocket. A missing Linux library selects SecureSocket. A failed handshake or fingerprint mismatch aborts that connection. A build with `--dart-define=BYTWEEN_DART_TLS=true` uses the Dart transport for comparison.
+
+For encrypted batches of at least 24 MiB and below 64 MiB, updated receivers advertise `compactParallelTls` with an 8 MiB range size. If a single remaining file is at least 24 MiB and both ends support it, the sender can send up to four ranges concurrently. Each range is flushed before acknowledgement. The journal distinguishes these records so an older reader stops at an unknown record instead of treating a partial range as a longer one. A downgrade can require resending data. Older receivers continue to receive sequential uploads for that size. The 32 MiB range geometry used for large files is unchanged.
+
+On Linux x86-64, encrypted parallel ranges of 16 MiB or larger can use [early writeback](../lib/core/writeback.dart). The receiver asks the operating system to start writing completed pages to storage while further bytes arrive. A hint does not advance the checkpoint. The required flushes still happen even when the hint fails or is unavailable.
+
+For small files, each receiving connection can overlap up to 16 file writes with a combined pending payload limit of 2 MiB. Completion still follows bundle order and waits for data and journal flushes.
+
 ## Data boundaries
 
 The recipient owns a local copy. A sender cannot revoke or delete that copy after delivery. Received files, job records, settings and saved identities remain on the device. Transport encryption does not encrypt exported files at rest. Clearing history is separate from deleting exported files.

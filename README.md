@@ -52,20 +52,28 @@ This repository contains the standalone transfer application. It excludes persis
 
 ## Transfer benchmarks
 
-Median time from sender launch to successful exit on 14 December 2026. **Lower is faster.** Two virtual peers shared one GitHub-hosted Linux machine. The constrained link simulated 100 Mbit/s, 20 ms round trip and 0.1% packet loss per direction. Physical Wi-Fi and mobile speeds will vary.
+**Bytween finished first on both folder tests. croc finished first on all three single-file tests.**
 
-| Encrypted transfer | Bytween core | LocalSend CLI | SCP | rsync over SSH |
-| --- | ---: | ---: | ---: | ---: |
-| Uncapped · 128 MiB file | 1.805 s | 3.334 s | 0.566 s | 0.717 s |
-| Uncapped · 128 × 64 KiB | 0.165 s | 2.692 s | 0.327 s | 0.401 s |
-| Constrained · 32 MiB file | 3.688 s | 5.715 s | 3.512 s | 3.495 s |
-| Constrained · 32 × 64 KiB | 0.720 s | 3.539 s | 3.576 s | 0.858 s |
+This [Linux CI comparison](https://github.com/AppsForMac/Bytween/actions/runs/49241012199) on 14 December 2026 tested [development code](https://github.com/AppsForMac/Bytween/tree/f1c008360bdff5d2e4911182388af51c272d977d) and rebuilt 1.0.0 on the same runner. The 1.0.0 downloads do not include these changes.
 
-**Why timing matters.** Overall times include connection setup and, where needed, automated approval. For the uncapped 128 MiB file, the median from approval to sender exit was **1.729 s for Bytween** (74.0 MiB/s) and **0.718 s for LocalSend CLI** (178.4 MiB/s). LocalSend CLI performs discovery before approval. Neither figure measures the graphical apps.
+Median seconds from launch to completion, including setup and automated approval where applicable. **Lower is faster.** The last two columns simulate 100 Mbit/s, 20 ms round trip and 0.1% loss per direction. Both endpoints share one virtual machine. Physical Wi-Fi, mobile devices and graphical apps were outside this test.
 
-Five measured copies per cell after one warm-up. All 80 measured copies matched the original file names and SHA-256 hashes. Bytween, SCP and rsync kept the nested folders. LocalSend CLI 1.19.1 saved the files together in one directory.
+| Delivery in seconds ↓ | 128 MiB | 512 MiB | 128 × 64 KiB | Limited 32 MiB | Limited 32 × 64 KiB |
+|---|---:|---:|---:|---:|---:|
+| Bytween | 0.709 | 2.892 | **0.102** | 3.850 | **0.466** |
+| Bytween 1.0 | 1.410 | 5.583 | 0.115 | 4.380 | 0.477 |
+| LocalSend CLI | 3.237 | 5.222 | 2.676 | 5.797 | 3.598 |
+| SCP | 0.547 | 1.315 | 0.290 | 3.668 | 3.783 |
+| rsync | 0.637 | 1.391 | 0.366 | 3.469 | 0.840 |
+| tar over SSH | 0.577 | 1.387 | 0.325 | 3.506 | 0.696 |
+| rclone | 0.710 | 2.067 | 0.583 | 3.988 | 3.033 |
+| croc | **0.226** | **0.550** | 0.192 | **3.285** | 0.582 |
 
-[Full results and method](docs/benchmarks/README.md) · [Raw samples](docs/benchmarks/samples.jsonl) · [CI run](https://github.com/AppsForMac/Bytween/actions/runs/49231690335)
+**Large files after approval.** On 128 MiB, Bytween went from 92.6 to **188.7 MiB/s**. LocalSend CLI reached **205.9 MiB/s** on that runner. On 512 MiB, Bytween reached **178.9 MiB/s** against **196.4 MiB/s** for LocalSend CLI. LocalSend CLI spent about 2.62 seconds on setup before approval. Bytween saves progress to disk for recovery. The SSH tools and croc used preconfigured credentials or a transfer code.
+
+Five measured runs per cell after one warm-up. All 200 measured copies matched their original SHA-256 hashes. LocalSend CLI saved the files in a single directory. All other workflows preserved the folder tree.
+
+[Complete results and limitations](docs/benchmarks/README.md) · [Storage experiment](docs/benchmarks/storage.md) · [Raw data](docs/benchmarks/comparison.jsonl) · [Original 1.0.0 report](docs/benchmarks/1.0.0.md)
 
 ### Shared Wi-Fi
 

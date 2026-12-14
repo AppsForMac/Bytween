@@ -7,7 +7,7 @@ on:
         description: Run the separate Linux storage diagnostic
         default: false
   push:
-    branches: [ci/transfer-lab, perf/storage]
+    branches: [ci/transfer-lab]
     paths: [tool/lab/**, .github/workflows/transfer-lab.yml]
 permissions:
   contents: read
@@ -16,7 +16,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     env:
-      STORAGE_TEST: ${{ inputs.storage || (github.event_name == 'push' && github.ref == 'refs/heads/perf/storage') }}
+      STORAGE_TEST: ${{ inputs.storage || false }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -63,7 +63,8 @@ jobs:
           if [[ "$STORAGE_TEST" == true ]]; then
             for store in disk memory; do
               BYTWEEN_STORE=$store bash tool/lab/run.sh
-            done
+            done | tee build/storage.log
+            python3 tool/lab/storage.py < build/storage.log >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
           bash tool/lab/run.sh | tee build/lab.log
