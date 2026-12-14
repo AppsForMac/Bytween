@@ -71,7 +71,7 @@ class Receiver:
                 break
             if not chunk:
                 break
-            self.tail = (self.tail + chunk)[-1200:]
+            self.tail = (self.tail + chunk)[-2800:]
             buf = (buf + chunk)[-4096:]
             if b'Ready' in buf:
                 self.ready.set()
@@ -234,7 +234,11 @@ def network_checks():
     check(proc.wait(timeout=10) != 0, 'Sender did not stop')
     check(all(p.name == '.incoming' for p in RX.iterdir()), 'Partial published')
     time.sleep(.5)
-    sp.run(endpoint('tx', PEER, 'resume'), check=True, timeout=30)
+    try:
+        sp.run(endpoint('tx', PEER, 'resume'), check=True, timeout=30)
+    except Exception:
+        print('Receiver after interruption',bt.proc.poll(),bt.tail)
+        raise
     verify('Bytween', expected)
     print('PASS stopped sender, hidden partial, journal restart and full SHA-256')
 

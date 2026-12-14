@@ -10,7 +10,12 @@ import 'package:bytween/core/sender.dart';
 
 const host = '10.71.0.2';
 
-Future<void> main(List<String> args) async {
+Future<void> main(List<String> args) => runLab(args);
+
+Future<void> runLab(
+  List<String> args, {
+  Sender Function(Journal, Identity)? makeSender,
+}) async {
   if (Platform.environment['BYTWEEN_LAB'] != 'isolated') {
     throw StateError('Use the isolated CI lab');
   }
@@ -93,7 +98,9 @@ Future<void> main(List<String> args) async {
     throw StateError('Unexpected connection');
   }
   final peer = await probePeer(host, port, pin: pin);
-  final sender = Sender(journal, () => 'Lab sender', identity, () {});
+  final sender =
+      makeSender?.call(journal, identity) ??
+      Sender(journal, () => 'Lab sender', identity, () {});
   final job = mode == 'resume'
       ? (await journal.read()).singleWhere(
           (job) => job.state == JobState.interrupted,

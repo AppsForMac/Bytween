@@ -123,6 +123,7 @@ class Sender {
     this.identity,
     this.onUpdate, {
     this.parallelism,
+    this.bundlePlain = true,
     this.openSource,
   });
 
@@ -131,6 +132,7 @@ class Sender {
   final Identity identity;
   final void Function() onUpdate;
   final int? parallelism;
+  final bool bundlePlain;
   final Future<SourceLease> Function(String)? openSource;
   final _running = <String, _Channels>{};
 
@@ -287,7 +289,7 @@ class Sender {
           ? bundleFiles.clamp(2, maxBundleFilesAdvertised).toInt()
           : maxBundleFiles;
       if (offer['bundleUploads'] == true &&
-          (job.encrypted || offer['plainBundles'] == true)) {
+          (job.encrypted || (bundlePlain && offer['plainBundles'] == true))) {
         final small = [
           for (final i in files)
             if (job.offsets[i] == 0 &&
@@ -378,10 +380,18 @@ class Sender {
         );
         final Map<String, dynamic> result;
         try {
-          if (parallel && workers) {
+          if (workers &&
+              (parallel ||
+                  (job.entries[index].size >= compactParallelMinimum &&
+                      !stream &&
+                      length <= maxTransferRange))) {
             final reply = await channels.request(
               '/v1/worker',
-              headers: {..._credentials(job), ...rangeHeaders},
+              headers: {
+                ..._credentials(job),
+                ...rangeHeaders,
+                'x-striped': parallel ? '1' : '0',
+              },
               worker: (response) async {
                 final port = int.tryParse(
                   response.headers.value('x-bytween-lane') ?? '',
@@ -410,6 +420,7 @@ class Sender {
               job.removeTransferBytes(index, queued);
               queued = 0;
               if (!job.encrypted &&
+                  parallel &&
                   job.entries[index].size < parallelFileMinimum) {
                 throw const TransferException('Bulk connection unavailable');
               }
@@ -418,7 +429,7 @@ class Sender {
                 source,
                 offset,
                 end,
-                parallel: true,
+                parallel: parallel,
                 hash: job.encrypted
                     ? null
                     : await _hashRange(source.path, offset, end),
@@ -590,7 +601,12 @@ class Sender {
             try {
               await _validateSource(entry, source);
               if (job.offsets[i] == entry.size) continue;
-              final stream = streamUploads && entry.size >= streamUploadMinimum;
+              final bulkFile = workers && entry.size >= compactParallelMinimum;
+              final stream =
+                  !bulkFile &&
+                  streamUploads &&
+                  entry.size >= streamUploadMinimum;
+              if (bulkFile) rangeSize = rangeLimit;
               ({int end, Future<String?> digest})? nextHash;
               try {
                 while (job.offsets[i] < entry.size && !channels.stopping) {
@@ -604,13 +620,14 @@ class Sender {
                   String? hash;
                   Uint8List? bytes;
                   if (!job.encrypted &&
+                      !(bulkFile && workers) &&
                       nextHash == null &&
                       length <= _inlineHashBytes) {
                     final small = await _readSmallRange(source, offset, end);
                     bytes = small.bytes;
                     hash = small.hash;
                     if (channels.stopping) return;
-                  } else if (!job.encrypted) {
+                  } else if (!job.encrypted && !(bulkFile && workers)) {
                     hash =
                         await nextHash?.digest ??
                         await _hashRange(source.path, offset, end);
@@ -641,7 +658,7 @@ class Sender {
                     bytes: bytes,
                   );
                   final now = stopwatch.elapsedMilliseconds;
-                  if (!stream && end < entry.size) {
+                  if (!stream && !bulkFile && end < entry.size) {
                     final nextSize = length * 1000 ~/ max(1, now - started);
                     rangeSize = nextSize.clamp(rangeFloor, rangeLimit);
                   }

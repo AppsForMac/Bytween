@@ -244,6 +244,9 @@ class Receiver {
     _ConnectedSession? connected,
   }) async {
     final response = request.response;
+    // A killed sender can close the control stream while another range
+    // is still writing. Handle an early asynchronous socket error too.
+    response.done.ignore();
     _inflight++;
     String? control;
     // The control slot bounds unauthenticated body reads. An offer frees it
@@ -301,7 +304,11 @@ class Receiver {
           response.write(jsonEncode(reply));
         } catch (error) {
           if (response.headers.value('x-bytween-lane') == null) rethrow;
-          response.write(jsonEncode({'error': 'Range did not finish'}));
+          try {
+            response.write(jsonEncode({'error': 'Range did not finish'}));
+          } catch (_) {
+            // The peer closed an already-started response.
+          }
         }
         return;
       }
@@ -453,7 +460,7 @@ class Receiver {
         index,
         offset,
         length,
-        parallel: true,
+        parallel: request.headers.value('x-striped') == '1',
         workerHost: host,
       );
     }
@@ -1065,6 +1072,11 @@ class Receiver {
       parallel: parallel,
       workerPlain: workerHost != null && !job.encrypted,
     );
+    if (workerHost != null &&
+        (!parallel && job.entries[index].size < compactParallelMinimum ||
+            request.headers.value('x-striped') == null)) {
+      throw const TransferException('Invalid worker range');
+    }
     if (workerHost == null && request.contentLength != length) {
       throw const TransferException('Incorrect upload length');
     }
@@ -1146,8 +1158,9 @@ class Receiver {
           await task;
         }
         upload.checkInterrupted();
-        if (!job.encrypted && !allowPlain())
+        if (!job.encrypted && !allowPlain()) {
           throw const TransferException('Encryption required');
+        }
         if (inFlight < length) job.addTransferBytes(index, length - inFlight);
         inFlight = length;
         await checkpoint(offset + length);

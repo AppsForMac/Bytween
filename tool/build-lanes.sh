@@ -24,4 +24,3 @@ if [[ "$target" != linux ]]; then
   export CGO_LDFLAGS="-Wl,-z,max-page-size=16384"
 fi
 CGO_ENABLED=1 go build -trimpath -buildmode=c-shared -ldflags="-s -w" -o "$out/libbytween_lanes.so" .
-
