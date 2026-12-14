@@ -1,0 +1,41 @@
+name: Transfer lab
+on:
+  workflow_dispatch:
+  push:
+    branches: [ci/transfer-lab]
+    paths: [tool/lab/**, .github/workflows/transfer-lab.yml]
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.50.1'
+          cache: false
+      - name: Compile the production transfer core
+        run: |
+          flutter pub get --enforce-lockfile
+          mkdir -p build/lab
+          dart compile exe tool/lab/peer.dart -o build/lab/peer
+      - name: Verify the upstream LocalSend CLI and prepare network tools
+        run: |
+          cd build/lab
+          curl --fail --location --retry 3 -o cli.tar.gz https://github.com/localsend/localsend/releases/download/v1.19.1/LocalSend-CLI-1.19.1-linux-x86-64.tar.gz
+          echo "25c1c91cfb2f13cbe316441f087887174dad9891975d4005306af12461d590b2  cli.tar.gz" | sha256sum -c -
+          tar -xzf cli.tar.gz
+          find . -name localsend-cli -type f -exec install -m 755 {} ls-cli \;
+          ./ls-cli --version
+          sudo apt-get update -qq
+          sudo apt-get install -y iproute2 openssh-server rsync ethtool
+          ssh -V
+          rsync --version | head -1
+          uname -srmo
+          lscpu | grep 'Model name'
+      - name: Test separate peers and measure encrypted deliveries
+        run: bash tool/lab/run.sh

@@ -1,0 +1,62 @@
+#!/usr/bin/env bash
+# Only for a fresh, disposable GitHub-hosted Linux VM.
+set -euo pipefail
+[[ "${GITHUB_ACTIONS:-}" == true && "${RUNNER_ENVIRONMENT:-}" == github-hosted ]]
+umask 077
+base=$PWD
+work=$(mktemp -d)
+cd "$work"
+cleanup() {
+  for ns in bt-tx bt-rx; do
+    sudo ip netns pids "$ns" | xargs -r sudo kill 2>/dev/null || true
+    sudo ip netns del "$ns" || true
+  done
+  rm -rf -- "$work"
+}
+sudo ip netns add bt-tx
+trap cleanup EXIT
+sudo ip netns add bt-rx
+sudo ip link add tx netns bt-tx type veth peer name rx netns bt-rx
+for side in tx rx; do
+  n=1
+  if [[ "$side" == rx ]]; then n=2; fi
+  sudo ip -n bt-$side link set lo up
+  sudo ip -n bt-$side addr add "10.71.0.$n/30" dev "$side"
+  sudo ip -n bt-$side link set "$side" up
+  sudo ip netns exec bt-$side ethtool -K "$side" tso off gso off gro off
+  sudo ip -n bt-$side route
+done
+
+# Temporary keys and a pinned host, reachable only over the test cable.
+ssh-keygen -q -t ed25519 -N '' -f host
+ssh-keygen -q -t ed25519 -N '' -f client
+echo "10.71.0.2 $(cat host.pub)" > known_hosts
+cat > server.conf <<CONFIG
+ListenAddress 10.71.0.2
+HostKey $work/host
+PidFile $work/server.pid
+AuthorizedKeysFile $work/client.pub
+AllowUsers $(id -un)
+UsePAM yes
+AuthenticationMethods publickey
+PasswordAuthentication no
+KbdInteractiveAuthentication no
+PermitRootLogin no
+DisableForwarding yes
+Subsystem sftp internal-sftp
+CONFIG
+cat > ssh.conf <<CONFIG
+Host 10.71.0.2
+  IdentityFile $work/client
+  UserKnownHostsFile $work/known_hosts
+  StrictHostKeyChecking yes
+  IdentitiesOnly yes
+  BatchMode yes
+  Compression no
+CONFIG
+sudo mkdir -p /run/sshd
+sudo ip netns exec bt-rx /usr/sbin/sshd -f "$work/server.conf" -E "$work/sshd.log"
+python3 -u "$base/tool/lab/compare.py" "$base/build/lab" || {
+  tail -10 sshd.log
+  exit 1
+}
