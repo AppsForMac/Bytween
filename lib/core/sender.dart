@@ -399,7 +399,7 @@ class Sender {
               plainPort: setup.port,
               headers: {
                 ...rangeHeaders,
-                'x-relluvio-id': job.id,
+                'x-bytween-id': job.id,
                 'x-upload-ticket': setup.ticket,
                 'x-sha256': hash,
                 'x-chunk-proof': base64Url.encode(proof.bytes),
@@ -418,7 +418,7 @@ class Sender {
               '/v1/plain',
               upload: upload,
               plainPort: permit['port'] as int,
-              headers: {'x-relluvio-permit': permit['permit'] as String},
+              headers: {'x-bytween-permit': permit['permit'] as String},
             );
           }
         } finally {
@@ -948,7 +948,7 @@ class Sender {
       headers: {
         ..._credentials(job),
         // Preserve completed files on older receivers.
-        'x-fileflow-keep-completed': 'true',
+        'x-bytween-keep-completed': 'true',
       },
     );
     return result['state'] == JobState.complete.name
@@ -957,8 +957,8 @@ class Sender {
   }
 
   Map<String, String> _credentials(Job job) => {
-    'x-relluvio-id': job.id,
-    'x-relluvio-token': job.token,
+    'x-bytween-id': job.id,
+    'x-bytween-token': job.token,
   };
 }
 

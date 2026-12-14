@@ -14,7 +14,7 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
     shared_files.assign(arguments.begin() + 1, arguments.end());
     arguments.clear();
     if (const HWND running =
-            ::FindWindowW(L"FLUTTER_RUNNER_WIN32_WINDOW", L"Datadash Open")) {
+            ::FindWindowW(L"FLUTTER_RUNNER_WIN32_WINDOW", L"Bytween")) {
       std::string paths;
       for (const auto& path : shared_files) {
         paths.append(path);
@@ -29,8 +29,8 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
                               SMTO_ABORTIFHUNG, 2000, &accepted);
       }
       if (!accepted && !paths.empty()) {
-        ::MessageBoxW(nullptr, L"Datadash is busy. Try sending the files again.",
-                      L"Send with Datadash", MB_OK | MB_ICONWARNING);
+        ::MessageBoxW(nullptr, L"Bytween is busy. Try sending the files again.",
+                      L"Send with Bytween", MB_OK | MB_ICONWARNING);
         return EXIT_FAILURE;
       }
       if (::IsIconic(running)) ::ShowWindow(running, SW_RESTORE);
@@ -54,7 +54,7 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
   FlutterWindow window(project, std::move(shared_files));
   Win32Window::Point origin(10, 10);
   Win32Window::Size size(1280, 720);
-  if (!window.Create(L"Datadash Open", origin, size)) {
+  if (!window.Create(L"Bytween", origin, size)) {
     window.Destroy();
     if (SUCCEEDED(ole)) ::OleUninitialize();
     return EXIT_FAILURE;

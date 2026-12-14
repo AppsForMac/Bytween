@@ -9,27 +9,27 @@ Unicode true
 ; admin-protected, so the path in the rules stays valid and cannot be swapped.
 ; See docs/INSTALL.md.
 RequestExecutionLevel admin
-Name "Datadash Open ${VERSION}"
+Name "Bytween ${VERSION}"
 OutFile "${OUTPUT}"
-InstallDir "$PROGRAMFILES64\Datadash Open"
-InstallDirRegKey HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\DatadashOpen" "InstallLocation"
+InstallDir "$PROGRAMFILES64\Bytween"
+InstallDirRegKey HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\Bytween" "InstallLocation"
 SetCompressor /SOLID lzma
 VIProductVersion "${VERSION}.0"
-VIAddVersionKey "ProductName" "Datadash Open"
+VIAddVersionKey "ProductName" "Bytween"
 VIAddVersionKey "CompanyName" "GoodReco"
-VIAddVersionKey "FileDescription" "Datadash Open Setup"
+VIAddVersionKey "FileDescription" "Bytween Setup"
 VIAddVersionKey "FileVersion" "${VERSION}"
 VIAddVersionKey "ProductVersion" "${VERSION}"
 VIAddVersionKey "LegalCopyright" "Copyright 2026 GoodReco"
 
-!define UNINSTALL_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\DatadashOpen"
-!define RULE_TCP "Datadash Open (TCP-In)"
-!define RULE_UDP "Datadash Open (UDP-In)"
-!define RULE_INFO "Lets devices on private and work networks send files to Datadash Open."
+!define UNINSTALL_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\Bytween"
+!define RULE_TCP "Bytween (TCP-In)"
+!define RULE_UDP "Bytween (UDP-In)"
+!define RULE_INFO "Lets devices on private and work networks send files to Bytween."
 
 !include "MUI2.nsh"
 !define MUI_ICON "${APP_ICON}"
-; Setup runs elevated. Starting the app from it directly would run Datadash Open
+; Setup runs elevated. Starting the app from it directly would run Bytween
 ; as administrator, where Windows blocks drag and drop and Send To from
 ; Explorer. LaunchAsUser starts it with the signed-in user's normal rights.
 !define MUI_FINISHPAGE_RUN
@@ -41,7 +41,7 @@ VIAddVersionKey "LegalCopyright" "Copyright 2026 GoodReco"
 !insertmacro MUI_UNPAGE_INSTFILES
 !insertmacro MUI_LANGUAGE "English"
 
-; Removes every inbound rule for one copy of datadash_open.exe, including the
+; Removes every inbound rule for one copy of bytween.exe, including the
 ; Block rules Windows creates when someone cancels the Windows Security prompt.
 !macro DeleteFirewallRules EXE
   nsExec::ExecToLog '"$SYSDIR\netsh.exe" advfirewall firewall delete rule name=all dir=in program="${EXE}"'
@@ -53,18 +53,18 @@ VIAddVersionKey "LegalCopyright" "Copyright 2026 GoodReco"
   Pop $0
   StrCmp $0 "Admin" admin_ok
     IfSilent +2
-    MessageBox MB_OK|MB_ICONSTOP "Datadash Open Setup needs administrator permission to install for all users and allow Datadash Open through Windows Firewall."
+    MessageBox MB_OK|MB_ICONSTOP "Bytween Setup needs administrator permission to install for all users and allow Bytween through Windows Firewall."
     Abort
   admin_ok:
 !macroend
 
-; Waits until Datadash Open is closed so its files can be replaced or removed.
+; Waits until Bytween is closed so its files can be replaced or removed.
 !macro RequireAppClosed ACTION
   check_window:
-    FindWindow $0 "FLUTTER_RUNNER_WIN32_WINDOW" "Datadash Open"
+    FindWindow $0 "FLUTTER_RUNNER_WIN32_WINDOW" "Bytween"
     IntCmp $0 0 done
     IfSilent cancel
-    MessageBox MB_RETRYCANCEL|MB_ICONINFORMATION "Close Datadash Open before ${ACTION}. After closing the app, select Retry." IDRETRY check_window
+    MessageBox MB_RETRYCANCEL|MB_ICONINFORMATION "Close Bytween before ${ACTION}. After closing the app, select Retry." IDRETRY check_window
   cancel:
     SetErrorLevel 2
     Abort
@@ -86,10 +86,10 @@ Function un.onInit
 FunctionEnd
 
 Function LaunchAsUser
-  Exec '"$WINDIR\explorer.exe" "$INSTDIR\datadash_open.exe"'
+  Exec '"$WINDIR\explorer.exe" "$INSTDIR\bytween.exe"'
 FunctionEnd
 
-Section "Datadash Open"
+Section "Bytween"
   SectionIn RO
   SetOutPath "$INSTDIR"
   SetOverwrite on
@@ -98,28 +98,28 @@ Section "Datadash Open"
 
   SetShellVarContext current
   ; Send To is per user; Windows has no shared Send To folder.
-  CreateShortcut "$SENDTO\Send with Datadash Open.lnk" "$INSTDIR\datadash_open.exe" "--share"
+  CreateShortcut "$SENDTO\Send with Bytween.lnk" "$INSTDIR\bytween.exe" "--share"
   SetShellVarContext all
-  CreateShortcut "$SMPROGRAMS\Datadash Open.lnk" "$INSTDIR\datadash_open.exe"
+  CreateShortcut "$SMPROGRAMS\Bytween.lnk" "$INSTDIR\bytween.exe"
 
   ; Inbound rules for this copy only, on Private and Domain networks. Public
   ; networks stay closed; Settings -> Network check explains how to change it.
-  DetailPrint "Allowing Datadash Open through Windows Firewall"
-  !insertmacro DeleteFirewallRules "$INSTDIR\datadash_open.exe"
-  nsExec::ExecToLog '"$SYSDIR\netsh.exe" advfirewall firewall add rule name="${RULE_TCP}" dir=in action=allow program="$INSTDIR\datadash_open.exe" enable=yes profile=private,domain protocol=TCP edge=no description="${RULE_INFO}"'
+  DetailPrint "Allowing Bytween through Windows Firewall"
+  !insertmacro DeleteFirewallRules "$INSTDIR\bytween.exe"
+  nsExec::ExecToLog '"$SYSDIR\netsh.exe" advfirewall firewall add rule name="${RULE_TCP}" dir=in action=allow program="$INSTDIR\bytween.exe" enable=yes profile=private,domain protocol=TCP edge=no description="${RULE_INFO}"'
   Pop $0
   StrCmp $0 "0" +2
-    DetailPrint "Windows Firewall did not accept the TCP rule ($0). Open Datadash Open -> Settings -> Network check."
-  nsExec::ExecToLog '"$SYSDIR\netsh.exe" advfirewall firewall add rule name="${RULE_UDP}" dir=in action=allow program="$INSTDIR\datadash_open.exe" enable=yes profile=private,domain protocol=UDP localport=5353,47438 edge=no description="${RULE_INFO}"'
+    DetailPrint "Windows Firewall did not accept the TCP rule ($0). Open Bytween -> Settings -> Network check."
+  nsExec::ExecToLog '"$SYSDIR\netsh.exe" advfirewall firewall add rule name="${RULE_UDP}" dir=in action=allow program="$INSTDIR\bytween.exe" enable=yes profile=private,domain protocol=UDP localport=5353,47438 edge=no description="${RULE_INFO}"'
   Pop $0
   StrCmp $0 "0" +2
-    DetailPrint "Windows Firewall did not accept the UDP rule ($0). Open Datadash Open -> Settings -> Network check."
+    DetailPrint "Windows Firewall did not accept the UDP rule ($0). Open Bytween -> Settings -> Network check."
 
-  WriteRegStr HKLM "${UNINSTALL_KEY}" "DisplayName" "Datadash Open"
+  WriteRegStr HKLM "${UNINSTALL_KEY}" "DisplayName" "Bytween"
   WriteRegStr HKLM "${UNINSTALL_KEY}" "DisplayVersion" "${VERSION}"
   WriteRegStr HKLM "${UNINSTALL_KEY}" "Publisher" "GoodReco"
   WriteRegStr HKLM "${UNINSTALL_KEY}" "InstallLocation" "$INSTDIR"
-  WriteRegStr HKLM "${UNINSTALL_KEY}" "DisplayIcon" "$INSTDIR\datadash_open.exe"
+  WriteRegStr HKLM "${UNINSTALL_KEY}" "DisplayIcon" "$INSTDIR\bytween.exe"
   WriteRegStr HKLM "${UNINSTALL_KEY}" "UninstallString" '"$INSTDIR\Uninstall.exe"'
   WriteRegDWORD HKLM "${UNINSTALL_KEY}" "NoModify" 1
   WriteRegDWORD HKLM "${UNINSTALL_KEY}" "NoRepair" 1
@@ -128,24 +128,24 @@ SectionEnd
 ; Only the pinned app listener and discovery. Do not
 ; change the profile for the rest of the machine on a shared network.
 Section /o "Allow nearby app transfers on Public Wi-Fi (local subnet only)"
-  nsExec::ExecToLog '"$SYSDIR\netsh.exe" advfirewall firewall add rule name="Datadash Open Public LAN (TCP-In)" dir=in action=allow program="$INSTDIR\datadash_open.exe" enable=yes profile=public remoteip=localsubnet protocol=TCP localport=47437 edge=no'
+  nsExec::ExecToLog '"$SYSDIR\netsh.exe" advfirewall firewall add rule name="Bytween Public LAN (TCP-In)" dir=in action=allow program="$INSTDIR\bytween.exe" enable=yes profile=public remoteip=localsubnet protocol=TCP localport=47437 edge=no'
   Pop $0
   StrCmp $0 "0" +2
     DetailPrint "Public LAN transfers unavailable ($0)."
-  nsExec::ExecToLog '"$SYSDIR\netsh.exe" advfirewall firewall add rule name="Datadash Open Public LAN (UDP-In)" dir=in action=allow program="$INSTDIR\datadash_open.exe" enable=yes profile=public remoteip=localsubnet protocol=UDP localport=5353,47438 edge=no'
+  nsExec::ExecToLog '"$SYSDIR\netsh.exe" advfirewall firewall add rule name="Bytween Public LAN (UDP-In)" dir=in action=allow program="$INSTDIR\bytween.exe" enable=yes profile=public remoteip=localsubnet protocol=UDP localport=5353,47438 edge=no'
   Pop $0
   StrCmp $0 "0" +2
     DetailPrint "Public LAN discovery unavailable ($0)."
 SectionEnd
 
 Section "Uninstall"
-  !insertmacro DeleteFirewallRules "$INSTDIR\datadash_open.exe"
+  !insertmacro DeleteFirewallRules "$INSTDIR\bytween.exe"
   SetShellVarContext all
-  Delete "$SMPROGRAMS\Datadash Open.lnk"
+  Delete "$SMPROGRAMS\Bytween.lnk"
   SetShellVarContext current
-  Delete "$SMPROGRAMS\Datadash Open.lnk"
-  Delete "$SENDTO\Send with Datadash Open.lnk"
-  Delete "$INSTDIR\datadash_open.exe"
+  Delete "$SMPROGRAMS\Bytween.lnk"
+  Delete "$SENDTO\Send with Bytween.lnk"
+  Delete "$INSTDIR\bytween.exe"
   Delete "$INSTDIR\*.dll"
   RMDir /r "$INSTDIR\data\flutter_assets"
   Delete "$INSTDIR\data\app.so"

@@ -154,7 +154,7 @@ class _TransfersPageState extends State<TransfersPage> {
           builder: (context) => AlertDialog(
             title: const Text('Find these files'),
             content: Text(
-              'Open Files → On My iPhone or iPad → Datadash → Received. Look for “${folder.uri.pathSegments.where((part) => part.isNotEmpty).last}”.',
+              'Open Files → On My iPhone or iPad → Bytween → Received. Look for “${folder.uri.pathSegments.where((part) => part.isNotEmpty).last}”.',
             ),
             actions: [
               TextButton(

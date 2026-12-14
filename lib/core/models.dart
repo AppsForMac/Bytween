@@ -7,7 +7,7 @@ import 'package:path/path.dart' as p;
 
 import 'compact_qr.dart';
 
-const serviceType = '_relluvio._tcp';
+const serviceType = '_bytween._tcp';
 const defaultPort = 47437;
 const maxDiscoveryAddresses = 8;
 const chunkSize = 4 * 1024 * 1024;
@@ -42,7 +42,7 @@ Digest plaintextChunkProof(
   String hash,
 ) => Hmac(sha256, ascii.encode(transferKey)).convert(
   ascii.encode(
-    jsonEncode(['fileflow:plain-chunk:1', ticket, index, offset, length, hash]),
+    jsonEncode(['bytween:plain-chunk:1', ticket, index, offset, length, hash]),
   ),
 );
 
@@ -130,7 +130,7 @@ class Peer {
         port > 65535 ||
         !isPin(pin) ||
         (invite != null && !isId(invite))) {
-      throw const FormatException('Invalid Datadash device');
+      throw const FormatException('Invalid Bytween device');
     }
     return Peer(name, host, port, pin, invite: invite);
   }
@@ -138,14 +138,14 @@ class Peer {
   String qr(DateTime expiry) {
     // v3: compact payload (short QR); legacy JSON only when it cannot pack.
     if (compactPeerQr(this, expiry) case final compact?) return compact;
-    return 'relluvio:1:${base64Url.encode(utf8.encode(jsonEncode({...toJson(), 'expires': expiry.millisecondsSinceEpoch})))}';
+    return 'bytween:1:${base64Url.encode(utf8.encode(jsonEncode({...toJson(), 'expires': expiry.millisecondsSinceEpoch})))}';
   }
 
   static Peer parseQr(String value, {DateTime? now}) {
     if (isCompactPeerQr(value)) return parseCompactPeerQr(value, now: now);
-    const prefix = 'relluvio:1:';
+    const prefix = 'bytween:1:';
     if (!value.startsWith(prefix) || value.length > 2048) {
-      throw const FormatException('This is not a Datadash QR code');
+      throw const FormatException('This is not a Bytween QR code');
     }
     final data = jsonDecode(
       utf8.decode(

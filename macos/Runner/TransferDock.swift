@@ -19,10 +19,10 @@ final class TransferDock {
   init(window: NSWindow, messenger: FlutterBinaryMessenger) {
     self.mainWindow = window
     channel = FlutterMethodChannel(
-      name: "io.github.appsformac.datadash/desktop_dock", binaryMessenger: messenger)
+      name: "io.github.appsformac.bytween/desktop_dock", binaryMessenger: messenger)
 
     panel.contentView = surface
-    panel.title = "Datadash Transfer Dock"
+    panel.title = "Bytween Transfer Dock"
     panel.level = .statusBar
     panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
     panel.hidesOnDeactivate = false
@@ -157,7 +157,7 @@ final class TransferDock {
 }
 
 private final class DockSurface: NSView {
-  private let heading = NSButton(title: "Datadash", target: nil, action: nil)
+  private let heading = NSButton(title: "Bytween", target: nil, action: nil)
   private let detail = NSTextField(labelWithString: "Drop files or folders")
   private let draft = NSButton(title: "Open Send", target: nil, action: nil)
   private let transfers = NSButton(title: "Transfers", target: nil, action: nil)
@@ -214,7 +214,7 @@ private final class DockSurface: NSView {
   func update(active: Bool, status: String, title: String, percent: Int, draftCount: Int) {
     self.active = active
     self.percent = min(100, max(0, percent))
-    heading.title = active ? "\(status)   \(self.percent)%" : "Datadash  ·  Drop here"
+    heading.title = active ? "\(status)   \(self.percent)%" : "Bytween  ·  Drop here"
     detail.stringValue = title.isEmpty ? status : title
     draft.title = draftCount == 0 ? "Open Send" : "Edit draft (\(draftCount))"
     needsDisplay = true

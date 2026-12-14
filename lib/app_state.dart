@@ -23,7 +23,7 @@ import 'core/pickup.dart';
 import 'core/receiver.dart';
 import 'core/sender.dart';
 
-const platformFiles = MethodChannel('io.github.appsformac.datadash/files');
+const platformFiles = MethodChannel('io.github.appsformac.bytween/files');
 const _reconnectDelays = [5, 10, 20, 40, 80];
 
 class AppState extends ChangeNotifier {
@@ -183,7 +183,7 @@ class AppState extends ChangeNotifier {
         ? await getApplicationCacheDirectory()
         : await getApplicationSupportDirectory();
     // Keep the established storage directory when upgrading installed copies.
-    final root = Directory(p.join(support.path, 'DatadashOpen'));
+    final root = Directory(p.join(support.path, 'Bytween'));
     final documents = Platform.isIOS
         ? await getApplicationDocumentsDirectory()
         : root;
@@ -199,7 +199,7 @@ class AppState extends ChangeNotifier {
     const storage = FlutterSecureStorage(
       mOptions: MacOsOptions(usesDataProtectionKeychain: false),
     );
-    const identityKey = 'datadash-open-identity-v1';
+    const identityKey = 'bytween-identity-v1';
     final saved = await storage.read(key: identityKey);
     final Identity identity;
     if (saved == null) {
@@ -225,7 +225,7 @@ class AppState extends ChangeNotifier {
       identity,
       await journal.read(),
       config['name'] as String? ??
-          (host.isEmpty ? 'Datadash device' : host.charactersSafe(60)),
+          (host.isEmpty ? 'Bytween device' : host.charactersSafe(60)),
       false,
     );
     state.verified.addAll(List<String>.from(config['verified'] as List? ?? []));
@@ -805,7 +805,7 @@ class AppState extends ChangeNotifier {
     final ticket = invitation.qr!;
     return nsd.register(
       nsd.Service(
-        name: 'Datadash ${ticket.discoveryKey.substring(0, 20)}',
+        name: 'Bytween ${ticket.discoveryKey.substring(0, 20)}',
         type: pickupServiceType,
         port: invitation.code.port,
         txt: {

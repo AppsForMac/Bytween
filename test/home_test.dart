@@ -1,10 +1,10 @@
 import 'dart:io';
 
-import 'package:fileflow/app_state.dart';
-import 'package:fileflow/core/identity.dart';
-import 'package:fileflow/core/journal.dart';
-import 'package:fileflow/ui/home.dart';
-import 'package:fileflow/ui/theme.dart';
+import 'package:bytween/app_state.dart';
+import 'package:bytween/core/identity.dart';
+import 'package:bytween/core/journal.dart';
+import 'package:bytween/ui/home.dart';
+import 'package:bytween/ui/theme.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -36,7 +36,7 @@ void main() {
       final state = PreviewState();
       await tester.pumpWidget(
         MaterialApp(
-          theme: fileFlowTheme(),
+          theme: bytweenTheme(),
           home: Home(state: state, tv: tv),
         ),
       );

@@ -6,11 +6,11 @@
 	<string>Find nearby devices and send files directly over your local network.</string>
 	<key>NSBonjourServices</key>
 	<array>
-		<string>_relluvio._tcp</string>
-		<string>_fileflow-pickup._tcp</string>
+		<string>_bytween._tcp</string>
+		<string>_bytween-pickup._tcp</string>
 	</array>
 	<key>NSCameraUsageDescription</key>
-	<string>Scan a Datadash device pairing QR code.</string>
+	<string>Scan a Bytween device pairing QR code.</string>
 	<key>NSSupportsLiveActivities</key>
 	<true/>
 	<key>FlutterDeepLinkingEnabled</key>
@@ -21,10 +21,10 @@
 			<key>CFBundleTypeRole</key>
 			<string>Viewer</string>
 			<key>CFBundleURLName</key>
-			<string>io.github.appsformac.datadash.transfers</string>
+			<string>io.github.appsformac.bytween.transfers</string>
 			<key>CFBundleURLSchemes</key>
 			<array>
-				<string>datadash-open</string>
+				<string>bytween</string>
 			</array>
 		</dict>
 	</array>
@@ -37,7 +37,7 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>$(DEVELOPMENT_LANGUAGE)</string>
 	<key>CFBundleDisplayName</key>
-	<string>Datadash</string>
+	<string>Bytween</string>
 	<key>CFBundleExecutable</key>
 	<string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIdentifier</key>
@@ -45,7 +45,7 @@
 	<key>CFBundleInfoDictionaryVersion</key>
 	<string>6.0</string>
 	<key>CFBundleName</key>
-	<string>Datadash</string>
+	<string>Bytween</string>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>

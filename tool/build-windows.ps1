@@ -25,8 +25,8 @@ try {
     Get-ChildItem -Path $runner -Force |
         Where-Object { $_.Extension -notin '.pdb', '.lib' } |
         Copy-Item -Destination $bundle -Recurse -Force
-    if (-not (Get-ChildItem -Path $bundle -Filter 'datadash_open.exe')) {
-        throw 'The installer bundle is missing datadash_open.exe.'
+    if (-not (Get-ChildItem -Path $bundle -Filter 'bytween.exe')) {
+        throw 'The installer bundle is missing bytween.exe.'
     }
 
     $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
@@ -40,10 +40,10 @@ try {
         }
     }
 
-    $output = Join-Path $PWD "build\Datadash-$version-Windows-x64-Setup.exe"
+    $output = Join-Path $PWD "build\Bytween-$version-Windows-x64-Setup.exe"
     $icon = Join-Path $PWD 'windows\runner\resources\app_icon.ico'
     $stubArgs = @(); if ($env:NSIS_X86_STUB) { $stubArgs = @('/DX86_STUB') }
-    & $makensis /WX @stubArgs "/DVERSION=$version" "/DBUNDLE=$bundle" "/DAPP_ICON=$icon" "/DOUTPUT=$output" 'tool\fileflow-windows.nsi'
+    & $makensis /WX @stubArgs "/DVERSION=$version" "/DBUNDLE=$bundle" "/DAPP_ICON=$icon" "/DOUTPUT=$output" 'tool\bytween-windows.nsi'
     if ($LASTEXITCODE -ne 0) { throw 'NSIS installer build failed.' }
     Write-Output "Installer created at $output"
 } finally {

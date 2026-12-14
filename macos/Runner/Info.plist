@@ -6,11 +6,11 @@
 	<string>Find nearby devices and send files directly over your local network.</string>
 	<key>NSBonjourServices</key>
 	<array>
-		<string>_relluvio._tcp</string>
-		<string>_fileflow-pickup._tcp</string>
+		<string>_bytween._tcp</string>
+		<string>_bytween-pickup._tcp</string>
 	</array>
 	<key>NSCameraUsageDescription</key>
-	<string>Scan a Datadash device pairing QR code.</string>
+	<string>Scan a Bytween device pairing QR code.</string>
 	<key>CFBundleDevelopmentRegion</key>
 	<string>$(DEVELOPMENT_LANGUAGE)</string>
 	<key>CFBundleExecutable</key>
@@ -43,10 +43,10 @@
 			<key>NSMenuItem</key>
 			<dict>
 				<key>default</key>
-				<string>Send with Datadash</string>
+				<string>Send with Bytween</string>
 			</dict>
 			<key>NSMessage</key>
-			<string>sendWithDatadash</string>
+			<string>sendWithBytween</string>
 			<key>NSPortName</key>
 			<string>$(PRODUCT_NAME)</string>
 			<key>NSRequiredContext</key>

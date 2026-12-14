@@ -2,7 +2,7 @@ import Foundation
 
 // Every read and write of the accumulated drop results runs on queue.
 final class DropBatch: @unchecked Sendable {
-  private let queue = DispatchQueue(label: "io.github.appsformac.datadash.drop", qos: .userInitiated)
+  private let queue = DispatchQueue(label: "io.github.appsformac.bytween.drop", qos: .userInitiated)
   private let target: URL
   private let stage: MobileFileDrop.StageFile
   private var paths: [String?]

@@ -8,7 +8,7 @@ import UniformTypeIdentifiers
 @objc class AppDelegate: FlutterAppDelegate, FlutterImplicitEngineDelegate, UIDocumentPickerDelegate {
   private var selectedDestination: URL?
   private var pendingResult: FlutterResult?
-  private let fileQueue = DispatchQueue(label: "io.github.appsformac.datadash.files", qos: .userInitiated)
+  private let fileQueue = DispatchQueue(label: "io.github.appsformac.bytween.files", qos: .userInitiated)
   private var fileChannel: FlutterMethodChannel?
   private var transferBridgeReady = false
   private var transferNavigationPending = false
@@ -31,7 +31,7 @@ import UniformTypeIdentifiers
   func didInitializeImplicitFlutterEngine(_ engineBridge: FlutterImplicitEngineBridge) {
     GeneratedPluginRegistrant.register(with: engineBridge.pluginRegistry)
     let channel = FlutterMethodChannel(
-      name: "io.github.appsformac.datadash/files",
+      name: "io.github.appsformac.bytween/files",
       binaryMessenger: engineBridge.applicationRegistrar.messenger())
     fileChannel = channel
     channel.setMethodCallHandler { [weak self] call, result in

@@ -5,12 +5,12 @@ import WidgetKit
 @main
 struct TransferActivityWidget: Widget {
   private let tint = Color(red: 0.59, green: 0.92, blue: 0.83)
-  private let transferURL = URL(string: "datadash-open://transfers")
+  private let transferURL = URL(string: "bytween://transfers")
 
   var body: some WidgetConfiguration {
     ActivityConfiguration(for: TransferActivityAttributes.self) { context in
       VStack(alignment: .leading, spacing: 10) {
-        Label("Datadash", systemImage: context.isStale ? "pause.fill" : context.state.icon)
+        Label("Bytween", systemImage: context.isStale ? "pause.fill" : context.state.icon)
           .font(.subheadline.weight(.semibold))
           .foregroundStyle(tint)
         TransferActivityDetails(context: context, tint: tint)
@@ -23,7 +23,7 @@ struct TransferActivityWidget: Widget {
     } dynamicIsland: { context in
       DynamicIsland {
         DynamicIslandExpandedRegion(.leading) {
-          Label("Datadash", systemImage: context.isStale ? "pause.fill" : context.state.icon)
+          Label("Bytween", systemImage: context.isStale ? "pause.fill" : context.state.icon)
             .font(.caption.weight(.semibold))
             .foregroundStyle(tint)
         }
@@ -34,7 +34,7 @@ struct TransferActivityWidget: Widget {
       } compactLeading: {
         Image(systemName: context.isStale ? "pause.fill" : context.state.icon)
           .foregroundStyle(tint)
-          .accessibilityLabel(context.isStale ? "Datadash updates paused" : "Datadash \(context.state.title)")
+          .accessibilityLabel(context.isStale ? "Bytween updates paused" : "Bytween \(context.state.title)")
       } compactTrailing: {
         if let percent = context.state.percent {
           Text("\(percent)%")
@@ -43,7 +43,7 @@ struct TransferActivityWidget: Widget {
       } minimal: {
         Image(systemName: context.isStale ? "pause.fill" : context.state.icon)
           .foregroundStyle(tint)
-          .accessibilityLabel(context.isStale ? "Datadash updates paused" : "Datadash \(context.state.title)")
+          .accessibilityLabel(context.isStale ? "Bytween updates paused" : "Bytween \(context.state.title)")
       }
       .keylineTint(tint)
       .widgetURL(transferURL)

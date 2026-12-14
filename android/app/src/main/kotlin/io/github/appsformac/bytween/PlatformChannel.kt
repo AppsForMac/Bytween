@@ -1,4 +1,4 @@
-package io.github.appsformac.datadash
+package io.github.appsformac.bytween
 
 import android.app.UiModeManager
 import android.content.Context
@@ -11,7 +11,7 @@ import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.MethodChannel
 
 /**
- * "datadash/platform": device facts the Dart side needs at start-up.
+ * "bytween/platform": device facts the Dart side needs at start-up.
  *
  * - isTv: true on Android TV, Google TV and Fire TV (Fire OS reports the
  *   television UI mode and/or the leanback feature; no Play services needed).
@@ -19,8 +19,8 @@ import io.flutter.plugin.common.MethodChannel
  * - deviceName: the name set in Android settings, else the model.
  */
 object PlatformChannel {
-    const val NAME = "datadash/platform"
-    const val STORAGE = "datadash/storage"
+    const val NAME = "bytween/platform"
+    const val STORAGE = "bytween/storage"
 
     fun register(context: Context, messenger: BinaryMessenger) {
         val app = context.applicationContext

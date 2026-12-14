@@ -6,13 +6,13 @@ import 'dart:math';
 import 'package:crypto/crypto.dart' as crypto;
 import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
-import 'package:fileflow/app_state.dart';
-import 'package:fileflow/core/identity.dart';
-import 'package:fileflow/core/journal.dart';
-import 'package:fileflow/core/models.dart';
-import 'package:fileflow/core/pickup.dart';
-import 'package:fileflow/core/receiver.dart';
-import 'package:fileflow/core/sender.dart';
+import 'package:bytween/app_state.dart';
+import 'package:bytween/core/identity.dart';
+import 'package:bytween/core/journal.dart';
+import 'package:bytween/core/models.dart';
+import 'package:bytween/core/pickup.dart';
+import 'package:bytween/core/receiver.dart';
+import 'package:bytween/core/sender.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 
@@ -167,7 +167,7 @@ void main() {
   });
 
   setUp(() async {
-    temporary = await Directory.systemTemp.createTemp('relluvio-test-');
+    temporary = await Directory.systemTemp.createTemp('bytween-test-');
     source = Journal(
       Directory(p.join(temporary.path, 's')),
       Directory(p.join(temporary.path, 's-files')),
@@ -949,7 +949,7 @@ void main() {
     final payload = await file.readAsBytes();
     final setupResponse = await post(
       '/v1/plain-setup',
-      headers: {'x-relluvio-id': job.id, 'x-relluvio-token': job.token},
+      headers: {'x-bytween-id': job.id, 'x-bytween-token': job.token},
     );
     expect(setupResponse.statusCode, HttpStatus.ok);
     final setup =
@@ -967,7 +967,7 @@ void main() {
       '/v1/plain-parallel',
       plainPort: setup['port'] as int,
       headers: {
-        'x-relluvio-id': job.id,
+        'x-bytween-id': job.id,
         'x-upload-ticket': setup['ticket'] as String,
         'x-index': '0',
         'x-offset': '1',
@@ -984,8 +984,8 @@ void main() {
     final permitted = await post(
       '/v1/permit',
       headers: {
-        'x-relluvio-id': job.id,
-        'x-relluvio-token': job.token,
+        'x-bytween-id': job.id,
+        'x-bytween-token': job.token,
         'x-index': '0',
         'x-offset': '0',
         'x-length': '${payload.length}',
@@ -998,7 +998,7 @@ void main() {
     final rejected = await post(
       '/v1/plain',
       plainPort: permit['port'] as int,
-      headers: {'x-relluvio-permit': permit['permit'] as String},
+      headers: {'x-bytween-permit': permit['permit'] as String},
       body: payload,
     );
     expect(rejected.statusCode, 422);

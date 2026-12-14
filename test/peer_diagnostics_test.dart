@@ -1,12 +1,12 @@
 import 'dart:async';
 import 'dart:io';
 
-import 'package:fileflow/app_state.dart';
-import 'package:fileflow/core/identity.dart';
-import 'package:fileflow/core/journal.dart';
-import 'package:fileflow/core/models.dart';
-import 'package:fileflow/core/peer_diagnostics.dart';
-import 'package:fileflow/core/receiver.dart';
+import 'package:bytween/app_state.dart';
+import 'package:bytween/core/identity.dart';
+import 'package:bytween/core/journal.dart';
+import 'package:bytween/core/models.dart';
+import 'package:bytween/core/peer_diagnostics.dart';
+import 'package:bytween/core/receiver.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 
@@ -29,7 +29,7 @@ void main() {
 
   setUp(() async {
     approvals = 0;
-    root = await Directory.systemTemp.createTemp('fileflow-diagnostics-');
+    root = await Directory.systemTemp.createTemp('bytween-diagnostics-');
     sending = Journal(
       Directory(p.join(root.path, 'send')),
       Directory(p.join(root.path, 'send-received')),

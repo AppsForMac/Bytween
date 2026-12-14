@@ -51,7 +51,7 @@ Future<void> receiveFromPhone(
   required bool useQr,
 }) async {
   if (phoneConnection.value != null) {
-    throw const TransferException('Datadash is already connected to a phone.');
+    throw const TransferException('Bytween is already connected to a phone.');
   }
   PickupQr? ticket;
   PickupCode? phone;

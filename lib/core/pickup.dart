@@ -8,7 +8,7 @@ import 'identity.dart';
 import 'models.dart';
 import 'receiver.dart';
 
-const pickupServiceType = '_fileflow-pickup._tcp';
+const pickupServiceType = '_bytween-pickup._tcp';
 
 /// A desktop invitation scanned by the device that will send. It contains no
 /// desktop listening address because the desktop opens the TCP connection.
@@ -27,13 +27,13 @@ class PickupQr {
     ),
   );
 
-  static const prefix = 'fileflow:receive:1:';
+  static const prefix = 'bytween:receive:1:';
   final String name;
   final String pin;
   final String token;
   final DateTime expires;
 
-  String get discoveryKey => digestText('fileflow:receive:$token');
+  String get discoveryKey => digestText('bytween:receive:$token');
   ({String token, DateTime expires}) get proof =>
       (token: token, expires: expires);
 
@@ -50,7 +50,7 @@ class PickupQr {
       '$prefix${base64Url.encode(utf8.encode(jsonEncode({'name': name, 'pin': pin, 'token': token, 'expires': expires.millisecondsSinceEpoch})))}';
 
   static PickupQr parse(String value, {DateTime? now}) {
-    const invalid = FormatException('This is not a Datadash receive QR.');
+    const invalid = FormatException('This is not a Bytween receive QR.');
     final dynamic result;
     if (isCompactPickupQr(value)) {
       final fields = parseCompactPickupQr(value);
@@ -366,7 +366,7 @@ Future<SecureSocket> dialPickup(
     );
   } on SocketException {
     throw const TransferException(
-      'Could not reach the phone. Open Datadash on both devices and use the same Wi-Fi. Guest Wi-Fi may keep devices apart.',
+      'Could not reach the phone. Open Bytween on both devices and use the same Wi-Fi. Guest Wi-Fi may keep devices apart.',
       503,
     );
   }

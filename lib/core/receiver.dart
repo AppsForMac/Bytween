@@ -349,9 +349,7 @@ class Receiver {
       if (path != '/v1/plain') {
         throw const TransferException('Unknown request', 404);
       }
-      final permit = _permits.remove(
-        request.headers.value('x-relluvio-permit'),
-      );
+      final permit = _permits.remove(request.headers.value('x-bytween-permit'));
       if (permit == null || permit.expires.isBefore(DateTime.now())) {
         throw const TransferException('Upload authorization expired', 403);
       }
@@ -373,8 +371,8 @@ class Receiver {
     if (path == '/v1/offer') {
       return _offer(await _json(request), host, connected: connected);
     }
-    final id = request.headers.value('x-relluvio-id');
-    final token = request.headers.value('x-relluvio-token');
+    final id = request.headers.value('x-bytween-id');
+    final token = request.headers.value('x-bytween-token');
     final pending = _pending[id];
     final job =
         jobs[id] ??
@@ -396,7 +394,7 @@ class Receiver {
       return _status(job);
     }
     if (path == '/v1/cancel') {
-      final policy = request.headers.value('x-fileflow-keep-completed');
+      final policy = request.headers.value('x-bytween-keep-completed');
       if (policy != null && policy != 'true' && policy != 'false') {
         throw const TransferException('Invalid cancellation choice');
       }
@@ -467,7 +465,7 @@ class Receiver {
     required bool parallel,
   }) {
     final headers = request.headers;
-    final id = headers.value('x-relluvio-id');
+    final id = headers.value('x-bytween-id');
     final job = jobs[id];
     final session = _plainSessions[id];
     final ticket = headers.value('x-upload-ticket');

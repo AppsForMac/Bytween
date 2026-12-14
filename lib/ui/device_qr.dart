@@ -5,7 +5,7 @@ import 'package:qr_flutter/qr_flutter.dart' as qr show QrImage;
 /// Quiet zone around the code, in modules (the QR spec asks for four).
 const qrQuietModules = 4;
 
-/// A crisp, square QR code used everywhere Datadash shows one.
+/// A crisp, square QR code used everywhere Bytween shows one.
 ///
 /// It always renders a fixed square with a white quiet zone, snaps each module
 /// to whole physical pixels (fractional Windows display scales otherwise blur

@@ -2,8 +2,8 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:fileflow/core/models.dart';
-import 'package:fileflow/core/peer_diagnostics.dart';
+import 'package:bytween/core/models.dart';
+import 'package:bytween/core/peer_diagnostics.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 const _wifi = [LocalInterface('en0', '192.168.1.20')];
@@ -52,7 +52,7 @@ List<int> _txt(Map<String, String> values) => [
 
 /// A DNS-SD response with one PTR answer and TXT records for two devices.
 List<int> _response(int id) {
-  final service = _name(['_relluvio', '_tcp', 'local']);
+  final service = _name(['_bytween', '_tcp', 'local']);
   final instance = [3, ...utf8.encode('Box'), 0xc0, 12];
   return [
     id >> 8, id & 255, 0x84, 0, // response, authoritative
@@ -99,10 +99,10 @@ void main() {
   });
 
   group('discovery query', () {
-    test('builds a PTR query for the Datadash service', () {
+    test('builds a PTR query for the Bytween service', () {
       final query = buildDiscoveryQuery(0x1234);
       expect(query.sublist(0, 6), [0x12, 0x34, 0, 0, 0, 1]);
-      expect(utf8.decode(query.sublist(13, 22)), '_relluvio');
+      expect(utf8.decode(query.sublist(13, 22)), '_bytween');
       expect(query.sublist(query.length - 4), [0, 12, 0, 1]);
     });
 
@@ -162,12 +162,12 @@ void main() {
       expect(result.cause, UnreachableCause.firewall);
       expect(
         result.explanation,
-        'Windows Firewall on Office PC is probably blocking Datadash. On that '
-        'PC open Datadash → Settings → Network check → Fix.',
+        'Windows Firewall on Office PC is probably blocking Bytween. On that '
+        'PC open Bytween → Settings → Network check → Fix.',
       );
       expect(
         result.facts.map((fact) => fact.label),
-        contains('Datadash port 47437 on 192.168.1.30: no answer'),
+        contains('Bytween port 47437 on 192.168.1.30: no answer'),
       );
     });
 
@@ -196,7 +196,7 @@ void main() {
       expect(unknown.steps.join(' '), contains('Network check'));
     });
 
-    test('refused: Datadash is not running there', () {
+    test('refused: Bytween is not running there', () {
       final result = explainUnreachable(
         _evidence(
           peer: 'android',

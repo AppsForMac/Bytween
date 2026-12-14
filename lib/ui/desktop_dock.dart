@@ -15,7 +15,7 @@ class DesktopDock {
   });
 
   static const _channel = MethodChannel(
-    'io.github.appsformac.datadash/desktop_dock',
+    'io.github.appsformac.bytween/desktop_dock',
   );
   static bool get supported => Platform.isMacOS || Platform.isWindows;
 

@@ -1,6 +1,6 @@
 import 'dart:convert';
 
-import 'package:fileflow/core/lan_beacon.dart';
+import 'package:bytween/core/lan_beacon.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {

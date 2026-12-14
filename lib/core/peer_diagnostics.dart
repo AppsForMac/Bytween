@@ -10,8 +10,8 @@ import 'receiver.dart' show TransferException;
 import 'sender.dart' show probePeer;
 
 const _prefix = '/v1/diagnostics/';
-const _authorization = 'x-fileflow-diagnostic-proof';
-const _uploadTime = 'x-fileflow-upload-microseconds';
+const _authorization = 'x-bytween-diagnostic-proof';
+const _uploadTime = 'x-bytween-upload-microseconds';
 const _proofLifetime = Duration(seconds: 30);
 const _checkTimeout = Duration(seconds: 14);
 const _speedTimeout = Duration(seconds: 35);
@@ -78,7 +78,7 @@ class PeerDiagnostics {
         return PeerConnectionReport(
           endpoint,
           inboundMessage:
-              'Update Datadash on ${endpoint.name} to check both directions.',
+              'Update Bytween on ${endpoint.name} to check both directions.',
         );
       }
       return PeerConnectionReport(endpoint, inboundMessage: error.message);
@@ -120,7 +120,7 @@ class PeerDiagnostics {
     } on TransferException catch (error) {
       if (error.status != 404) rethrow;
       throw TransferException(
-        'Update Datadash on ${endpoint.name} to test speed.',
+        'Update Bytween on ${endpoint.name} to test speed.',
         404,
       );
     } on TimeoutException {
@@ -158,7 +158,7 @@ class PeerDiagnostics {
       );
     }
     final proof = <String, dynamic>{
-      'purpose': 'fileflow-peer-diagnostic-v1',
+      'purpose': 'bytween-peer-diagnostic-v1',
       'mode': mode,
       'pin': identity.pin,
       'nonce': secret(),
@@ -290,7 +290,7 @@ class PeerDiagnosticsServer {
     final port = proof['port'] as int?;
     final now = DateTime.now();
     final timestamp = proof['time'] as int;
-    if (proof['purpose'] != 'fileflow-peer-diagnostic-v1' ||
+    if (proof['purpose'] != 'bytween-peer-diagnostic-v1' ||
         proof['mode'] != mode ||
         !isPin(pin) ||
         !isId(nonce) ||
@@ -420,7 +420,7 @@ Future<PortState> probePort(String host, int port, Duration timeout) async {
   }
 }
 
-/// A Datadash discovery record that answered a unicast DNS-SD query.
+/// A Bytween discovery record that answered a unicast DNS-SD query.
 class DiscoveryAnswer {
   const DiscoveryAnswer({this.os, this.pin});
   final String? os;
@@ -432,7 +432,7 @@ typedef DiscoveryProbe = Future<DiscoveryAnswer?> Function(
   Duration timeout,
 );
 
-/// A legacy unicast DNS-SD query (RFC 6762 §6.7) for Datadash services.
+/// A legacy unicast DNS-SD query (RFC 6762 §6.7) for Bytween services.
 Uint8List buildDiscoveryQuery(int id, [String name = '$serviceType.local']) {
   final bytes = BytesBuilder()
     ..add([id >> 8 & 255, id & 255, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0]);
@@ -447,7 +447,7 @@ Uint8List buildDiscoveryQuery(int id, [String name = '$serviceType.local']) {
 }
 
 /// Reads TXT records from a DNS response. Returns null when [packet] is not
-/// a response to [id]. A response without Datadash TXT data still counts:
+/// a response to [id]. A response without Bytween TXT data still counts:
 /// the device answered on the discovery port.
 DiscoveryAnswer? parseDiscoveryResponse(
   List<int> packet, {
@@ -562,7 +562,7 @@ bool isVpnInterface(String name) => _vpnName.hasMatch(name);
 
 enum SubnetMatch { same, nearby, different }
 
-/// Datadash cannot read netmasks portably, so it compares /24 (same) and,
+/// Bytween cannot read netmasks portably, so it compares /24 (same) and,
 /// for 10.x, 172.16-31.x and link-local, /16 (nearby).
 SubnetMatch subnetMatch(String host, Iterable<String> locals) {
   final peer = InternetAddress.tryParse(host)?.rawAddress;
@@ -602,7 +602,7 @@ class ReachabilityEvidence {
   final String? peerPlatform;
   final List<LocalInterface> interfaces;
 
-  /// Datadash's port on each known address of the device.
+  /// Bytween's port on each known address of the device.
   final Map<String, PortState> transfer;
 
   /// The device is in the nearby list (multicast discovery saw it).
@@ -653,21 +653,21 @@ class UnreachableDiagnosis {
 }
 
 String _windowsFix(String name) =>
-    'Windows Firewall on $name is probably blocking Datadash. On that PC '
-    'open Datadash → Settings → Network check → Fix.';
+    'Windows Firewall on $name is probably blocking Bytween. On that PC '
+    'open Bytween → Settings → Network check → Fix.';
 
 String _macFix(String name) =>
     'On $name open System Settings → Network → Firewall → Options. Turn off '
-    '“Block all incoming connections” and set Datadash to “Allow incoming '
+    '“Block all incoming connections” and set Bytween to “Allow incoming '
     'connections”.';
 
 const _androidBattery =
-    'Android may stop Datadash in the background. Open Datadash on that '
-    'device and keep it open, and set Settings → Apps → Datadash → Battery '
+    'Android may stop Bytween in the background. Open Bytween on that '
+    'device and keep it open, and set Settings → Apps → Bytween → Battery '
     'to Unrestricted.';
 
 const _privateDns =
-    'Private DNS does not matter here: Datadash connects by IP address.';
+    'Private DNS does not matter here: Bytween connects by IP address.';
 
 String _state(PortState state) => switch (state) {
   PortState.open => 'answers',
@@ -723,7 +723,7 @@ UnreachableDiagnosis explainUnreachable(ReachabilityEvidence evidence) {
     ),
     for (final entry in evidence.transfer.entries)
       DiagnosisFact(
-        'Datadash port ${evidence.port} on ${entry.key}: ${_state(entry.value)}',
+        'Bytween port ${evidence.port} on ${entry.key}: ${_state(entry.value)}',
         entry.value == PortState.open,
       ),
     if (evidence.alive != null)
@@ -751,11 +751,11 @@ UnreachableDiagnosis explainUnreachable(ReachabilityEvidence evidence) {
     return result(
       UnreachableCause.noLocalNetwork,
       'This device is not on a local network',
-      'Datadash found no Wi-Fi or Ethernet address here. Join the same '
+      'Bytween found no Wi-Fi or Ethernet address here. Join the same '
           'Wi-Fi as $name, or connect Ethernet.',
       [
         if (apple)
-          'If Wi-Fi is on, allow Local Network access for Datadash in '
+          'If Wi-Fi is on, allow Local Network access for Bytween in '
               'Settings → Privacy & Security → Local Network.',
       ],
     );
@@ -764,7 +764,7 @@ UnreachableDiagnosis explainUnreachable(ReachabilityEvidence evidence) {
     return result(
       UnreachableCause.reachable,
       '$name answers now',
-      'Datadash on $name accepted a connection just now. Try again. If it '
+      'Bytween on $name accepted a connection just now. Try again. If it '
           'fails again, pair again with a fresh QR from $name.',
     );
   }
@@ -776,13 +776,13 @@ UnreachableDiagnosis explainUnreachable(ReachabilityEvidence evidence) {
   if (permission && apple) {
     return result(
       UnreachableCause.localNetworkPermission,
-      'This ${local == 'ios' ? 'device' : 'Mac'} blocks Datadash from the local network',
+      'This ${local == 'ios' ? 'device' : 'Mac'} blocks Bytween from the local network',
       '${local == 'ios' ? 'iOS' : 'macOS'} stops apps from reaching nearby '
           'devices until you allow Local Network access.',
       [
         local == 'ios'
-            ? 'Open Settings → Privacy & Security → Local Network and turn on Datadash.'
-            : 'Open System Settings → Privacy & Security → Local Network and turn on Datadash, then quit and reopen Datadash.',
+            ? 'Open Settings → Privacy & Security → Local Network and turn on Bytween.'
+            : 'Open System Settings → Privacy & Security → Local Network and turn on Bytween, then quit and reopen Bytween.',
         if (vpns.isNotEmpty) 'Also check the VPN: ${vpns.join(', ')}.',
       ],
     );
@@ -802,14 +802,14 @@ UnreachableDiagnosis explainUnreachable(ReachabilityEvidence evidence) {
   if (states.contains(PortState.refused)) {
     return result(
       UnreachableCause.appNotRunning,
-      'Datadash is not receiving on $name',
-      '$name is on the network but nothing is listening on Datadash’s port. '
-          'Datadash is closed there, Receive is off, or it restarted on '
+      'Bytween is not receiving on $name',
+      '$name is on the network but nothing is listening on Bytween’s port. '
+          'Bytween is closed there, Receive is off, or it restarted on '
           'another port.',
       [
-        'Open Datadash on $name and turn on Receive.',
+        'Open Bytween on $name and turn on Receive.',
         if (peerOs == 'android' || peerOs == null) _androidBattery,
-        if (peerOs == 'ios') 'iPhone and iPad pause Datadash in the background. Keep it open on screen.',
+        if (peerOs == 'ios') 'iPhone and iPad pause Bytween in the background. Keep it open on screen.',
         'Refresh the nearby list so this device learns the current port.',
       ],
     );
@@ -821,24 +821,24 @@ UnreachableDiagnosis explainUnreachable(ReachabilityEvidence evidence) {
   if (answering) {
     final (title, explanation, steps) = switch (peerOs) {
       'windows' => (
-        'Windows Firewall is probably blocking Datadash',
+        'Windows Firewall is probably blocking Bytween',
         _windowsFix(name),
         <String>[
-          'Fix adds an “allow” rule for Datadash on private networks, removes '
+          'Fix adds an “allow” rule for Bytween on private networks, removes '
               'a block rule left by a cancelled Windows Security prompt, and '
               'can set the network to Private.',
-          'Without Datadash: Windows Security → Firewall & network protection '
-              '→ Allow an app through firewall → tick Datadash for Private.',
+          'Without Bytween: Windows Security → Firewall & network protection '
+              '→ Allow an app through firewall → tick Bytween for Private.',
         ],
       ),
       'macos' => (
-        'The Mac’s firewall is probably blocking Datadash',
-        'The macOS firewall on $name drops incoming connections to Datadash.',
+        'The Mac’s firewall is probably blocking Bytween',
+        'The macOS firewall on $name drops incoming connections to Bytween.',
         <String>[_macFix(name)],
       ),
       'linux' => (
-        'A firewall on $name is probably blocking Datadash',
-        '$name answers on the network but drops connections to Datadash’s '
+        'A firewall on $name is probably blocking Bytween',
+        '$name answers on the network but drops connections to Bytween’s '
             'port ${evidence.port}.',
         <String>[
           'Allow TCP ${evidence.port} and UDP $_mdnsPort from your local '
@@ -847,9 +847,9 @@ UnreachableDiagnosis explainUnreachable(ReachabilityEvidence evidence) {
         ],
       ),
       'android' => (
-        'Datadash on $name is not answering',
-        '$name is on the network, but Datadash there does not answer. '
-            'Android does not firewall apps, so Datadash was probably stopped '
+        'Bytween on $name is not answering',
+        '$name is on the network, but Bytween there does not answer. '
+            'Android does not firewall apps, so Bytween was probably stopped '
             'in the background or a VPN app on $name drops local connections.',
         <String>[
           _androidBattery,
@@ -858,13 +858,13 @@ UnreachableDiagnosis explainUnreachable(ReachabilityEvidence evidence) {
         ],
       ),
       'ios' => (
-        'Datadash on $name is paused',
-        'iPhone and iPad pause Datadash in the background.',
-        <String>['Open Datadash on $name and keep it on screen.'],
+        'Bytween on $name is paused',
+        'iPhone and iPad pause Bytween in the background.',
+        <String>['Open Bytween on $name and keep it on screen.'],
       ),
       _ => (
-        'A firewall on $name is probably blocking Datadash',
-        '$name answers on the network but not on Datadash’s port '
+        'A firewall on $name is probably blocking Bytween',
+        '$name answers on the network but not on Bytween’s port '
             '${evidence.port}, which is what a firewall does.',
         <String>[
           'If $name is a Windows PC: ${_windowsFix(name)}',
@@ -912,7 +912,7 @@ UnreachableDiagnosis explainUnreachable(ReachabilityEvidence evidence) {
         'Use your main Wi-Fi instead of a guest network, or turn on a '
             'phone’s hotspot and join it from both devices.',
         'On your own router, turn off “AP isolation” or “client isolation”.',
-        'Also check that $name is awake and Datadash is open on it.',
+        'Also check that $name is awake and Bytween is open on it.',
       ],
     );
   }
@@ -922,7 +922,7 @@ UnreachableDiagnosis explainUnreachable(ReachabilityEvidence evidence) {
     '$name does not answer at all. It is probably asleep, off, or on '
         'another network.',
     [
-      'Wake $name, open Datadash and turn on Receive.',
+      'Wake $name, open Bytween and turn on Receive.',
       if (peerOs == 'android') _androidBattery,
       if (peerOs == 'windows' || peerOs == null) _windowsFix(name),
     ],

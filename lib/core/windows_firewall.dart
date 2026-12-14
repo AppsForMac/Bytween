@@ -94,7 +94,7 @@ if (\$settings.change -eq 'blockPublic') {
 
 \$options = @{
   Name = '${_ruleName('Private')}'
-  DisplayName = 'Datadash (Private network)'
+  DisplayName = 'Bytween (Private network)'
   Profile = 'Private'
   PolicyStore = 'PersistentStore'
   Enabled = 'True'
@@ -108,7 +108,7 @@ if (\$settings.change -eq 'blockPublic') {
 if (\$settings.change -eq 'allowPublic') {
   if (\$connection.NetworkCategory -ne 'Public') { exit 2 }
   \$options.Name = \$publicRule
-  \$options.DisplayName = 'Datadash (Public network)'
+  \$options.DisplayName = 'Bytween (Public network)'
   \$options.Profile = 'Public'
   \$options.InterfaceAlias = \$connection.InterfaceAlias
 } elseif (\$settings.change -eq 'makePrivate') {
@@ -138,7 +138,7 @@ exit 0
 ''');
   final result = await _runPowerShell(
     _elevationLauncher,
-    environment: {'FILEFLOW_ELEVATED_COMMAND': elevated},
+    environment: {'BYTWEEN_ELEVATED_COMMAND': elevated},
   );
   switch (result.exitCode) {
     case 0:
@@ -149,7 +149,7 @@ exit 0
       );
     case 3:
       throw const TransferException(
-        'Datadash’s rule is missing from active firewall policy. '
+        'Bytween’s rule is missing from active firewall policy. '
         'Check with your Windows administrator.',
       );
     case 4:
@@ -162,11 +162,11 @@ exit 0
       );
     case 6:
       throw const TransferException(
-        'Windows Firewall could not change the Datadash rule. Check Windows Firewall settings.',
+        'Windows Firewall could not change the Bytween rule. Check Windows Firewall settings.',
       );
     case 7:
       throw const TransferException(
-        'Datadash could not verify the rule in active Windows Firewall policy.',
+        'Bytween could not verify the rule in active Windows Firewall policy.',
       );
     case 8:
       throw const TransferException(
@@ -187,14 +187,14 @@ exit 0
   }
 }
 
-/// Starts the encoded command in FILEFLOW_ELEVATED_COMMAND with a UAC
+/// Starts the encoded command in BYTWEEN_ELEVATED_COMMAND with a UAC
 /// prompt. Exit 9 means the user cancelled the prompt; 10 means Windows
 /// could not start the elevated process.
 const _elevationLauncher = r'''
 $ErrorActionPreference = 'Stop'
 $powershell = Join-Path $PSHOME 'powershell.exe'
 try {
-  $child = Start-Process -FilePath $powershell -Verb RunAs -WindowStyle Hidden -Wait -PassThru -ArgumentList @('-NoProfile','-NonInteractive','-EncodedCommand',$env:FILEFLOW_ELEVATED_COMMAND)
+  $child = Start-Process -FilePath $powershell -Verb RunAs -WindowStyle Hidden -Wait -PassThru -ArgumentList @('-NoProfile','-NonInteractive','-EncodedCommand',$env:BYTWEEN_ELEVATED_COMMAND)
   exit $child.ExitCode
 } catch {
   for ($cause = $_.Exception; $null -ne $cause; $cause = $cause.InnerException) {
@@ -205,7 +205,7 @@ try {
 ''';
 
 String _ruleName(String profile) =>
-    'GoodReco.Datadash.$profile.${digestText(Platform.resolvedExecutable.toLowerCase())}';
+    'GoodReco.Bytween.$profile.${digestText(Platform.resolvedExecutable.toLowerCase())}';
 
 String _setup(
   String address, {
@@ -305,11 +305,11 @@ Future<ProcessResult> runProcess(
 );
 
 /// mDNS / DNS-SD. Windows answers discovery through its own DNS Client
-/// service; Datadash's UDP rule covers the app's own sockets.
+/// service; Bytween's UDP rule covers the app's own sockets.
 const discoveryPort = 5353;
-const firewallRuleTcp = 'Datadash Open (TCP-In)';
-const firewallRuleUdp = 'Datadash Open (UDP-In)';
-const _executableName = r'\datadash_open.exe';
+const firewallRuleTcp = 'Bytween (TCP-In)';
+const firewallRuleUdp = 'Bytween (UDP-In)';
+const _executableName = r'\bytween.exe';
 
 enum FirewallProfile { domain, private, public }
 
@@ -354,7 +354,7 @@ class FirewallRule {
   bool appliesTo(FirewallProfile profile) =>
       profiles.isEmpty || profiles.contains(profile);
 
-  /// Whether the rule matches Datadash's TCP listeners. A port-limited TCP
+  /// Whether the rule matches Bytween's TCP listeners. A port-limited TCP
   /// rule still counts: it covers at least the receive port.
   bool get coversTcp =>
       const {'TCP', '6', 'ANY', ''}.contains(protocol.trim().toUpperCase());
@@ -393,7 +393,7 @@ class WindowsNetwork {
   final String interfaceAlias;
   final int interfaceIndex;
 
-  /// Null when Windows reports a category Datadash does not know.
+  /// Null when Windows reports a category Bytween does not know.
   final FirewallProfile? category;
 
   bool get isPublic => category == FirewallProfile.public;
@@ -437,7 +437,7 @@ class WindowsNetworkReport {
   /// Rules whose program is exactly [executable].
   final List<FirewallRule> rules;
 
-  /// Rules for another datadash_open.exe, for example a copy from before an
+  /// Rules for another bytween.exe, for example a copy from before an
   /// update moved the app.
   final List<FirewallRule> otherCopies;
   final Map<FirewallProfile, FirewallProfileState> firewall;
@@ -462,7 +462,7 @@ class WindowsNetworkReport {
       if (rule.action == FirewallAction.block && rule.enabled) rule,
   ];
 
-  /// Whether inbound TCP for Datadash gets through on networks of [profile].
+  /// Whether inbound TCP for Bytween gets through on networks of [profile].
   WindowsReach reach(FirewallProfile profile) {
     final state = firewall[profile];
     if (state?.enabled == false) return WindowsReach.firewallOff;
@@ -819,7 +819,7 @@ List<WindowsNetwork> parseConnectionProfiles(List<Object?> items) => [
     ),
 ];
 
-// netsh prints localized labels and values. Datadash matches labels in the
+// netsh prints localized labels and values. Bytween matches labels in the
 // common display languages and falls back to the value shapes: the program
 // is a path ending in .exe, Enabled is the first yes/no value, and Action is
 // the last line of each rule.
@@ -973,7 +973,7 @@ List<FirewallRule> parseNetshRules(String output) {
   return rules;
 }
 
-/// Reads and fixes Windows Firewall for this copy of Datadash.
+/// Reads and fixes Windows Firewall for this copy of Bytween.
 class WindowsFirewall {
   WindowsFirewall({
     ProcessRunner? run,
@@ -1038,7 +1038,7 @@ class WindowsFirewall {
       return WindowsNetworkReport.parse(output, environment: environment);
     } on FormatException {
       throw const TransferException(
-        'Windows returned firewall settings Datadash could not read.',
+        'Windows returned firewall settings Bytween could not read.',
       );
     }
   }
@@ -1053,7 +1053,7 @@ class WindowsFirewall {
       run: run,
       systemRoot: systemRoot,
       environment: {
-        'FILEFLOW_ELEVATED_COMMAND': encodePowerShell(
+        'BYTWEEN_ELEVATED_COMMAND': encodePowerShell(
           fixScript(fix, network: network),
         ),
       },
@@ -1067,23 +1067,23 @@ class WindowsFirewall {
 String? fixFailure(WindowsFix fix, int exitCode) => switch (exitCode) {
   0 => null,
   2 when fix == WindowsFix.makePrivate =>
-    'Windows did not let Datadash change this network. Domain networks are '
+    'Windows did not let Bytween change this network. Domain networks are '
         'managed by your organization; others may have changed. Refresh and '
         'try again.',
   3 when fix == WindowsFix.removeBlockRules =>
     'A block rule from your organization still applies. Ask your IT '
-        'administrator to allow Datadash.',
+        'administrator to allow Bytween.',
   3 =>
     'The rule was added, but your organization’s firewall policy ignores '
-        'it. Ask your IT administrator to allow Datadash.',
+        'it. Ask your IT administrator to allow Bytween.',
   4 =>
     'Windows kept the network as Public. Check Settings → Network & '
         'internet → your network → Network profile type.',
-  5 => 'Datadash could not find that network anymore. Refresh and try again.',
+  5 => 'Bytween could not find that network anymore. Refresh and try again.',
   6 =>
     'Windows Firewall did not accept the change. If another security app '
-        'manages the firewall, allow Datadash there.',
-  7 => 'Datadash could not confirm the change. Refresh to check again.',
+        'manages the firewall, allow Bytween there.',
+  7 => 'Bytween could not confirm the change. Refresh to check again.',
   8 =>
     'Windows could not switch this network to Private. Your organization '
         'may manage network settings.',
@@ -1116,7 +1116,7 @@ $out = [ordered]@{ executable = $s.executable; filters = @(); rules = @(); ports
 try {
   $filters = @(Get-NetFirewallApplicationFilter -PolicyStore ActiveStore | Where-Object {
     $program = Get-DdPath $_.Program
-    $program -eq $target -or $program.EndsWith('\datadash_open.exe')
+    $program -eq $target -or $program.EndsWith('\bytween.exe')
   })
   $out.filters = @($filters | ForEach-Object { [ordered]@{ InstanceID = $_.InstanceID; Program = $_.Program } })
   if ($filters.Count -gt 0) {
@@ -1159,25 +1159,25 @@ const _allowScript =
     r'''
 $stage = 6
 try {
-  # Drop Datadash allow rules that point at another copy of the app.
+  # Drop Bytween allow rules that point at another copy of the app.
   foreach ($filter in @(Get-NetFirewallApplicationFilter -PolicyStore PersistentStore)) {
     $program = Get-DdPath $filter.Program
-    if ($program -ne $target -and $program.EndsWith('\datadash_open.exe')) {
+    if ($program -ne $target -and $program.EndsWith('\bytween.exe')) {
       foreach ($rule in @($filter | Get-NetFirewallRule)) {
-        if ("$($rule.Direction)" -eq 'Inbound' -and "$($rule.Action)" -eq 'Allow' -and $rule.DisplayName -like 'Datadash*') {
+        if ("$($rule.Direction)" -eq 'Inbound' -and "$($rule.Action)" -eq 'Allow' -and $rule.DisplayName -like 'Bytween*') {
           Remove-NetFirewallRule -InputObject $rule
         }
       }
     }
   }
   foreach ($protocol in 'TCP', 'UDP') {
-    $name = 'GoodReco.Datadash.' + $protocol + '.' + $s.key
+    $name = 'GoodReco.Bytween.' + $protocol + '.' + $s.key
     Remove-NetFirewallRule -Name $name -PolicyStore PersistentStore -ErrorAction SilentlyContinue
     $options = @{
       Name = $name
-      DisplayName = 'Datadash (' + $protocol + '-In)'
-      Description = 'Lets nearby devices send files to Datadash on private and work networks.'
-      Group = 'Datadash'
+      DisplayName = 'Bytween (' + $protocol + '-In)'
+      Description = 'Lets nearby devices send files to Bytween on private and work networks.'
+      Group = 'Bytween'
       PolicyStore = 'PersistentStore'
       Enabled = 'True'
       Direction = 'Inbound'
@@ -1191,7 +1191,7 @@ try {
     New-NetFirewallRule @options | Out-Null
   }
   $stage = 7
-  $active = Get-NetFirewallRule -Name ('GoodReco.Datadash.TCP.' + $s.key) -PolicyStore ActiveStore -ErrorAction SilentlyContinue
+  $active = Get-NetFirewallRule -Name ('GoodReco.Bytween.TCP.' + $s.key) -PolicyStore ActiveStore -ErrorAction SilentlyContinue
   if ($null -eq $active -or "$($active.Enabled)" -ne 'True') { exit 3 }
 } catch {
   exit $stage
@@ -1256,7 +1256,7 @@ class MacFirewallState {
   /// "Block all incoming connections" is on.
   final bool? blockAll;
 
-  /// Datadash is explicitly set to "Block incoming connections".
+  /// Bytween is explicitly set to "Block incoming connections".
   final bool? appBlocked;
 }
 

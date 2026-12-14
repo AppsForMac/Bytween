@@ -4,10 +4,10 @@ plugins {
     id("dev.flutter.flutter-gradle-plugin")
 }
 
-val releaseStore = System.getenv("DATADASH_KEYSTORE")
-val releasePassFile = System.getenv("DATADASH_PASSWORD_FILE")
+val releaseStore = System.getenv("BYTWEEN_KEYSTORE")
+val releasePassFile = System.getenv("BYTWEEN_PASSWORD_FILE")
 android {
-    namespace = "io.github.appsformac.datadash"
+    namespace = "io.github.appsformac.bytween"
     compileSdk = flutter.compileSdkVersion
     ndkVersion = flutter.ndkVersion
 
@@ -19,7 +19,7 @@ android {
 
     defaultConfig {
         // TODO: Specify your own unique Application ID (https://developer.android.com/studio/build/application-id.html).
-        applicationId = "io.github.appsformac.datadash"
+        applicationId = "io.github.appsformac.bytween"
         // You can update the following values to match your application needs.
         // For more information, see: https://flutter.dev/to/review-gradle-config.
         minSdk = 24
@@ -37,7 +37,7 @@ android {
             create("distribution") {
                 storeFile = file(releaseStore)
                 storePassword = file(releasePassFile).readText().trim()
-                keyAlias = "datadash"
+                keyAlias = "bytween"
                 keyPassword = storePassword
             }
         }

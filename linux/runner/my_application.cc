@@ -84,7 +84,7 @@ static void my_application_activate(GApplication* application) {
   // gtk_header_bar_set_show_close_button(header_bar, TRUE);
   // gtk_window_set_titlebar(window, GTK_WIDGET(header_bar));
 
-  gtk_window_set_title(window, "Datadash");
+  gtk_window_set_title(window, "Bytween");
 
   g_autoptr(FlDartProject) project = fl_dart_project_new();
   fl_dart_project_set_dart_entrypoint_arguments(
@@ -111,13 +111,13 @@ static void my_application_activate(GApplication* application) {
   g_clear_object(&self->attention_channel);
   self->attention_channel = fl_method_channel_new(
       fl_engine_get_binary_messenger(fl_view_get_engine(view)),
-      "io.github.appsformac.datadash/attention", FL_METHOD_CODEC(codec));
+      "io.github.appsformac.bytween/attention", FL_METHOD_CODEC(codec));
   fl_method_channel_set_method_call_handler(self->attention_channel,
                                             attention_cb, window, nullptr);
   g_clear_object(&self->fullscreen_channel);
   self->fullscreen_channel = fl_method_channel_new(
       fl_engine_get_binary_messenger(fl_view_get_engine(view)),
-      "io.github.appsformac.datadash/fullscreen", FL_METHOD_CODEC(codec));
+      "io.github.appsformac.bytween/fullscreen", FL_METHOD_CODEC(codec));
   fl_method_channel_set_method_call_handler(self->fullscreen_channel,
                                             fullscreen_cb, window, nullptr);
 

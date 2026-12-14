@@ -1,5 +1,5 @@
 // Incoming transfer requests: in-app cards with Accept and Decline, OS
-// notifications while Datadash is in the background, and the pending count
+// notifications while Bytween is in the background, and the pending count
 // on the dock or taskbar (v3 shell).
 
 import 'dart:async';

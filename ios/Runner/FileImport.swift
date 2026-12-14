@@ -48,7 +48,7 @@ enum FileImport {
   private static func copy(_ source: URL, to target: URL, count: inout Int, depth: Int) throws {
     count += 1
     guard count <= 10_000, depth < 32 else {
-      throw NSError(domain: "Relluvio", code: 1,
+      throw NSError(domain: "Bytween", code: 1,
         userInfo: [NSLocalizedDescriptionKey: "The folder contains too many or deeply nested items."])
     }
     let keys: Set<URLResourceKey> = [.isDirectoryKey, .isRegularFileKey, .isSymbolicLinkKey]

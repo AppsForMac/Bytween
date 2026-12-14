@@ -35,7 +35,7 @@ bool FlutterWindow::OnCreate() {
   transfer_dock_ = std::make_unique<TransferDock>(
       GetHandle(), flutter_controller_->engine()->messenger());
   share_channel_ = std::make_unique<flutter::MethodChannel<flutter::EncodableValue>>(
-      flutter_controller_->engine()->messenger(), "io.github.appsformac.datadash/files",
+      flutter_controller_->engine()->messenger(), "io.github.appsformac.bytween/files",
       &flutter::StandardMethodCodec::GetInstance());
   share_channel_->SetMethodCallHandler([this](const auto& call, auto result) {
     if (call.method_name() != "takeSharedItems") {
@@ -54,7 +54,7 @@ bool FlutterWindow::OnCreate() {
     }));
   });
   attention_channel_ = std::make_unique<flutter::MethodChannel<flutter::EncodableValue>>(
-      flutter_controller_->engine()->messenger(), "io.github.appsformac.datadash/attention",
+      flutter_controller_->engine()->messenger(), "io.github.appsformac.bytween/attention",
       &flutter::StandardMethodCodec::GetInstance());
   attention_channel_->SetMethodCallHandler([this](const auto& call, auto result) {
     const auto* arguments = call.arguments();
@@ -81,7 +81,7 @@ bool FlutterWindow::OnCreate() {
     }
   });
   fullscreen_channel_ = std::make_unique<flutter::MethodChannel<flutter::EncodableValue>>(
-      flutter_controller_->engine()->messenger(), "io.github.appsformac.datadash/fullscreen",
+      flutter_controller_->engine()->messenger(), "io.github.appsformac.bytween/fullscreen",
       &flutter::StandardMethodCodec::GetInstance());
   fullscreen_channel_->SetMethodCallHandler([this](const auto& call, auto result) {
     if (call.method_name() != "set") {

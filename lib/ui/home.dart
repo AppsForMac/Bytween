@@ -68,7 +68,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
       SizedBox(width: 10),
       Flexible(
         child: Text(
-          'Datadash',
+          'Bytween',
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
           style: TextStyle(
@@ -588,7 +588,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
                   ),
                   const SizedBox(height: 14),
                   const Text(
-                    'Open Datadash on both devices and join the same network. If a phone is sending to a computer, open My QR → Show receive QR on the computer and scan the code from the phone.\n\n'
+                    'Open Bytween on both devices and join the same network. If a phone is sending to a computer, open My QR → Show receive QR on the computer and scan the code from the phone.\n\n'
                     'On guest Wi-Fi that separates devices, turn on your phone’s hotspot and join it from the other device. If you use a VPN, enable local network access.',
                   ),
                 ],
@@ -611,7 +611,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
   Future<String> _checkConnection() async {
     await app.refreshAddresses();
     if (app.address == null) {
-      return 'Datadash found no local IPv4 address. Join Wi-Fi or connect Ethernet. On Apple devices, allow Local Network access for Datadash in Settings.';
+      return 'Bytween found no local IPv4 address. Join Wi-Fi or connect Ethernet. On Apple devices, allow Local Network access for Bytween in Settings.';
     }
     final peer = recipient;
     if (peer == null) {
@@ -626,7 +626,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
       }
       return 'No connection to ${peer.name}. Check that Receive is on in My QR on that device and that it uses the same Wi-Fi.';
     } on Exception {
-      return 'Datadash could not check ${peer.name}. Try pairing with a fresh QR.';
+      return 'Bytween could not check ${peer.name}. Try pairing with a fresh QR.';
     }
   }
 

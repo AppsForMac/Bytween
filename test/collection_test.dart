@@ -1,7 +1,7 @@
 import 'dart:math';
 
-import 'package:fileflow/ui/collection.dart';
-import 'package:fileflow/ui/theme.dart';
+import 'package:bytween/ui/collection.dart';
+import 'package:bytween/ui/theme.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -19,7 +19,7 @@ void main() {
       for (final choice in Collection.values) {
         expect(Collection.read(choice.name), choice);
         for (final mode in Brightness.values) {
-          final theme = fileFlowTheme(collection: choice, brightness: mode);
+          final theme = bytweenTheme(collection: choice, brightness: mode);
           final c = theme.extension<AppPalette>()!;
           for (final fg in [c.text, c.muted, c.accent]) {
             expect(
@@ -44,7 +44,7 @@ void main() {
     var chosen = Collection.glacier;
     await tester.pumpWidget(
       MaterialApp(
-        theme: fileFlowTheme(),
+        theme: bytweenTheme(),
         home: Scaffold(
           body: CollectionPicker(value: chosen, onChanged: (v) => chosen = v),
         ),

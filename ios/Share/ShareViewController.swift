@@ -13,12 +13,12 @@ final class ShareViewController: UIViewController {
     preferredContentSize = CGSize(width: 360, height: 230)
 
     let title = UILabel()
-    title.text = "Send with Datadash"
+    title.text = "Send with Bytween"
     title.font = .preferredFont(forTextStyle: .title2)
     title.adjustsFontForContentSizeCategory = true
     title.accessibilityTraits.insert(.header)
     title.numberOfLines = 0
-    detail.text = "Save these items as a draft, then open Datadash to choose a device."
+    detail.text = "Save these items as a draft, then open Bytween to choose a device."
     detail.font = .preferredFont(forTextStyle: .body)
     detail.adjustsFontForContentSizeCategory = true
     detail.numberOfLines = 0
@@ -62,7 +62,7 @@ final class ShareViewController: UIViewController {
       }
       do {
         try await saveDraft()
-        detail.text = "Draft saved. Open Datadash to choose a device and send."
+        detail.text = "Draft saved. Open Bytween to choose a device and send."
         saveButton.isHidden = true
         cancelButton.setTitle("Done", for: .normal)
       } catch {
@@ -137,6 +137,6 @@ final class ShareViewController: UIViewController {
   }
 
   private func shareError(_ message: String) -> NSError {
-    NSError(domain: "DatadashShare", code: 1, userInfo: [NSLocalizedDescriptionKey: message])
+    NSError(domain: "BytweenShare", code: 1, userInfo: [NSLocalizedDescriptionKey: message])
   }
 }

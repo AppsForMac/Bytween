@@ -1,4 +1,4 @@
-name: fileflow
+name: bytween
 description: Direct, resumable file sharing over your local network.
 publish_to: none
 version: 1.0.0+1

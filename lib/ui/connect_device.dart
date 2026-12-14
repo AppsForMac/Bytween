@@ -14,7 +14,7 @@ import 'theme.dart';
 
 /// Shared "Connect a device" flow (v3 contract).
 ///
-/// Opens a sheet that lets the user pair with another Datadash device: pick a
+/// Opens a sheet that lets the user pair with another Bytween device: pick a
 /// nearby device and compare its code, scan its QR, show this device's QR,
 /// receive from a phone with a code, or add it by address. The device is
 /// verified, trusted and saved. Returns the saved [Peer], or null if the user
@@ -59,7 +59,7 @@ Future<Peer?> pairPeer(
   } on TransferException catch (error) {
     if (error.status != 503) rethrow;
     throw TransferException(
-      'Could not reach ${value.name}. Open Datadash on it, check that Receive is on in My QR, and use the same Wi-Fi on both. Guest Wi-Fi may keep devices apart.',
+      'Could not reach ${value.name}. Open Bytween on it, check that Receive is on in My QR, and use the same Wi-Fi on both. Guest Wi-Fi may keep devices apart.',
       503,
     );
   }
@@ -229,7 +229,7 @@ class _ConnectDeviceSheetState extends State<ConnectDeviceSheet> {
             ),
             const SizedBox(height: 6),
             Text(
-              widget.reason ?? 'Pair once and the device is saved for next time. Both devices need Datadash on the same network.',
+              widget.reason ?? 'Pair once and the device is saved for next time. Both devices need Bytween on the same network.',
               style: TextStyle(color: context.palette.muted),
             ),
             if (busy) ...[
@@ -258,7 +258,7 @@ class _ConnectDeviceSheetState extends State<ConnectDeviceSheet> {
               Padding(
                 padding: const EdgeInsets.symmetric(vertical: 8),
                 child: Text(
-                  app.discoveryNotice ?? 'No new devices found yet. Open Datadash on the other device with Receive on.',
+                  app.discoveryNotice ?? 'No new devices found yet. Open Bytween on the other device with Receive on.',
                   style: TextStyle(color: context.palette.muted),
                 ),
               ),

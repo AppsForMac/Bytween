@@ -1,4 +1,4 @@
-package io.github.appsformac.datadash
+package io.github.appsformac.bytween
 
 import android.app.Activity
 import android.content.ActivityNotFoundException
@@ -53,7 +53,7 @@ class MainActivity : FlutterActivity() {
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         PlatformChannel.register(this, flutterEngine.dartExecutor.binaryMessenger)
-        val bridge =MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "io.github.appsformac.datadash/files")
+        val bridge =MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "io.github.appsformac.bytween/files")
         channel = bridge
         TransferService.pauseTransfers = { channel?.invokeMethod("pauseActiveTransfers", null) }
         bridge.setMethodCallHandler { call, result ->
@@ -421,7 +421,7 @@ class MainActivity : FlutterActivity() {
     // Many TVs ship without a document picker. Publish only after an explicit
     // export, and keep the verified original if the public copy fails.
     private fun exportTv(source: File): String {
-        val batch = "Datadash/" + UUID.randomUUID().toString().take(12)
+        val batch = "Bytween/" + UUID.randomUUID().toString().take(12)
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
             val base = getExternalFilesDir(android.os.Environment.DIRECTORY_DOWNLOADS)
                 ?: error("External storage unavailable.")

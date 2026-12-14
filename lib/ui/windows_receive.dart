@@ -50,8 +50,8 @@ class _WindowsReceiveState extends State<WindowsReceive> {
           'Switch to Private',
         ),
         WindowsReceiveChange.allowPublic => (
-          'Allow Datadash on Public networks?',
-          'This allows nearby devices to connect to Datadash on '
+          'Allow Bytween on Public networks?',
+          'This allows nearby devices to connect to Bytween on '
               '${network.interfaceAlias} when receiving is on. The permission '
               'also applies on other Public networks you join with this '
               'adapter until you turn it off here.',
@@ -84,13 +84,13 @@ class _WindowsReceiveState extends State<WindowsReceive> {
       if (!mounted) return;
       final message = switch (change) {
         WindowsReceiveChange.allowPrivate =>
-          'Datadash’s Private firewall rule is enabled.',
+          'Bytween’s Private firewall rule is enabled.',
         WindowsReceiveChange.makePrivate =>
-          '${network.name} is Private. Datadash’s firewall rule is enabled.',
+          '${network.name} is Private. Bytween’s firewall rule is enabled.',
         WindowsReceiveChange.allowPublic =>
-          'Datadash’s Public firewall rule is enabled on ${network.interfaceAlias}.',
+          'Bytween’s Public firewall rule is enabled on ${network.interfaceAlias}.',
         WindowsReceiveChange.blockPublic =>
-          'Datadash’s Public firewall rule was removed from ${network.interfaceAlias}.',
+          'Bytween’s Public firewall rule was removed from ${network.interfaceAlias}.',
       };
       ScaffoldMessenger.of(context)
           .showSnackBar(SnackBar(content: Text(message)));
@@ -125,10 +125,10 @@ class _WindowsReceiveState extends State<WindowsReceive> {
           _ when network == null =>
             'Select your Wi-Fi or Ethernet address under Manual pairing.',
           _ when network.isPublic && network.publicAllowed == true =>
-            'Datadash’s Public firewall rule is enabled on this adapter.',
-          _ when network.isPublic => 'Allow Datadash through the firewall, or switch a trusted network to Private.',
+            'Bytween’s Public firewall rule is enabled on this adapter.',
+          _ when network.isPublic => 'Allow Bytween through the firewall, or switch a trusted network to Private.',
           _ when network.isPrivate =>
-            'Allow nearby devices to connect to Datadash on Private networks.',
+            'Allow nearby devices to connect to Bytween on Private networks.',
           _ => 'Your organization manages the firewall for this network.',
         };
         return Column(

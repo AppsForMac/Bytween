@@ -1,7 +1,7 @@
 // OS notifications and window attention for incoming requests (v3 shell).
 //
 // In the foreground, incoming requests appear as in-app cards. When the app is
-// in the background or minimised, Datadash also posts an OS notification with
+// in the background or minimised, Bytween also posts an OS notification with
 // Accept and Decline, sets a dock or taskbar badge with the pending count, and
 // asks for attention (dock bounce, taskbar flash, urgency hint).
 
@@ -18,12 +18,12 @@ import '../core/models.dart';
 
 /// Native window attention: badge, bounce or flash, and focus.
 const attentionChannel = MethodChannel(
-  'io.github.appsformac.datadash/attention',
+  'io.github.appsformac.bytween/attention',
 );
 
-const _portName = 'datadash_notification_actions';
-const _offerCategory = 'datadash_offer';
-const _doneCategory = 'datadash_done';
+const _portName = 'bytween_notification_actions';
+const _offerCategory = 'bytween_offer';
+const _doneCategory = 'bytween_done';
 
 /// What the user chose on a notification.
 class NotificationTap {
@@ -70,7 +70,7 @@ int notificationId(String kind, String id) =>
 /// Decline and other background actions on Android and iOS run in a separate
 /// isolate; forward them to the app's isolate when it is alive.
 @pragma('vm:entry-point')
-void datadashNotificationBackground(NotificationResponse response) {
+void bytweenNotificationBackground(NotificationResponse response) {
   IsolateNameServer.lookupPortByName(_portName)
       ?.send(<String?>[response.actionId, response.payload]);
 }
@@ -156,18 +156,18 @@ class AppNotifications {
           iOS: darwin,
           macOS: darwin,
           linux: const LinuxInitializationSettings(
-            defaultActionName: 'Open Datadash',
+            defaultActionName: 'Open Bytween',
           ),
           windows: const WindowsInitializationSettings(
-            appName: 'Datadash',
-            appUserModelId: 'GoodReco.Datadash',
+            appName: 'Bytween',
+            appUserModelId: 'GoodReco.Bytween',
             guid: '6f1d6c3e-2b0a-4f4e-9d55-5c2b7a9e8d41',
           ),
         ),
         onDidReceiveNotificationResponse: (response) =>
             _emit(response.actionId, response.payload),
         onDidReceiveBackgroundNotificationResponse:
-            datadashNotificationBackground,
+            bytweenNotificationBackground,
       );
       final launch = await _plugin.getNotificationAppLaunchDetails();
       final response = launch?.notificationResponse;

@@ -50,7 +50,7 @@ Future<Peer?> approvePickup(BuildContext context, PickupInvitation invitation) {
                       style: TextStyle(color: context.palette.teal),
                     ),
                     const SizedBox(height: 8),
-                    const Text('Datadash encrypts this transfer.'),
+                    const Text('Bytween encrypts this transfer.'),
                   ],
                 )
               : snapshot.hasError
@@ -65,7 +65,7 @@ Future<Peer?> approvePickup(BuildContext context, PickupInvitation invitation) {
                   children: [
                     Text(
                       qr == null
-                          ? 'On the computer, open Datadash → My QR → Enter phone code.'
+                          ? 'On the computer, open Bytween → My QR → Enter phone code.'
                           : 'Looking for the computer. If it doesn’t connect, choose Enter phone code under the computer’s QR and enter this code.',
                     ),
                     const SizedBox(height: 12),
@@ -151,7 +151,7 @@ Future<PickupCode?> showReceiveQr(
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     const Text(
-                      'On your phone, add files or text in Datadash, then tap Scan QR.',
+                      'On your phone, add files or text in Bytween, then tap Scan QR.',
                     ),
                     const SizedBox(height: 16),
                     if (!enteringCode) ...[

@@ -1,8 +1,8 @@
 <div align="center">
   <img src="assets/brand/mark.png" width="86" alt="">
-  <h1>Datadash</h1>
+  <h1>Bytween</h1>
   <p>Send files and whole folders across your local network, including to the living room TV.</p>
-  <a href="https://github.com/AppsForMac/Datadash/releases/latest">Download</a> ·
+  <a href="https://github.com/AppsForMac/Bytween/releases/latest">Download</a> ·
   <a href="docs/INSTALL.md">Installation</a> ·
   <a href="docs/BUILD.md">Build from source</a> ·
   <a href="CONTRIBUTING.md">Contribute</a>
@@ -10,13 +10,13 @@
 
 ## First transfer
 
-1. Open Datadash on both devices on the same Wi-Fi, Ethernet network or local hotspot.
+1. Open Bytween on both devices on the same Wi-Fi, Ethernet network or local hotspot.
 2. On the receiving device, open **My QR** and check that **Receive** is on.
 3. On the sender, choose **Add files** or **Add folder**. On desktop you can also drag items into the window.
 4. Pick the other device. Compare its code with the one shown on the receiver, or scan its QR. Accept only a match.
 5. Choose **Send files**. Review the incoming request on the receiver and choose **Accept**. Follow progress under **Transfers**.
 
-Files move directly between devices over an encrypted connection. There is no Datadash account, cloud relay, subscription or monthly quota. Each send copies a selection once. The sender keeps the originals and the receiver gets a separate copy. A folder transfer preserves the directory tree without giving anyone future access to the source.
+Files move directly between devices over an encrypted connection. There is no Bytween account, cloud relay, subscription or monthly quota. Each send copies a selection once. The sender keeps the originals and the receiver gets a separate copy. A folder transfer preserves the directory tree without giving anyone future access to the source.
 
 ## Supported platforms
 
@@ -29,7 +29,7 @@ Files move directly between devices over an encrypted connection. There is no Da
 | Windows | x64 installer | Windows 10 or 11 |
 | Linux | Debian package or portable archive | Modern x86-64 desktop with a Secret Service keyring |
 
-Use the [installation guide](docs/INSTALL.md) for per-platform steps, signatures, limitations, save locations and network troubleshooting. See [release notes](https://github.com/AppsForMac/Datadash/releases) for the exact builds tested.
+Use the [installation guide](docs/INSTALL.md) for per-platform steps, signatures, limitations, save locations and network troubleshooting. See [release notes](https://github.com/AppsForMac/Bytween/releases) for the exact builds tested.
 
 ## Practical details
 
@@ -45,4 +45,4 @@ This repository contains the standalone transfer application. It excludes persis
 
 [How transfers work](docs/PROTOCOL.md) · [Security](SECURITY.md) · [Release history](CHANGELOG.md) · [Third-party notices](third_party/README.md)
 
-Datadash is available under the [MIT license](LICENSE). Geist is distributed under the [SIL Open Font License](assets/fonts/Geist-OFL.txt). Vendored plugins retain their original licenses.
+Bytween is available under the [MIT license](LICENSE). Geist is distributed under the [SIL Open Font License](assets/fonts/Geist-OFL.txt). Vendored plugins retain their original licenses.

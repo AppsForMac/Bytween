@@ -21,22 +21,22 @@ import 'theme.dart';
   WindowsNetwork? network,
 }) => switch (fix) {
   WindowsFix.allowApp => (
-    title: 'Allow Datadash through the firewall?',
+    title: 'Allow Bytween through the firewall?',
     body:
-        'Windows will ask for administrator permission. Datadash then adds '
+        'Windows will ask for administrator permission. Bytween then adds '
         'Windows Firewall rules that let devices on your private and work '
-        'networks connect to this copy of Datadash: TCP for transfers, '
+        'networks connect to this copy of Bytween: TCP for transfers, '
         'UDP $discoveryPort and 47438 for discovery. Public networks stay '
-        'closed. Rules left by older copies of Datadash are removed.',
+        'closed. Rules left by older copies of Bytween are removed.',
     action: 'Allow',
   ),
   WindowsFix.removeBlockRules => (
     title: 'Remove the block rule?',
     body:
-        'Windows has a rule that blocks Datadash. It is usually created '
+        'Windows has a rule that blocks Bytween. It is usually created '
         'when someone clicks Cancel on the Windows Security prompt the first '
-        'time Datadash runs. Datadash removes only the rules that block this '
-        'copy of Datadash. Windows will ask for administrator permission.',
+        'time Bytween runs. Bytween removes only the rules that block this '
+        'copy of Bytween. Windows will ask for administrator permission.',
     action: 'Remove rule',
   ),
   WindowsFix.makePrivate => (
@@ -45,19 +45,19 @@ import 'theme.dart';
         'Windows treats Public networks as untrusted and blocks incoming '
         'connections on them. Choose Private only for a network you trust, '
         'such as your home Wi-Fi. Devices on it can then find this PC and '
-        'reach what you share, including Datadash and printer sharing. '
+        'reach what you share, including Bytween and printer sharing. '
         'Windows will ask for administrator permission.',
     action: 'Set to Private',
   ),
 };
 
 String reachLabel(WindowsReach reach) => switch (reach) {
-  WindowsReach.allowed => 'Datadash is allowed',
+  WindowsReach.allowed => 'Bytween is allowed',
   WindowsReach.firewallOff => 'Windows Firewall is off',
-  WindowsReach.noAllowRule => 'No rule allows Datadash',
-  WindowsReach.ruleDisabled => 'Datadash’s rule is turned off',
-  WindowsReach.blockRule => 'A rule blocks Datadash',
-  WindowsReach.managedBlockRule => 'Your organization blocks Datadash',
+  WindowsReach.noAllowRule => 'No rule allows Bytween',
+  WindowsReach.ruleDisabled => 'Bytween’s rule is turned off',
+  WindowsReach.blockRule => 'A rule blocks Bytween',
+  WindowsReach.managedBlockRule => 'Your organization blocks Bytween',
   WindowsReach.blockAllInbound => 'All incoming connections are blocked',
   WindowsReach.localRulesIgnored => 'Your organization ignores local rules',
 };
@@ -133,7 +133,7 @@ class _NetworkCheckCardState extends State<NetworkCheckCard> {
     try {
       await _firewall.apply(fix, network: network);
       message = switch (fix) {
-        WindowsFix.allowApp => 'Datadash is allowed on private networks.',
+        WindowsFix.allowApp => 'Bytween is allowed on private networks.',
         WindowsFix.removeBlockRules => 'The block rule was removed.',
         WindowsFix.makePrivate => '${network?.name} is now Private.',
       };
@@ -164,7 +164,7 @@ class _NetworkCheckCardState extends State<NetworkCheckCard> {
         ),
         const SizedBox(height: 4),
         Text(
-          'Checks whether other devices can reach Datadash on this device.',
+          'Checks whether other devices can reach Bytween on this device.',
           style: TextStyle(color: context.palette.muted),
         ),
         const SizedBox(height: 12),
@@ -174,17 +174,17 @@ class _NetworkCheckCardState extends State<NetworkCheckCard> {
           'macos' => [_macBody()],
           'android' => const [
             _Line(
-              'Android can stop Datadash in the background. For reliable '
-              'receiving set Settings → Apps → Datadash → Battery to '
+              'Android can stop Bytween in the background. For reliable '
+              'receiving set Settings → Apps → Bytween → Battery to '
               'Unrestricted. VPN apps can block local connections: allow '
               'LAN access in the VPN app. Private DNS does not matter.',
             ),
           ],
           'ios' => const [
             _Line(
-              'Keep Datadash open while receiving. If nothing is found, '
+              'Keep Bytween open while receiving. If nothing is found, '
               'allow Settings → Privacy & Security → Local Network → '
-              'Datadash.',
+              'Bytween.',
             ),
           ],
           _ => const [
@@ -202,8 +202,8 @@ class _NetworkCheckCardState extends State<NetworkCheckCard> {
     final port = widget.app.receiver.port;
     return _Line(
       port == null
-          ? 'Datadash is not listening. Turn on Receive.'
-          : 'Datadash is listening on port $port.',
+          ? 'Bytween is not listening. Turn on Receive.'
+          : 'Bytween is listening on port $port.',
       ok: port == null ? null : true,
     );
   }
@@ -217,14 +217,14 @@ class _NetworkCheckCardState extends State<NetworkCheckCard> {
       final state = snapshot.data;
       const fix =
           'System Settings → Network → Firewall → Options: turn off “Block '
-          'all incoming connections” and set Datadash to “Allow incoming '
+          'all incoming connections” and set Bytween to “Allow incoming '
           'connections”.';
       return Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           if (state == null)
             const _Line(
-              'Datadash could not read the macOS firewall. If others cannot '
+              'Bytween could not read the macOS firewall. If others cannot '
               'connect: $fix',
             )
           else ...[
@@ -237,15 +237,15 @@ class _NetworkCheckCardState extends State<NetworkCheckCard> {
             if (state.blockAll == true)
               const _Line(
                 '“Block all incoming connections” is on, so no device can '
-                'reach Datadash. $fix',
+                'reach Bytween. $fix',
                 ok: false,
               ),
             if (state.appBlocked == true)
-              const _Line('The firewall blocks Datadash. $fix', ok: false),
+              const _Line('The firewall blocks Bytween. $fix', ok: false),
           ],
           const _Line(
             'If this Mac finds no devices, allow System Settings → Privacy & '
-            'Security → Local Network → Datadash.',
+            'Security → Local Network → Bytween.',
           ),
         ],
       );
@@ -299,31 +299,31 @@ class _WindowsReport extends StatelessWidget {
       children: [
         if (!report.rulesRead)
           const _Line(
-            'Windows did not let Datadash read the firewall rules.',
+            'Windows did not let Bytween read the firewall rules.',
             ok: null,
           )
         else if (enabled.isNotEmpty)
           _Line(
-            'A firewall rule allows this copy of Datadash on '
+            'A firewall rule allows this copy of Bytween on '
             '${_profiles(enabled)} networks.',
             ok: true,
           )
         else if (allow.isNotEmpty)
           const _Line(
-            'Datadash’s firewall rule exists but is turned off.',
+            'Bytween’s firewall rule exists but is turned off.',
             ok: false,
           )
         else
           const _Line(
-            'No firewall rule allows this copy of Datadash. Updates or a new '
+            'No firewall rule allows this copy of Bytween. Updates or a new '
             'install location need a new rule.',
             ok: false,
           ),
         if (blocks.isNotEmpty)
           _Line(
             blocks.every((rule) => rule.managed)
-                ? 'Your organization’s firewall policy blocks Datadash.'
-                : 'A block rule stops Datadash on ${_profiles(blocks)} '
+                ? 'Your organization’s firewall policy blocks Bytween.'
+                : 'A block rule stops Bytween on ${_profiles(blocks)} '
                       'networks. Windows creates it when someone clicks '
                       'Cancel on the Windows Security prompt.',
             ok: false,
@@ -356,14 +356,14 @@ class _WindowsReport extends StatelessWidget {
         if (listening != null && listeners != null)
           _Line(
             report.listeningOnNetwork == true
-                ? 'Windows confirms Datadash is listening for other devices.'
-                : 'Windows does not list Datadash as listening. Turn Receive '
+                ? 'Windows confirms Bytween is listening for other devices.'
+                : 'Windows does not list Bytween as listening. Turn Receive '
                       'off and on again.',
             ok: report.listeningOnNetwork == true,
           ),
         if (report.otherCopies.isNotEmpty)
           const _Line(
-            'Rules for an older copy of Datadash were found. Allowing this '
+            'Rules for an older copy of Bytween were found. Allowing this '
             'copy cleans them up.',
           ),
         if (fixes.isNotEmpty) ...[
@@ -381,7 +381,7 @@ class _WindowsReport extends StatelessWidget {
               if (fixes.contains(WindowsFix.allowApp))
                 FilledButton.icon(
                   icon: const Icon(Icons.security_outlined),
-                  label: const Text('Allow Datadash through the firewall'),
+                  label: const Text('Allow Bytween through the firewall'),
                   onPressed: () => onFix(WindowsFix.allowApp),
                 ),
               if (fixes.contains(WindowsFix.makePrivate))
@@ -405,7 +405,7 @@ class _WindowsReport extends StatelessWidget {
           ),
         ] else if (report.reachable)
           const _Line(
-            'Other devices on this network can reach Datadash.',
+            'Other devices on this network can reach Bytween.',
             ok: true,
           ),
       ],
@@ -469,7 +469,7 @@ Future<void> showNetworkCheck(BuildContext context, AppState app) =>
     );
 
 /// Startup self-check on Windows. Warns once per distinct problem, for
-/// example after an update moved Datadash and its old rule no longer applies.
+/// example after an update moved Bytween and its old rule no longer applies.
 Future<void> runNetworkSelfCheck(
   BuildContext context,
   AppState app, {
@@ -497,7 +497,7 @@ Future<void> runNetworkSelfCheck(
       SnackBar(
         duration: const Duration(seconds: 12),
         content: const Text(
-          'Windows Firewall may stop other devices from reaching Datadash.',
+          'Windows Firewall may stop other devices from reaching Bytween.',
         ),
         action: SnackBarAction(
           label: 'Fix',
@@ -580,7 +580,7 @@ class _UnreachableHelpState extends State<_UnreachableHelp> {
                           .copyWith(dividerColor: Colors.transparent),
                       child: ExpansionTile(
                         tilePadding: EdgeInsets.zero,
-                        title: const Text('What Datadash checked'),
+                        title: const Text('What Bytween checked'),
                         children: [
                           for (final fact in diagnosis.facts)
                             _Line(fact.label, ok: fact.ok),

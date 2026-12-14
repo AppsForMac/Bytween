@@ -28,7 +28,7 @@ private final class WindowAttention {
 
   init(window: NSWindow, messenger: FlutterBinaryMessenger) {
     self.window = window
-    channel = FlutterMethodChannel(name: "io.github.appsformac.datadash/attention", binaryMessenger: messenger)
+    channel = FlutterMethodChannel(name: "io.github.appsformac.bytween/attention", binaryMessenger: messenger)
     channel.setMethodCallHandler { [weak self] call, result in
       guard let self else {
         result(FlutterMethodNotImplemented)

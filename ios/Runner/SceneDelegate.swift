@@ -10,13 +10,13 @@ class SceneDelegate: FlutterSceneDelegate {
   }
 
   override func scene(_ scene: UIScene, openURLContexts contexts: Set<UIOpenURLContext>) {
-    let otherContexts = Set(contexts.filter { $0.url.scheme != "datadash-open" })
+    let otherContexts = Set(contexts.filter { $0.url.scheme != "bytween" })
     if !otherContexts.isEmpty { super.scene(scene, openURLContexts: otherContexts) }
     openTransfersIfNeeded(contexts)
   }
 
   private func openTransfersIfNeeded(_ contexts: Set<UIOpenURLContext>) {
-    guard contexts.contains(where: { $0.url.scheme == "datadash-open" && $0.url.host == "transfers" }) else {
+    guard contexts.contains(where: { $0.url.scheme == "bytween" && $0.url.host == "transfers" }) else {
       return
     }
     (UIApplication.shared.delegate as? AppDelegate)?.openTransfersFromActivity()

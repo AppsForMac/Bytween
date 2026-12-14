@@ -1,11 +1,11 @@
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:fileflow/core/receiver.dart' show TransferException;
-import 'package:fileflow/core/windows_firewall.dart';
+import 'package:bytween/core/receiver.dart' show TransferException;
+import 'package:bytween/core/windows_firewall.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-const _exe = r'C:\Program Files\Datadash\datadash_open.exe';
+const _exe = r'C:\Program Files\Bytween\bytween.exe';
 
 /// Builds status-script output like Windows PowerShell 5.1 prints it.
 String _status({
@@ -143,25 +143,25 @@ void _expectBalancedPowerShell(String script) {
 
 const _netshEnglish = '''
 \r
-Rule Name:                            Datadash Open (TCP-In)\r
+Rule Name:                            Bytween (TCP-In)\r
 ----------------------------------------------------------------------\r
 Enabled:                              Yes\r
 Direction:                            In\r
 Profiles:                             Domain,Private\r
-Grouping:                             Datadash\r
+Grouping:                             Bytween\r
 LocalIP:                              Any\r
 RemoteIP:                             Any\r
 Protocol:                             TCP\r
 LocalPort:                            Any\r
 RemotePort:                           Any\r
 Edge traversal:                       No\r
-Program:                              C:\\Program Files\\Datadash\\datadash_open.exe\r
+Program:                              C:\\Program Files\\Bytween\\bytween.exe\r
 InterfaceTypes:                       Any\r
 Security:                             NotRequired\r
 Rule source:                          Local Setting\r
 Action:                               Allow\r
 \r
-Rule Name:                            datadash_open.exe\r
+Rule Name:                            bytween.exe\r
 ----------------------------------------------------------------------\r
 Enabled:                              Yes\r
 Direction:                            In\r
@@ -169,7 +169,7 @@ Profiles:                             Public\r
 Grouping:                             \r
 Protocol:                             TCP\r
 LocalPort:                            Any\r
-Program:                              C:\\Program Files\\Datadash\\datadash_open.exe\r
+Program:                              C:\\Program Files\\Bytween\\bytween.exe\r
 Rule source:                          Local Setting\r
 Action:                               Block\r
 \r
@@ -185,43 +185,43 @@ Ok.\r
 ''';
 
 const _netshGerman = '''
-Regelname:                            Datadash Open (TCP-In)
+Regelname:                            Bytween (TCP-In)
 ----------------------------------------------------------------------
 Aktiviert:                            Ja
 Richtung:                             Ein
 Profile:                              Domäne,Privat
-Gruppierung:                          Datadash
+Gruppierung:                          Bytween
 Protokoll:                            TCP
 Lokaler Port:                         Beliebig
-Programm:                             %ProgramFiles%\\Datadash\\datadash_open.exe
+Programm:                             %ProgramFiles%\\Bytween\\bytween.exe
 Regelquelle:                          Lokale Einstellung
 Aktion:                               Zulassen
-Regelname:                            TCP Query User{6A8F}C:\\Users\\Ana\\AppData\\Local\\Programs\\Relluvio\\datadash_open.exe
+Regelname:                            TCP Query User{6A8F}C:\\Users\\Ana\\AppData\\Local\\Programs\\Bytween\\bytween.exe
 ----------------------------------------------------------------------
 Aktiviert:                            Ja
 Richtung:                             Ein
 Profile:                              Öffentlich
 Protokoll:                            TCP
-Programm:                             C:\\Users\\Ana\\AppData\\Local\\Programs\\Relluvio\\datadash_open.exe
+Programm:                             C:\\Users\\Ana\\AppData\\Local\\Programs\\Bytween\\bytween.exe
 Aktion:                               Blockieren
 ''';
 
-// Labels Datadash does not know: it falls back to value shapes.
+// Labels Bytween does not know: it falls back to value shapes.
 const _netshUnknownLanguage = '''
-Kural Adı:                            Datadash
+Kural Adı:                            Bytween
 Etkin:                                Yes
-Program:                              C:\\Program Files\\Datadash\\datadash_open.exe
+Program:                              C:\\Program Files\\Bytween\\bytween.exe
 Eylem:                                Block
 ''';
 
 const _netshJapanese = '''
-規則名：                              Datadash Open (TCP-In)
+規則名：                              Bytween (TCP-In)
 ----------------------------------------------------------------------
 有効：                                はい
 方向：                                入力
 プロファイル：                        ドメイン,プライベート
 プロトコル：                          TCP
-プログラム：                          C:\\Program Files\\Datadash\\datadash_open.exe
+プログラム：                          C:\\Program Files\\Bytween\\bytween.exe
 操作：                                許可
 ''';
 
@@ -229,14 +229,14 @@ void main() {
   group('normalizeWindowsPath', () {
     test('compares spellings of one path', () {
       final env = {'ProgramFiles': r'C:\Program Files'};
-      final expected = r'c:\program files\datadash\datadash_open.exe';
+      final expected = r'c:\program files\bytween\bytween.exe';
       for (final path in [
         _exe,
         '"$_exe"',
-        r'%programfiles%\Datadash\datadash_open.exe',
-        r'C:/Program Files/Datadash/datadash_open.exe',
-        r'\\?\C:\Program Files\Datadash\datadash_open.exe',
-        r'C:\Program Files\\Datadash\datadash_open.exe',
+        r'%programfiles%\Bytween\bytween.exe',
+        r'C:/Program Files/Bytween/bytween.exe',
+        r'\\?\C:\Program Files\Bytween\bytween.exe',
+        r'C:\Program Files\\Bytween\bytween.exe',
       ]) {
         expect(normalizeWindowsPath(path, env), expected, reason: path);
       }
@@ -244,21 +244,21 @@ void main() {
 
     test('keeps UNC paths and unknown variables', () {
       expect(
-        normalizeWindowsPath(r'\\server\share\datadash_open.exe'),
-        r'\\server\share\datadash_open.exe',
+        normalizeWindowsPath(r'\\server\share\bytween.exe'),
+        r'\\server\share\bytween.exe',
       );
       expect(normalizeWindowsPath(r'%NOPE%\a.exe'), r'%nope%\a.exe');
     });
 
     test('long UNC form matches the short one', () {
       for (final path in [
-        r'\\?\UNC\Server\Share\datadash_open.exe',
-        r'\\?\unc\server\share\datadash_open.exe',
-        r'\??\UNC\server\share\datadash_open.exe',
+        r'\\?\UNC\Server\Share\bytween.exe',
+        r'\\?\unc\server\share\bytween.exe',
+        r'\??\UNC\server\share\bytween.exe',
       ]) {
         expect(
           normalizeWindowsPath(path),
-          r'\\server\share\datadash_open.exe',
+          r'\\server\share\bytween.exe',
           reason: path,
         );
       }
@@ -349,7 +349,7 @@ void main() {
               'q',
               action: 'Block',
               profile: 'Private',
-              display: 'datadash_open.exe',
+              display: 'bytween.exe',
             ),
           ],
           ports: [_port('a', 'TCP'), _port('q', 'TCP')],
@@ -480,7 +480,7 @@ void main() {
     });
 
     test('rules for an older copy do not count for this one', () {
-      const old = r'%LOCALAPPDATA%\Programs\Relluvio\datadash_open.exe';
+      const old = r'%LOCALAPPDATA%\Programs\Bytween\bytween.exe';
       final report = WindowsNetworkReport.parse(
         _status(filters: [_filter('o', old)], rules: [_rule('o')]),
         environment: {'LOCALAPPDATA': r'C:\Users\Ana\AppData\Local'},
@@ -534,7 +534,7 @@ void main() {
     test('signature changes when the exe moves', () {
       final a = WindowsNetworkReport.parse(_status());
       final moved = jsonDecode(_status()) as Map<String, dynamic>;
-      moved['executable'] = r'D:\Apps\Datadash\datadash_open.exe';
+      moved['executable'] = r'D:\Apps\Bytween\bytween.exe';
       final b = WindowsNetworkReport.parse(jsonEncode(moved));
       expect(a.signature, isNot(b.signature));
       expect(a.signature, WindowsNetworkReport.parse(_status()).signature);
@@ -590,7 +590,7 @@ void main() {
     test('English with CRLF and trailing Ok.', () {
       final rules = parseNetshRules(_netshEnglish);
       expect(rules, hasLength(2), reason: 'Remote Desktop has no program');
-      expect(rules[0].displayName, 'Datadash Open (TCP-In)');
+      expect(rules[0].displayName, 'Bytween (TCP-In)');
       expect(rules[0].enabled, isTrue);
       expect(rules[0].profiles, {
         FirewallProfile.domain,
@@ -709,7 +709,7 @@ void main() {
           category: FirewallProfile.public,
         ),
       );
-      final script = _decodePowerShell(passed!['FILEFLOW_ELEVATED_COMMAND']!);
+      final script = _decodePowerShell(passed!['BYTWEEN_ELEVATED_COMMAND']!);
       expect(script, contains('Set-NetConnectionProfile'));
       final settings = RegExp(r"FromBase64String\('([^']+)'\)")
           .firstMatch(script)![1]!;
@@ -761,7 +761,7 @@ void main() {
 
   group('PowerShell scripts', () {
     final firewall = WindowsFirewall(
-      executable: r"C:\Users\O'Neil\Datadash\datadash_open.exe",
+      executable: r"C:\Users\O'Neil\Bytween\bytween.exe",
       environment: const {},
     );
     const network = WindowsNetwork(
@@ -813,13 +813,13 @@ void main() {
     });
 
     test('encodePowerShell is UTF-16LE base64', () {
-      const text = 'Write-Output "Datadash → ✓"';
+      const text = 'Write-Output "Bytween → ✓"';
       expect(_decodePowerShell(encodePowerShell(text)), text);
     });
   });
 
   group('NSIS installer script', () {
-    final nsi = File('tool/fileflow-windows.nsi').readAsStringSync();
+    final nsi = File('tool/bytween-windows.nsi').readAsStringSync();
     final lines = const LineSplitter()
         .convert(nsi)
         .map((line) => line.trim())
@@ -851,7 +851,7 @@ void main() {
 
     test('elevated per-machine install with firewall rules', () {
       expect(nsi, contains('RequestExecutionLevel admin'));
-      expect(nsi, contains(r'InstallDir "$PROGRAMFILES64\Datadash Open"'));
+      expect(nsi, contains(r'InstallDir "$PROGRAMFILES64\Bytween"'));
       expect(nsi, contains('profile=private,domain protocol=TCP'));
       expect(nsi, contains('protocol=UDP localport=5353'));
       expect(
@@ -900,7 +900,7 @@ void main() {
     test('leaves other installations alone', () {
       expect(nsi, isNot(contains(r'ReadRegStr $2 HKCU')));
       expect(nsi, isNot(contains(r'_?=$2')));
-      expect(nsi, contains(r'Uninstall\DatadashOpen'));
+      expect(nsi, contains(r'Uninstall\Bytween'));
     });
 
     test('every macro used is defined', () {
@@ -941,7 +941,7 @@ void main() {
       final app = parseMacFirewall(
         globalState: 'Firewall is enabled. (State = 1)',
         blockAll: 'Firewall has block all state set to disabled.',
-        appBlocked: 'The application /Applications/Datadash.app is blocked',
+        appBlocked: 'The application /Applications/Bytween.app is blocked',
       );
       expect(app.enabled, isTrue);
       expect(app.blockAll, isFalse);
@@ -952,7 +952,7 @@ void main() {
           globalState: 'Firewall is enabled. (State = 1)',
           blockAll: '',
           appBlocked:
-              'Incoming connection to /Applications/Datadash.app '
+              'Incoming connection to /Applications/Bytween.app '
               'is permitted.',
         ).appBlocked,
         isFalse,
@@ -962,7 +962,7 @@ void main() {
     test('readMacFirewall uses the app bundle and tolerates failure', () async {
       final asked = <List<String>>[];
       final state = await readMacFirewall(
-        executable: '/Applications/Datadash.app/Contents/MacOS/Datadash',
+        executable: '/Applications/Bytween.app/Contents/MacOS/Bytween',
         run: (_, arguments, {environment}) async {
           asked.add(arguments);
           return _result(0, switch (arguments.first) {
@@ -973,7 +973,7 @@ void main() {
         },
       );
       expect(state!.blockAll, isTrue);
-      expect(asked.last.last, '/Applications/Datadash.app');
+      expect(asked.last.last, '/Applications/Bytween.app');
 
       final denied = await readMacFirewall(
         executable: '/x',

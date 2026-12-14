@@ -52,7 +52,7 @@ extension PaletteContext on BuildContext {
       (Theme.of(this).brightness == Brightness.light ? day : night);
 }
 
-ThemeData fileFlowTheme({
+ThemeData bytweenTheme({
   Brightness brightness = Brightness.dark,
   Collection? collection,
 }) {

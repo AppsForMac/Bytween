@@ -20,18 +20,18 @@ Future<void> main() async {
     ], await rootBundle.loadString('assets/fonts/Geist-OFL.txt'));
   });
   // Android TV, Google TV and Fire TV get the 10-foot layout.
-  runApp(FileFlowApp(tv: await TvPlatform.isTv()));
+  runApp(BytweenApp(tv: await TvPlatform.isTv()));
 }
 
-class FileFlowApp extends StatefulWidget {
-  const FileFlowApp({super.key, this.tv = false});
+class BytweenApp extends StatefulWidget {
+  const BytweenApp({super.key, this.tv = false});
   final bool tv;
 
   @override
-  State<FileFlowApp> createState() => _FileFlowState();
+  State<BytweenApp> createState() => _BytweenState();
 }
 
-class _FileFlowState extends State<FileFlowApp> {
+class _BytweenState extends State<BytweenApp> {
   final _navigator = GlobalKey<NavigatorState>();
   final _loaded = ValueNotifier<AppState?>(null);
   late Future<AppState> load = _load();
@@ -39,7 +39,7 @@ class _FileFlowState extends State<FileFlowApp> {
   Future<AppState> _load() async {
     final state = await AppState.load();
     if (widget.tv &&
-        (state.name == 'localhost' || state.name == 'Datadash device')) {
+        (state.name == 'localhost' || state.name == 'Bytween device')) {
       final name = await TvPlatform.deviceName();
       if (name != null && name.trim().isNotEmpty) {
         await state
@@ -70,7 +70,7 @@ class _FileFlowState extends State<FileFlowApp> {
 
   @override
   Widget build(BuildContext context) => MaterialApp(
-    title: 'Datadash',
+    title: 'Bytween',
     shortcuts: widget.tv
         ? {
             ...WidgetsApp.defaultShortcuts,
@@ -80,11 +80,11 @@ class _FileFlowState extends State<FileFlowApp> {
                 const ActivateIntent(),
           }
         : null,
-    theme: fileFlowTheme(
+    theme: bytweenTheme(
       brightness: Brightness.light,
       collection: _loaded.value?.collection.value,
     ),
-    darkTheme: fileFlowTheme(collection: _loaded.value?.collection.value),
+    darkTheme: bytweenTheme(collection: _loaded.value?.collection.value),
     themeMode: switch (_loaded.value?.appearance.value) {
       'light' => ThemeMode.light,
       'dark' => ThemeMode.dark,
@@ -117,7 +117,7 @@ class _FileFlowState extends State<FileFlowApp> {
                       mainAxisSize: MainAxisSize.min,
                       children: [
                         const Text(
-                          'Datadash couldn’t open its local storage.',
+                          'Bytween couldn’t open its local storage.',
                           textAlign: TextAlign.center,
                         ),
                         const SizedBox(height: 12),
@@ -136,7 +136,7 @@ class _FileFlowState extends State<FileFlowApp> {
                       SizedBox(
                         width: 96,
                         child: LinearProgressIndicator(
-                          semanticsLabel: 'Opening Datadash',
+                          semanticsLabel: 'Opening Bytween',
                         ),
                       ),
                     ],

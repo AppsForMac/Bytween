@@ -18,7 +18,7 @@ class Identity {
   static Uint8List signedBytes(
     String receiverPin,
     Map<String, dynamic> offer,
-  ) => utf8.encode(jsonEncode(['relluvio-offer-v1', receiverPin, offer]));
+  ) => utf8.encode(jsonEncode(['bytween-offer-v1', receiverPin, offer]));
 
   String sign(String receiverPin, Map<String, dynamic> offer) =>
       CryptoUtils.ecSignatureToBase64(
@@ -136,7 +136,7 @@ class Identity {
     final pair = CryptoUtils.generateEcKeyPair();
     final privateKey = pair.privateKey as ECPrivateKey;
     final csr = X509Utils.generateEccCsrPem(
-      {'CN': 'Datadash device'},
+      {'CN': 'Bytween device'},
       privateKey,
       pair.publicKey as ECPublicKey,
     );

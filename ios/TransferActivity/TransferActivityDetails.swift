@@ -24,7 +24,7 @@ struct TransferActivityDetails: View {
           .accessibilityHidden(true)
       }
       if context.isStale {
-        Text("Open Datadash to check the transfer.")
+        Text("Open Bytween to check the transfer.")
           .font(.caption)
           .foregroundStyle(.white.opacity(0.72))
       } else if state.count > 1 || state.etaSeconds != nil {

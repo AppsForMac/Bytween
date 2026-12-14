@@ -30,7 +30,7 @@ jobs:
             files: build/*Setup.exe
           - target: macos
             os: macos-latest
-            build: bash tool/build-macos-dmg.sh build/Datadash-1.0.0-macOS.dmg
+            build: bash tool/build-macos-dmg.sh build/Bytween-1.0.0-macOS.dmg
             files: build/*.dmg
           - target: ios-simulator
             os: macos-latest
@@ -63,9 +63,9 @@ jobs:
         env:
           NSIS_X86_STUB: '1'
       - if: matrix.target == 'ios-simulator'
-        run: ditto -c -k --sequesterRsrc --keepParent build/ios/iphonesimulator/Runner.app build/Datadash-1.0.0-iOS-Simulator.zip
+        run: ditto -c -k --sequesterRsrc --keepParent build/ios/iphonesimulator/Runner.app build/Bytween-1.0.0-iOS-Simulator.zip
       - uses: actions/upload-artifact@v4
         with:
-          name: datadash-${{ matrix.target }}
+          name: bytween-${{ matrix.target }}
           path: ${{ matrix.files }}
           if-no-files-found: error

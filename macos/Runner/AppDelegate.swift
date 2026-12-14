@@ -15,7 +15,7 @@ class AppDelegate: FlutterAppDelegate {
       return
     }
     let channel = FlutterMethodChannel(
-      name: "io.github.appsformac.datadash/files", binaryMessenger: controller.engine.binaryMessenger)
+      name: "io.github.appsformac.bytween/files", binaryMessenger: controller.engine.binaryMessenger)
     shareChannel = channel
     channel.setMethodCallHandler { [weak self] call, result in
       if call.method == "releaseSharedItems" {
@@ -41,8 +41,8 @@ class AppDelegate: FlutterAppDelegate {
     }
   }
 
-  @objc(sendWithDatadash:userData:error:)
-  func sendWithDatadash(
+  @objc(sendWithBytween:userData:error:)
+  func sendWithBytween(
     _ pasteboard: NSPasteboard, userData: String?, error: AutoreleasingUnsafeMutablePointer<NSString?>?
   ) {
     let paths = pasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true])

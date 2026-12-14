@@ -1,7 +1,7 @@
 import Foundation
 
 enum ShareInbox {
-  private static let group = "group.io.github.appsformac.datadash"
+  private static let group = "group.io.github.appsformac.bytween"
   private static let manager = FileManager.default
   private static var root: URL? {
     manager.containerURL(forSecurityApplicationGroupIdentifier: group)?

@@ -2,12 +2,12 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:fileflow/core/identity.dart';
-import 'package:fileflow/core/journal.dart';
-import 'package:fileflow/core/models.dart';
-import 'package:fileflow/core/pickup.dart';
-import 'package:fileflow/core/receiver.dart';
-import 'package:fileflow/core/sender.dart';
+import 'package:bytween/core/identity.dart';
+import 'package:bytween/core/journal.dart';
+import 'package:bytween/core/models.dart';
+import 'package:bytween/core/pickup.dart';
+import 'package:bytween/core/receiver.dart';
+import 'package:bytween/core/sender.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 
@@ -78,7 +78,7 @@ void main() {
   );
 
   test('computer rejects a missing QR proof, then receives and resumes on fresh QR codes', () async {
-    final temp = await Directory.systemTemp.createTemp('fileflow-pickup-test-');
+    final temp = await Directory.systemTemp.createTemp('bytween-pickup-test-');
     addTearDown(() => temp.delete(recursive: true));
     final source = Journal(
       Directory(p.join(temp.path, 'source')),

@@ -327,7 +327,7 @@ class Journal {
     if (unreadable.isNotEmpty) {
       // Keep unrelated transfers available and preserve the unreadable records.
       stderr.writeln(
-        'Datadash could not read ${unreadable.length} transfer records.',
+        'Bytween could not read ${unreadable.length} transfer records.',
       );
     }
     return jobs..sort((a, b) => b.created.compareTo(a.created));

@@ -3,12 +3,12 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
-/// Dart side of the 'datadash/platform' channel (Android only; other
+/// Dart side of the 'bytween/platform' channel (Android only; other
 /// platforms answer with safe defaults).
 class TvPlatform {
   TvPlatform._();
 
-  static const channel = MethodChannel('datadash/platform');
+  static const channel = MethodChannel('bytween/platform');
 
   static bool? _isTv;
 

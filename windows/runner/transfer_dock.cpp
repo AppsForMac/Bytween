@@ -12,7 +12,7 @@
 #include "utils.h"
 
 namespace {
-constexpr wchar_t kClassName[] = L"DatadashTransferDock";
+constexpr wchar_t kClassName[] = L"BytweenTransferDock";
 constexpr COLORREF kBackground = RGB(23, 26, 41);
 constexpr COLORREF kAccent = RGB(163, 156, 255);
 constexpr COLORREF kBorder = RGB(69, 68, 105);
@@ -136,7 +136,7 @@ class TransferDock::DropTarget final : public IDropTarget {
 };
 
 TransferDock::TransferDock(HWND owner, flutter::BinaryMessenger* messenger)
-    : owner_(owner), channel_(messenger, "io.github.appsformac.datadash/desktop_dock",
+    : owner_(owner), channel_(messenger, "io.github.appsformac.bytween/desktop_dock",
                              &flutter::StandardMethodCodec::GetInstance()) {
   channel_.SetMethodCallHandler([this](const auto& call, auto result) {
     if (call.method_name() == "setEnabled") {
@@ -179,7 +179,7 @@ void TransferDock::SetEnabled(bool enabled) {
     type.lpszClassName = kClassName;
     if (!RegisterClassExW(&type) && GetLastError() != ERROR_CLASS_ALREADY_EXISTS) return;
     window_ = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST,
-                              kClassName, L"Datadash Transfer Dock", WS_POPUP,
+                              kClassName, L"Bytween Transfer Dock", WS_POPUP,
                               0, 0, 0, 0, nullptr, nullptr, instance, this);
     if (!window_) return;
     drop_target_ = new DropTarget(this);
@@ -284,7 +284,7 @@ void TransferDock::Paint() {
   };
 
   const std::wstring heading = active_ ? status_ + L"   " + std::to_wstring(percent_) + L"%"
-                                      : L"Datadash  \u00B7  Drop here";
+                                      : L"Bytween  \u00B7  Drop here";
   text(heading, {px(12), 0, area.right - px(12), px(34)}, RGB(255, 255, 255),
        13, FW_SEMIBOLD, DT_CENTER);
   if (area.bottom >= px(65)) {

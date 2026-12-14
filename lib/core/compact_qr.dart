@@ -1,6 +1,6 @@
 // Compact QR payloads (v3).
 //
-// The v1 pairing QRs were base64 JSON (`relluvio:1:…`, `fileflow:receive:1:…`)
+// The v1 pairing QRs were base64 JSON (`bytween:1:…`, `bytween:receive:1:…`)
 // of about 250–350 characters, which forces a dense, hard-to-scan QR. These
 // payloads pack the same fields as bytes and encode them as short base64url,
 // so a pairing QR stays under ~120 characters (QR version 6–7 at level M).
@@ -103,7 +103,7 @@ String? compactPeerQr(Peer peer, DateTime expiry) {
 
 /// Parses a compact pairing QR. The returned peer carries the invite token.
 Peer parseCompactPeerQr(String value, {DateTime? now}) {
-  const invalid = FormatException('This is not a Datadash QR code');
+  const invalid = FormatException('This is not a Bytween QR code');
   final bytes = _decode(value, compactPeerPrefix, invalid);
   // version, IPv4, port, pin, token, expiry
   const fixed = 1 + 4 + 2 + 32 + 24 + 4;
@@ -130,7 +130,7 @@ Peer parseCompactPeerQr(String value, {DateTime? now}) {
     throw invalid;
   }
   return Peer(
-    label.isEmpty ? 'Datadash device' : label,
+    label.isEmpty ? 'Bytween device' : label,
     host,
     port,
     pin,
@@ -162,7 +162,7 @@ String? compactPickupQr({
 ({String name, String pin, String token, int expires}) parseCompactPickupQr(
   String value,
 ) {
-  const invalid = FormatException('This is not a Datadash receive QR.');
+  const invalid = FormatException('This is not a Bytween receive QR.');
   final bytes = _decode(value, compactPickupPrefix, invalid);
   const fixed = 1 + 32 + 24 + 4;
   if (bytes.length < fixed || bytes[0] != _version) throw invalid;

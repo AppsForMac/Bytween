@@ -1,4 +1,4 @@
-package io.github.appsformac.datadash
+package io.github.appsformac.bytween
 
 import android.app.Notification
 import android.app.NotificationChannel
@@ -23,14 +23,14 @@ internal data class TransferStatus(
 
     val title: String get() = when (state) {
         "waiting" -> "Waiting for approval"
-        "sending" -> "Sending with Datadash"
-        "receiving" -> "Receiving with Datadash"
-        "transferring" -> "Datadash transfers"
-        "complete" -> "Datadash transfer complete"
-        "paused" -> "Datadash transfer paused"
-        "interrupted" -> "Datadash transfer interrupted"
-        "declined" -> "Datadash transfer declined"
-        else -> "Datadash transfer stopped"
+        "sending" -> "Sending with Bytween"
+        "receiving" -> "Receiving with Bytween"
+        "transferring" -> "Bytween transfers"
+        "complete" -> "Bytween transfer complete"
+        "paused" -> "Bytween transfer paused"
+        "interrupted" -> "Bytween transfer interrupted"
+        "declined" -> "Bytween transfer declined"
+        else -> "Bytween transfer stopped"
     }
 
     val detail: String get() {
@@ -46,7 +46,7 @@ internal data class TransferStatus(
             percent?.let { "$it%" },
             eta,
         ).joinToString(" · ").ifEmpty {
-            if (state == "waiting") "Confirm on the receiving device." else "Open Datadash for details."
+            if (state == "waiting") "Confirm on the receiving device." else "Open Bytween for details."
         }
     }
 }
@@ -100,7 +100,7 @@ if(!foreground) throw error
         }
         if (awake?.isHeld != true) {
             awake = getSystemService(PowerManager::class.java)
-                .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "Datadash:transfer")
+                .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "Bytween:transfer")
                 .apply { acquire(6L * 60 * 60 * 1000) }
         }
     }
@@ -125,13 +125,13 @@ if(!foreground) throw error
     }
 
     companion object {
-        private const val CHANNEL = "fileflow-transfer"
+        private const val CHANNEL = "bytween-transfer"
         private const val NOTIFICATION = 4101
         private const val FINAL_NOTIFICATION = 4102
-        private const val PAUSE = "io.github.appsformac.datadash.PAUSE_TRANSFERS"
+        private const val PAUSE = "io.github.appsformac.bytween.PAUSE_TRANSFERS"
         // The platform extra is exposed through AndroidX NotificationCompat.
         private const val REQUEST_PROMOTION = "android.requestPromotedOngoing"
-        internal const val OPEN = "io.github.appsformac.datadash.OPEN_TRANSFERS"
+        internal const val OPEN = "io.github.appsformac.bytween.OPEN_TRANSFERS"
         private var instance: TransferService? = null
         private var latest: TransferStatus? = null
         private var starting = false

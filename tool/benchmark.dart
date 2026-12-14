@@ -4,11 +4,11 @@ import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart' as crypto;
-import 'package:fileflow/core/identity.dart';
-import 'package:fileflow/core/journal.dart';
-import 'package:fileflow/core/models.dart';
-import 'package:fileflow/core/receiver.dart';
-import 'package:fileflow/core/sender.dart';
+import 'package:bytween/core/identity.dart';
+import 'package:bytween/core/journal.dart';
+import 'package:bytween/core/models.dart';
+import 'package:bytween/core/receiver.dart';
+import 'package:bytween/core/sender.dart';
 import 'package:path/path.dart' as p;
 
 Future<crypto.Digest> _fileDigest(File file) =>
