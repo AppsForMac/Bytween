@@ -192,11 +192,14 @@ def delivery(name,path,checks):
         finally:
             if sender.poll() is None:sender.kill()
     elif name=='tar-TCP':
-        receiver=sp.Popen(guest('cd output && nc -l -p 47777 | tar xf -'))
+        # ADB forwarding does not guarantee TCP half-close semantics.
+        # Keep nc's stdin open until the archive has been received.
+        receiver=sp.Popen(guest('cd output && nc -l -s 127.0.0.1 -p 47777 | tar xf -'), stdin=sp.PIPE)
         time.sleep(.4)
         start=time.perf_counter()
         sp.run(prefix+['bash','-o','pipefail','-c','tar --format=ustar -C src -cf - "$1" | socat -u - TCP:10.71.0.2:47777','tar',path.name],timeout=180,check=True)
         assert receiver.wait(timeout=15)==0
+        receiver.stdin.close()
     else:
         start=time.perf_counter()
         sp.run(tx('send' if name=='Bytween' else 'plain',path),timeout=180,check=True)
