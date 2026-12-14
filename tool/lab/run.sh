@@ -4,7 +4,7 @@ set -euo pipefail
 [[ "${GITHUB_ACTIONS:-}" == true && "${RUNNER_ENVIRONMENT:-}" == github-hosted ]]
 umask 077
 base=$PWD
-work=$(mktemp -d)
+work=$(mktemp -d "$HOME/bytween-lab.XXXXXXXX")
 cd "$work"
 cleanup() {
   for ns in bt-tx bt-rx; do
@@ -57,6 +57,6 @@ CONFIG
 sudo mkdir -p /run/sshd
 sudo ip netns exec bt-rx /usr/sbin/sshd -f "$work/server.conf" -E "$work/sshd.log"
 python3 -u "$base/tool/lab/compare.py" "$base/build/lab" || {
-  tail -10 sshd.log
+  sudo tail -10 sshd.log
   exit 1
 }

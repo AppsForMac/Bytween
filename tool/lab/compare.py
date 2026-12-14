@@ -118,7 +118,7 @@ def transfer(tool, path, expected):
     commands = {
         'Bytween': [PEER, 'send', path],
         'LocalSend': [LS, '--alias', 'Source', 'send', '--to', IP, path],
-        'SCP': ['scp', '-q', '-F', 'ssh.conf', '-r', path, dest],
+        'SCP': ['scp', '-F', 'ssh.conf', '-r', path, dest],
         'rsync': ['rsync', '-r', '-e', SSH, path, dest],
     }
     receiver = receivers.get(tool)
@@ -188,6 +188,7 @@ def compare(profile, count, size):
 
 for directory in ('tx', 'rx', 'LocalSend', 'SCP', 'rsync'):
     Path(directory).mkdir()
+sp.run(endpoint('tx', 'ssh', '-F', 'ssh.conf', IP, 'true'), check=True, timeout=10)
 receivers = {'Bytween': Receiver(PEER, 'receive')}
 check(receivers['Bytween'].ready.wait(10), receivers['Bytween'].tail)
 receivers['LocalSend'] = Receiver(LS, '--alias', 'Target', '--destination', str(WORK / 'LocalSend'))

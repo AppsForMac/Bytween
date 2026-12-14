@@ -11,13 +11,13 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
         with:
           persist-credentials: false
       - uses: subosito/flutter-action@v2
         with:
           flutter-version: '3.50.1'
-          cache: false
+          cache: true
       - name: Compile the production transfer core
         run: |
           flutter pub get --enforce-lockfile
@@ -47,13 +47,13 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
         with:
           persist-credentials: false
       - uses: subosito/flutter-action@v2
         with:
           flutter-version: '3.50.1'
-          cache: false
+          cache: true
       - run: flutter pub get --enforce-lockfile
       - name: Consent, interruption, pairing, discovery and file integrity
         run: >-
