@@ -13,8 +13,9 @@ import 'package:bytween/tv/tv_platform.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  if (!const bool.fromEnvironment('TV_LAB') || !await TvPlatform.isTv())
+  if (!const bool.fromEnvironment('TV_LAB') || !await TvPlatform.isTv()) {
     throw StateError('TV emulator only');
+  }
   final root = await getApplicationSupportDirectory();
   final mode = File('${root.path}/lab');
   if (!mode.existsSync()) {

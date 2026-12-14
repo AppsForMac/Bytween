@@ -22,14 +22,17 @@ jobs:
         with:
           flutter-version: '3.50.1'
           cache: true
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-read-only: false
       - name: Set up disposable TV
         run: |
           sudo chown "$USER" /dev/kvm
           sudo apt-get update -qq && sudo apt-get install -y socat
           mkdir -p build/lab
           export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
-          sdkmanager "system-images;android-34;android-tv;x86_64" "emulator" > build/lab/sdk.log
-          avdmanager create avd -n lab -k "system-images;android-34;android-tv;x86_64" -d tv_1080p <<< no
+          sdkmanager "system-images;android-36;android-tv;x86_64" "emulator" > build/lab/sdk.log
+          avdmanager create avd -n lab -k "system-images;android-36;android-tv;x86_64" -d tv_1080p <<< no
           curl -fsSL --retry 3 -o build/lab/croc.tgz https://github.com/schollz/croc/releases/download/v11.7.2/croc_v11.7.2_Linux-64bit.tar.gz
           echo "dbd52fdb8095a6a3219fa68775209bf7c98a8531c6b463aadff553f7319e19a7  build/lab/croc.tgz" | sha256sum -c -
           tar xzf build/lab/croc.tgz -C build/lab croc

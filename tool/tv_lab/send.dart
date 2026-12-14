@@ -6,8 +6,9 @@ import 'package:bytween/core/models.dart';
 import 'package:bytween/core/sender.dart';
 
 Future<void> main(List<String> args) async {
-  if (Platform.environment['BYTWEEN_LAB'] != 'isolated')
+  if (Platform.environment['BYTWEEN_LAB'] != 'isolated') {
     throw StateError('CI only');
+  }
   final j = Journal(Directory('state'), Directory('output'));
   await j.initialize();
   final crt = File('device.crt'), key = File('device.key');
@@ -37,7 +38,8 @@ Future<void> main(List<String> args) async {
   File('tx.pid').writeAsStringSync('$pid');
   await sender.run(job);
   if (job.state ==
-      (args.first == 'decline' ? JobState.declined : JobState.complete))
+      (args.first == 'decline' ? JobState.declined : JobState.complete)) {
     return;
+  }
   throw StateError('Transfer: ${job.state} ${job.error}');
 }
