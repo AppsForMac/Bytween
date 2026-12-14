@@ -15,7 +15,7 @@ adb shell pm list features | grep leanback
 adb shell getprop ro.build.fingerprint
 adb shell df -h /data
 adb shell input keyevent 82
-adb install -r -t build/app/outputs/flutter-apk/app-release.apk
+adb install -r -t build/app/outputs/flutter-apk/app-profile.apk
 adb shell pm grant io.github.appsformac.bytween android.permission.POST_NOTIFICATIONS
 adb push build/lab/croc /data/local/tmp/croc
 adb shell 'chmod 755 /data/local/tmp/croc; HOME=/data/local/tmp /data/local/tmp/croc --version' || echo 'Check guest binary'

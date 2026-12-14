@@ -46,7 +46,7 @@ jobs:
         id: binaries
         with:
           path: |
-            build/app/outputs/flutter-apk/app-release.apk
+            build/app/outputs/flutter-apk/app-profile.apk
             build/lab/lib/libbytween_lanes.so
             build/lab/send
           key: tv-aot-v1-${{ hashFiles('lib/**','native/lanes/**','tool/tv_lab/*.dart','tool/tv_lab/build.sh','tool/build-lanes.sh','android/**','pubspec*') }}
@@ -57,7 +57,7 @@ jobs:
         if: steps.binaries.outputs.cache-hit != 'true'
         with:
           path: |
-            build/app/outputs/flutter-apk/app-release.apk
+            build/app/outputs/flutter-apk/app-profile.apk
             build/lab/lib/libbytween_lanes.so
             build/lab/send
           key: ${{ steps.binaries.outputs.cache-primary-key }}
