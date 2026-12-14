@@ -91,7 +91,10 @@ try:
         proc=sp.Popen(tx(action,path))
         time.sleep(2)
         capture(action)
-        shell('input keyevent '+('22 23' if action=='send' else '23'))
+        if action=='send':
+            shell('input keyevent 22')
+            time.sleep(.5)
+        shell('input keyevent 23')
         try:
             assert proc.wait(timeout=12)==0
         except Exception:
@@ -99,6 +102,10 @@ try:
             raise
         if action=='decline':
             assert not app('find files/Bytween/Received -type f')
+            # An immediate repeat is declined by the app's 30 s cooldown.
+            sp.run(tx('decline',path),check=True,timeout=10)
+            print('PASS automatic repeat decline during cooldown')
+            time.sleep(31)
         time.sleep(1)
     verify('files/Bytween/Received',checks)
     capture('inbox')
@@ -188,7 +195,7 @@ def delivery(name,path,checks):
         receiver=sp.Popen(guest('cd output && nc -l -p 47777 | tar xf -'))
         time.sleep(.4)
         start=time.perf_counter()
-        sp.run(prefix+['bash','-o','pipefail','-c','tar -C src -cf - "$1" | socat -u - TCP:10.71.0.2:47777','tar',path.name],timeout=180,check=True)
+        sp.run(prefix+['bash','-o','pipefail','-c','tar --format=ustar -C src -cf - "$1" | socat -u - TCP:10.71.0.2:47777','tar',path.name],timeout=180,check=True)
         assert receiver.wait(timeout=15)==0
     else:
         start=time.perf_counter()
