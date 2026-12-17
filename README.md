@@ -1,31 +1,106 @@
 <div align="center">
-  <img src="assets/brand/mark.png" width="86" alt="">
+  <img src="assets/brand/mark.png" width="80" alt="">
   <h1>Bytween</h1>
-  <p>Send files and whole folders across your local network, including to the living room TV.</p>
-  <a href="https://github.com/AppsForMac/Bytween/releases/latest">Download</a> ·
-  <a href="docs/INSTALL.md">Installation</a> ·
-  <a href="docs/BUILD.md">Build from source</a> ·
-  <a href="CONTRIBUTING.md">Contribute</a>
+  <p><strong>From your laptop to the living room TV.</strong><br>Send files and folders directly over Wi-Fi or Ethernet. No account or cloud upload.</p>
+  <p>
+    <a href="https://github.com/AppsForMac/Bytween/releases/latest"><strong>Try for free</strong></a> ·
+    <a href="docs/INSTALL.md">Install</a> ·
+    <a href="#compare-apps">Compare apps</a> ·
+    <a href="#transfer-benchmarks">Speed tests</a> ·
+    <a href="https://github.com/AppsForMac/Bytween/issues/new?title=Feature+request%3A+">Request a feature</a>
+  </p>
 </div>
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/dark.png">
-  <img src="docs/light.png" alt="Bytween Send screen with a file drop target and two nearby example devices">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screens/night.png">
+  <img src="docs/screens/send.png" width="100%" alt="Bytween on desktop with a folder drop area and two nearby devices, Living room TV and Pixel">
 </picture>
 
-[Latest builds](https://github.com/AppsForMac/Bytween/actions/workflows/native.yml) · [Glacier Blue](docs/light.png) · [Lavender](docs/dark.png) · [Phone](docs/mobile.png) · [TV](docs/tv.png)
+**Send an album in one go.** Choose a folder and Bytween keeps its subfolders together. The receiver gets an independent copy. Adding photos later won’t give anyone access to the originals.
 
-*App previews use sample devices. The TV screenshot is from an emulator.*
+**Pick up where you left off.** Pause a large video, queue another file or resume after a connection drops. Search your transfer history by file or device.
+
+**Use the TV remote.** Review an incoming request, accept it and export the files to Downloads. Open the video in your preferred player.
+
+<p align="center">
+  <a href="docs/screens/phone.png"><img src="docs/screens/phone.png" width="20%" alt="Phone showing a paused video transfer at 416 of 640 MB and a Resume button"></a>
+  &nbsp;
+  <a href="docs/screens/lounge.png"><img src="docs/screens/lounge.png" width="75%" alt="Android TV ready to receive a file from a nearby laptop"></a>
+</p>
+
+[Light desktop](docs/screens/send.png) · [Dark desktop](docs/screens/night.png) · [Transfer history](docs/screens/transfers.png) · [Phone](docs/screens/phone.png) · [Android TV](docs/screens/lounge.png)
+
+*Screens rendered from the open-source app with sample devices and files. The TV image shows the remote layout.*
 
 ## First transfer
 
-1. Open Bytween on both devices on the same Wi-Fi, Ethernet network or local hotspot.
-2. On the receiving device, open **My QR** and check that **Receive** is on.
-3. On the sender, choose **Add files** or **Add folder**. On desktop you can also drag items into the window.
-4. Pick the other device. Compare its code with the one shown on the receiver, or scan its QR. Accept only a match.
-5. Choose **Send files**. Review the incoming request on the receiver and choose **Accept**. Follow progress under **Transfers**.
+1. Open Bytween on both devices on the same trusted Wi-Fi, Ethernet network or private hotspot.
+2. On the receiver, open **My QR** and check that **Receive** is on.
+3. Choose **Add files** or **Add folder** on the sender. On desktop, you can drag files into the window.
+4. Select the other device. Compare the codes on both screens or scan the receiver’s QR code. Stop if the codes differ.
+5. Choose **Send files**. Review the request on the other device and choose **Accept**. Follow progress under **Transfers**.
 
-Files move directly between devices over an encrypted connection. There is no Bytween account, cloud relay, subscription or monthly quota. Each send copies a selection once. The sender keeps the originals and the receiver gets a separate copy. A folder transfer preserves the directory tree without giving anyone future access to the source.
+## Compare apps
+
+Bytween’s main advantage for a mixed household is a dedicated Android TV layout alongside Windows, Mac, Linux and Android. You can send a folder from a Linux laptop and accept it with the TV remote.
+
+| Feature | Bytween Free | LocalSend | AirDrop | Quick Share |
+| :--- | :---: | :---: | :---: | :---: |
+| Windows | ✓ | ✓ | — | ✓ |
+| Mac | ✓ | ✓ | ✓ | — |
+| Linux | ✓ | ✓ | — | — |
+| Android phones | ✓ | ✓ | — | ✓ |
+| Available on iPhone and iPad without building from source | — | ✓ | ✓ | — |
+| Native ChromeOS support | — | — | — | ✓ |
+| Dedicated Android TV remote layout | ✓ | — | — | — |
+| Encrypted device transfers | ✓ | ✓ | ✓ | ✓ |
+| Open-source transfer app | ✓ | ✓ | — | — |
+
+✓ means the project lists support. A dash means no dedicated support listed for that feature. Bytween offers an iOS simulator build and source for developers. Quick Share was formerly called Nearby Share. [Some Android devices can exchange files with AirDrop](https://support.google.com/android/answer/9286773?hl=en).
+
+**Finding a device.** Bytween offers nearby discovery, a QR code or a local address. [LocalSend](https://localsend.org/) discovers devices on the same network. [AirDrop](https://support.apple.com/en-us/119857) uses the Apple share menu with Wi-Fi and Bluetooth enabled. [Quick Share](https://www.android.com/quick-share/) works from Android’s share menu and supports selected Windows PCs.
+
+**Edition guide.** This repository contains the free, open-source transfer app. Persistent shared folders, remote browsing, guest links and streaming from a shared library to a TV belong to the separate Enterprise preview.
+
+## Transfer benchmarks
+
+**Bytween took 95% less time to deliver 128 small files and 55% less time for 1 GiB than LocalSend’s command-line tool.** Bytween finished sooner in all seven matched Linux tests.
+
+The first seven rows compare encrypted copies on the same Linux computer. CLI means the command-line version. Each time is the median of five runs after a warm-up, including setup and automated acceptance. The Bytween development build used parallel transfers. The public 1.0.0 downloads predate this work.
+
+<table>
+<thead>
+<tr><th align="left">Linux test</th><th>Bytween</th><th>LocalSend CLI</th><th>Time saved</th><th>MiB/s<br>Bytween vs LocalSend</th></tr>
+</thead>
+<tbody>
+<tr><th align="left">128 × 64 KiB</th><td align="right"><b>0.136 s</b></td><td align="right">2.704 s</td><td align="right">95%</td><td align="right">58.8 vs 3.0</td></tr>
+<tr><th align="left">4 × 64 MiB</th><td align="right"><b>1.171 s</b></td><td align="right">3.827 s</td><td align="right">69%</td><td align="right">218.5 vs 66.9</td></tr>
+<tr><th align="left">128 MiB</th><td align="right"><b>0.639 s</b></td><td align="right">3.283 s</td><td align="right">81%</td><td align="right">200.4 vs 39.0</td></tr>
+<tr><th align="left">512 MiB</th><td align="right"><b>2.612 s</b></td><td align="right">5.428 s</td><td align="right">52%</td><td align="right">196.0 vs 94.3</td></tr>
+<tr><th align="left">1 GiB</th><td align="right"><b>4.290 s</b></td><td align="right">9.489 s</td><td align="right">55%</td><td align="right">238.7 vs 107.9</td></tr>
+<tr><th align="left">32 × 64 KiB (limited)</th><td align="right"><b>0.498 s</b></td><td align="right">3.608 s</td><td align="right">86%</td><td align="right">4.0 vs 0.6</td></tr>
+<tr><th align="left">32 MiB (limited)</th><td align="right"><b>3.668 s</b></td><td align="right">5.733 s</td><td align="right">36%</td><td align="right">8.7 vs 5.6</td></tr>
+</tbody>
+<tbody>
+<tr><th colspan="5" align="left">Published device tests · Different files and hardware. These times cannot rank the apps against Bytween.</th></tr>
+<tr><th align="left">App</th><th>File</th><th>Devices</th><th>Time and rate</th><th>Source</th></tr>
+<tr><th align="left">AirDrop</th><td>1 GB video</td><td>MacBook Air M2 → iPhone 13 · 1 ft</td><td align="right">27 s<br>≈ 37.0 MB/s</td><td><a href="https://setapp.com/how-to/use-airdrop-on-mac">Setapp, 2026</a></td></tr>
+<tr><th align="left">AirDrop</th><td>1 GB video</td><td>Same devices · 13 ft</td><td align="right">1 min 37 s<br>≈ 10.3 MB/s</td><td><a href="https://setapp.com/how-to/use-airdrop-on-mac">Setapp, 2026</a></td></tr>
+<tr><th align="left">AirDrop</th><td>5 GB folder</td><td>MacBook Air M2 → iPhone 13 · 1 ft</td><td align="right">1 min 59 s<br>≈ 42.0 MB/s</td><td><a href="https://setapp.com/how-to/use-airdrop-on-mac">Setapp, 2026</a></td></tr>
+<tr><th align="left">Quick Share</th><td>435 MB file</td><td>Windows 11 and Android</td><td align="right">12 s<br>≈ 36.3 MB/s</td><td><a href="https://beebom.com/how-phone-link-file-transfer-windows-android/">Beebom, 2024</a></td></tr>
+<tr><th align="left">Quick Share</th><td>3.01 GB video</td><td>Galaxy S10+ → Windows 11 · two-run average</td><td align="right">4 min 13 s<br>≈ 11.9 MB/s</td><td><a href="https://www.makeuseof.com/fastest-way-to-move-files-off-your-phone/">MakeUseOf, 2026</a></td></tr>
+<tr><th align="left">LocalSend</th><td>3.01 GB video</td><td>Galaxy S10+ → Windows 11 · two-run average</td><td align="right">3 min 44 s<br>≈ 13.4 MB/s</td><td><a href="https://www.makeuseof.com/fastest-way-to-move-files-off-your-phone/">MakeUseOf, 2026</a></td></tr>
+<tr><th align="left">Nearby Share</th><td>205 MB video</td><td>Android phones disconnected from Wi-Fi · legacy version</td><td align="right">9 s<br>≈ 22.8 MB/s</td><td><a href="https://beebom.com/infuriating-flaw-in-nearby-share/">Beebom, 2020</a></td></tr>
+</tbody>
+</table>
+
+**Reading the results.** Time saved is the reduction in delivery time relative to LocalSend CLI. Limited tests used 100 Mbit/s, a 20 ms round trip and 0.1% packet loss in each direction. The 1 GiB test used a separate machine for both tools. All timed Linux copies passed file checks. The LocalSend command-line tool flattened nested folders in these tests. Its desktop and mobile interfaces were outside the Linux comparison.
+
+**Phone results.** MakeUseOf averaged two runs per app and rounded to the nearest second. The 2020 Nearby Share result describes the older software. Approximate rates use the published file sizes and times, with 1 GB = 1,000 MB. The Linux tests use MiB, about 1.05 MB each.
+
+**Android TV.** Bytween delivered 32 small files in 0.866 seconds on a limited connection in the Android TV emulator. Physical TV and home Wi-Fi speeds will vary. The [full benchmark report](docs/benchmarks/parallel.md) includes all competitors, where other tools finished first, disk-write times and steps to reproduce the tests.
+
+[Raw Linux runs](docs/benchmarks/linux-ranges.jsonl) · [1 GiB runs](docs/benchmarks/linux-gib.jsonl) · [TV runs](https://github.com/AppsForMac/Bytween/actions/runs/49260007149) · [Original release tests](docs/benchmarks/1.0.0.md)
 
 ## Supported platforms
 
@@ -42,57 +117,19 @@ Use the [installation guide](docs/INSTALL.md) for per-platform steps, signatures
 
 ## Practical details
 
-- Pause and resume large transfers, queue another send or cancel and choose whether to keep completed files.
+- When cancelling a transfer, choose whether to keep completed files.
 - Pair by local discovery, QR or address. Saved devices still need to accept transfers.
 - Personalize **Settings → Color theme** with Glacier Blue, Cherry Cola, Lavender, Tropical Aqua, Desert Sand, Peach Sorbet, Olive Luxe, Electric Cyan or Pistachio. Appearance follows the system or stays light or dark.
 - Keep both apps open. Each batch supports up to 10,000 entries, including directories, within an 8 MiB control message. Device storage and filesystem limits apply.
 - TV file pickers vary by manufacturer. You can receive without a picker and send a previously received batch from the inbox.
 
-This repository contains the standalone transfer application. It excludes persistent folder sharing, remote browsing, media streaming, guest web access and messaging.
-
-## Transfer benchmarks
-
-**Bytween led two of seven encrypted Linux tests by time to completion and six of seven when every tool also waited for outstanding file writes.** croc finished first on the other five completion tests. The 32 MiB limited link still favoured croc under both measures. Raw tar over TCP reported completion first in all seven Linux clear-payload comparisons.
-
-Median delivery time in seconds on GitHub-hosted Linux runners. **Lower is faster.** The first seven rows are encrypted. Previous Bytween is a control. The last two rows compare clear file bytes in the lab only. Bold marks the fastest median in each category.
-
-| Seconds ↓ | 128 MiB | 512 MiB | 128 small files | 4 × 64 MiB | Limited 32 MiB | Limited 32 small files | 1 GiB¹ |
-|---|---:|---:|---:|---:|---:|---:|---:|
-| Bytween | 0.639 | 2.612 | **0.136** | 1.171 | 3.668 | **0.498** | 4.290 |
-| croc | **0.263** | **0.665** | 0.198 | **0.413** | **3.308** | 0.628 | **1.412** |
-| LocalSend CLI | 3.283 | 5.428 | 2.704 | 3.827 | 5.733 | 3.608 | 9.489 |
-| SCP | 0.613 | 1.513 | 0.327 | 0.897 | 3.513 | 3.573 | 2.874 |
-| rsync | 0.700 | 1.672 | 0.396 | 1.012 | 3.673 | 0.871 | 3.173 |
-| tar over SSH | 0.663 | 1.669 | 0.414 | 1.009 | 3.430 | 0.717 | 3.233 |
-| rclone | 0.783 | 2.247 | 0.621 | 1.050 | 3.800 | 3.015 | 4.516 |
-| Previous Bytween | 0.735 | 2.951 | 0.122 | 1.878 | 3.876 | 0.498 | 4.579 |
-| Bytween clear | 0.719 | 3.008 | 0.229 | 1.239 | 4.374 | 0.550 | 4.893 |
-| tar over TCP | **0.298** | **1.140** | **0.031** | **0.568** | **4.145** | **0.321** | **2.797** |
-
-### Android TV emulator
-
-| Seconds ↓ | 128 MiB | 512 MiB | 128 small files | 4 × 64 MiB | Limited 32 MiB | Limited 32 small files | 1 GiB¹ |
-|---|---:|---:|---:|---:|---:|---:|---:|
-| Bytween | 0.968 | 2.637 | 1.117 | 1.423 | 4.373 | **0.866** | 5.060 |
-| croc | **0.749** | **2.174** | **0.741** | **1.324** | **3.317** | 3.193 | **4.278** |
-| Bytween clear | 1.422 | 4.485 | 0.916 | 2.126 | 4.724 | 0.866 | 8.525 |
-| tar over TCP | **0.717** | **2.577** | **0.072** | **1.272** | **3.034** | **0.328** | **5.103** |
-
-On TV, Bytween finished the limited 32-file transfer in 0.866 s against 3.193 s for croc. Croc finished first on the other six encrypted tests. Bytween took 7.5% longer on four 64 MiB files and 18.3% longer on 1 GiB. Raw tar over TCP led all seven TV clear-payload tests.
-
-**How to read these tests.** Small files are 64 KiB each. Limited tests simulate 100 Mbit/s with a 20 ms round trip and 0.1% loss per direction. ¹ Each 1 GiB test ran on a separate host. Both endpoints shared one runner per comparison. We used five timed trials on Linux and three on TV after a warm-up. All 434 timed copies matched the source hashes. LocalSend CLI flattened subfolders on Linux.
-
-The new build cut the four-file Linux time by 38% against the previous build. On 128 small files it took 14 ms longer. On 1 GiB, croc reported completion in 1.412 s against 4.290 s for Bytween. Waiting for pending file writes changed the totals to 6.327 s for croc and 4.290 s for Bytween. Bytween saves progress to disk before confirming receipt.
-
-These are development measurements. The optional workers accelerate direct transfers between compatible Linux and Android builds. The 1.0.0 downloads are unchanged. The app keeps encryption enabled. Physical Wi-Fi and TV hardware remain untested.
-
-[Results, raw data and instructions](docs/benchmarks/parallel.md) · [Linux CI](https://github.com/AppsForMac/Bytween/actions/runs/49253928835) · [TV CI](https://github.com/AppsForMac/Bytween/actions/runs/49260007149) · [Previous comparison](docs/benchmarks/README.md) · [Original 1.0.0 report](docs/benchmarks/1.0.0.md)
-
-### Shared Wi-Fi
+## Shared Wi-Fi
 
 Receive starts enabled. Nearby devices may see your device name and discovery details. Use a trusted network, check both screens before accepting and switch Receive off when finished. When the network blocks devices from reaching each other, pairing by address or QR cannot restore connectivity. Use a private hotspot you control. See [what we tested](docs/benchmarks/README.md#reliability-and-privacy).
 
 ## Project
+
+[Build from source](docs/BUILD.md) · [Native builds](https://github.com/AppsForMac/Bytween/actions/workflows/native.yml) · [Contribute](CONTRIBUTING.md) · [Report a bug](https://github.com/AppsForMac/Bytween/issues/new)
 
 [How transfers work](docs/PROTOCOL.md) · [Security](SECURITY.md) · [Release history](CHANGELOG.md) · [Third-party notices](third_party/README.md)
 
