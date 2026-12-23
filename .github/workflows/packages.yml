@@ -1,0 +1,24 @@
+name: Release package tests
+on:
+  push:
+    branches: [ci/v1.0.1]
+    paths: ['.github/workflows/packages.yml', 'tool/check-apks.sh']
+permissions:
+  contents: read
+jobs:
+  signed-apks:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Download signed release APKs and previous version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir signed
+          gh release download v1.0.1 -p '*.apk' -D signed
+          gh release download v1.0.0 -p '*.apk' -D signed
+      - name: Check all APKs and upgrade Android TV on an emulator
+        run: bash tool/check-apks.sh
