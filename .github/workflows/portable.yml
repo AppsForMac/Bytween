@@ -28,6 +28,16 @@ jobs:
           using System;
           using System.Runtime.InteropServices;
           public class Capture {
+            [DllImport("user32.dll")] public static extern IntPtr GetWindow(IntPtr hWnd, uint cmd);
+            [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern bool PostMessage(IntPtr hWnd, uint msg, int key, int data);
+            public static void Click(IntPtr hwnd, int x, int y){
+              int location = x + (y << 16);
+              PostMessage(hwnd, 512, 0, location);
+              PostMessage(hwnd, 513, 1, location);
+              System.Threading.Thread.Sleep(100);
+              PostMessage(hwnd, 514, 0, location);
+              System.Threading.Thread.Sleep(500);
+            }
             [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr hWnd, IntPtr hdc, uint flags);
           }
           '@
@@ -43,7 +53,7 @@ jobs:
           }
           function Enter-TestValue($value) {
             foreach ($ch in $value.ToCharArray()) {
-              [Windows.Forms.SendKeys]::SendWait([string]$ch)
+              [void][Capture]::PostMessage($child,258,[int]$ch,1)
               Start-Sleep -Milliseconds 75
             }
           }
@@ -61,16 +71,19 @@ jobs:
               Start-Sleep 3
               if (!$ws.AppActivate($app.Id)) { throw 'Cannot focus the test window' }
               Start-Sleep 1
+              $child = [Capture]::GetWindow($app.MainWindowHandle,5)
+              if ($child -eq 0) { throw 'Missing Flutter child window' }
+              if ($first) { [Capture]::Click($child,410,333) } else { [Capture]::Click($child,410,357) }
               Enter-TestValue $pass
               if ($first) {
                 Start-Sleep 1
-                [Windows.Forms.SendKeys]::SendWait('{TAB}')
+                [Capture]::Click($child,410,380)
                 Start-Sleep 1
                 Enter-TestValue $pass
               }
               Start-Sleep 1
               Save-TestFrame $app "filled-$first"
-              [Windows.Forms.SendKeys]::SendWait('{ENTER}')
+              if ($first) { [Capture]::Click($child,390,435) } else { [Capture]::Click($child,345,411) }
               Start-Sleep 5
               Save-TestFrame $app "submitted-$first" 
               for ($i=0; $i -lt 16; $i++) {
