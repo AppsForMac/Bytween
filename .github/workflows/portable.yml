@@ -1,0 +1,69 @@
+name: Windows portable migration
+on:
+  push:
+    branches: [ci/v1.0.1]
+    paths: [.github/workflows/portable.yml]
+permissions:
+  actions: read
+  contents: read
+jobs:
+  migrate:
+    runs-on: windows-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: bytween-windows
+          run-id: 51333950618
+          github-token: ${{ github.token }}
+      - name: Create a device, move the folder and reopen it
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $dir = Join-Path $env:RUNNER_TEMP 'Test Portable'
+          Expand-Archive -Path (Get-Item '*Portable.zip').FullName -DestinationPath $dir
+          $ws = New-Object -ComObject WScript.Shell
+          $pass = [guid]::NewGuid().ToString('N')
+          function Open-Bytween([string]$folder,[bool]$first) {
+            $app = Start-Process (Join-Path $folder 'bytween.exe') -WorkingDirectory $env:RUNNER_TEMP -PassThru
+            try {
+              for ($i=0; $i -lt 30; $i++) {
+                Start-Sleep 1
+                $app.Refresh()
+                if ($app.HasExited) { throw 'Exited before unlock' }
+                if ($app.MainWindowHandle -ne 0) { break }
+              }
+              Start-Sleep 3
+              if (!$ws.AppActivate($app.Id)) { throw 'Cannot focus the test window' }
+              Start-Sleep 1
+              $ws.SendKeys($pass)
+              if ($first) {
+                Start-Sleep 1
+                $ws.SendKeys('{TAB}')
+                Start-Sleep 1
+                $ws.SendKeys($pass)
+              }
+              Start-Sleep 1
+              $ws.SendKeys('{ENTER}')
+              for ($i=0; $i -lt 50; $i++) {
+                Start-Sleep 1
+                if ($app.HasExited) { throw 'Process exited' }
+                if (Test-Path "$folder/BytweenData/Received") { break }
+              }
+              Get-ChildItem "$folder/BytweenData" | Select-Object Name,Length
+              foreach ($item in 'device.bin','Received','transfers','imports') {
+                if (!(Test-Path "$folder/BytweenData/$item")) { throw "Missing $item" }
+              }
+              Start-Sleep 3
+              if ($app.HasExited -or !$app.Responding) { throw 'Unresponsive after unlock' }
+            } finally {
+              if (!$app.HasExited) { $app.Kill(); $app.WaitForExit() }
+            }
+          }
+          Open-Bytween $dir $true
+          $newDir = Join-Path $env:RUNNER_TEMP 'Migrated'
+          $original = (Get-FileHash "$dir/BytweenData/device.bin").Hash
+          Move-Item $dir $newDir
+          Rename-Item "$newDir/BytweenData/Received" 'Backup'
+          Open-Bytween $newDir $false
+          if ((Get-FileHash "$newDir/BytweenData/device.bin").Hash -ne $original) { throw 'Device key changed' }
