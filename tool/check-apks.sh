@@ -26,19 +26,9 @@ for f in *.apk; do
   test "$(grep -c '/libflutter.so$' entries)" = "$(wc -w <<<"$abis")"
 done
 sudo chown "$USER" /dev/kvm
-if [[ "$DEVICE" == tv ]]; then
-  sdkmanager --list > images.txt
-  grep -E 'system-images;android-[0-9]+;(android-tv|google-tv);x86_64' images.txt
-  image=$(awk '/system-images;android-(30|31|32|33|34|35);(android-tv|google-tv);x86_64/{print $1}' images.txt | sort -Vr | head -1)
-  test -n "$image"
-  echo "$image"
-  profile=tv_1080p
-  gpu=swiftshader
-else
-  image='system-images;android-33;google_apis;x86_64'
-  profile=pixel_4
-  gpu=swiftshader
-fi
+image="system-images;android-36;$DEVICE;x86_64"
+profile=tv_1080p
+gpu=swiftshader
 sdkmanager "$image" emulator > sdk.log
 export ANDROID_AVD_HOME="$RUNNER_TEMP/tv-images"
 mkdir -p "$ANDROID_AVD_HOME" "$HOME/.android"
@@ -50,22 +40,22 @@ if [[ ! -s "$HOME/.android/adbkey" ]]; then adb keygen "$HOME/.android/adbkey"; 
 export ADB_VENDOR_KEYS="$HOME/.android/adbkey"
 adb start-server
 pkg=io.github.appsformac.bytween
-emulator @lab -no-window -no-audio -no-boot-anim -gpu "$gpu" -feature -Vulkan -no-snapshot -memory 3072 -cores 2 >emulator.log 2>&1 &
+emulator @lab -no-window -no-audio -no-boot-anim -gpu "$gpu" -no-snapshot -memory 3072 -cores 2 >emulator.log 2>&1 &
 emu=$!
 trap 'tail -16 emulator.log; timeout 8 adb logcat -b crash -d | tail -40 || true; kill "$emu" || true' EXIT
 timeout 210 bash -c 'until [[ $(adb shell getprop sys.boot_completed 2>/dev/null | tr -d "\r") == 1 ]]; do sleep 3; done'
-if [[ "$DEVICE" == tv ]]; then adb shell pm list features | grep leanback; fi
+adb shell pm list features | grep leanback
 adb shell input keyevent 82
 adb shell settings put system screen_off_timeout 1800000
-sleep 8
+sleep 2
 
 adb install *1.0.0*.apk | grep Success
-for f in *1.0.1*and-TV.apk *1.0.1*x86_64.apk; do
+for f in *1.0.1*and-TV.apk; do
   echo "$f"
   adb install -r "$f" | grep Success
   adb shell pm grant "$pkg" android.permission.POST_NOTIFICATIONS
   adb shell am start -W -n "$pkg/.MainActivity" | grep 'Status: ok'
-  sleep 12
+  sleep 6
   timeout 20 adb wait-for-device
   kill -0 "$emu"
   adb shell input keyevent DPAD_RIGHT

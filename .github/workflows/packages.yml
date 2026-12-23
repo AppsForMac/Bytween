@@ -31,7 +31,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        device: [tv]
+        device: [android-tv, google-tv]
     env:
       DEVICE: ${{ matrix.device }}
     runs-on: ubuntu-24.04
