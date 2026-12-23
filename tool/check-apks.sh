@@ -27,9 +27,13 @@ for f in *.apk; do
 done
 sudo chown "$USER" /dev/kvm
 if [[ "$DEVICE" == tv ]]; then
-  image='system-images;android-36;android-tv;x86_64'
-  profile=tv_720p
-  gpu=off
+  sdkmanager --list > images.txt
+  grep -E 'system-images;android-[0-9]+;(android-tv|google-tv);x86_64' images.txt
+  image=$(awk '/system-images;android-(30|31|32|33|34|35);(android-tv|google-tv);x86_64/{print $1}' images.txt | sort -Vr | head -1)
+  test -n "$image"
+  echo "$image"
+  profile=tv_1080p
+  gpu=swiftshader
 else
   image='system-images;android-33;google_apis;x86_64'
   profile=pixel_4
