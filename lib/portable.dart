@@ -1,9 +1,9 @@
 import 'dart:convert';
 import 'dart:io';
-import 'dart:isolate';
 import 'dart:math';
 
 import 'package:cryptography/cryptography.dart';
+import 'package:flutter/foundation.dart' show compute;
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 
@@ -17,9 +17,15 @@ Directory get portableRoot =>
     Directory(p.join(p.dirname(Platform.resolvedExecutable), 'BytweenData'));
 File get _vault => File(p.join(portableRoot.path, 'device.bin'));
 
-Future<Identity> unlock(String password, bool create) async {
-  await portableRoot.create(recursive: true);
-  final file = _vault;
+// Send only values to the worker. A closure in the widget can capture
+// controllers and other UI objects that must stay on the main isolate.
+Future<Identity> unlock(String password, bool create, String root) =>
+    compute(_openVault, (password, create, root));
+
+Future<Identity> _openVault((String, bool, String) request) async {
+  final (password, create, root) = request;
+  await Directory(root).create(recursive: true);
+  final file = File(p.join(root, 'device.bin'));
   final random = Random.secure();
   final bytes = create
       ? List.generate(16, (_) => random.nextInt(256))
@@ -86,13 +92,15 @@ class _UnlockState extends State<PortableUnlock> {
       error = null;
     });
     try {
-      final id = await Isolate.run(() => unlock(pass, first));
+      final id = await unlock(pass, first, portableRoot.path);
       if (mounted) widget.onReady(id);
-    } catch (_) {
+    } catch (failure) {
       if (mounted) {
         setState(() {
           busy = false;
-          error = 'Check your passphrase and access to BytweenData. Extract the ZIP to a writable folder.';
+          error = first
+              ? 'Could not create a device key (${failure.runtimeType}). Extract the ZIP to a writable folder.'
+              : 'Check your passphrase and access to BytweenData.';
         });
       }
     }
