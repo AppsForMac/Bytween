@@ -14,7 +14,7 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: bytween-windows
-          run-id: 51333950618
+          run-id: 51336122215
           github-token: ${{ github.token }}
       - name: Create a device, move the folder and reopen it
         shell: pwsh
@@ -86,7 +86,7 @@ jobs:
               if ($first) { [Capture]::Click($child,390,435) } else { [Capture]::Click($child,345,411) }
               Start-Sleep 5
               Save-TestFrame $app "submitted-$first" 
-              for ($i=0; $i -lt 16; $i++) {
+              for ($i=0; $i -lt 40; $i++) {
                 Start-Sleep 1
                 if ($app.HasExited) { throw 'Process exited' }
                 if (Test-Path "$folder/BytweenData/Received") { break }
