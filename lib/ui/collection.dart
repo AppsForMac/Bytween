@@ -1,6 +1,13 @@
 import 'package:material_ui/material_ui.dart';
 
 enum Collection {
+  ember(
+    'Ink & Ember',
+    Color(0xff101010),
+    Color(0xffffffff),
+    Color(0xffff402e),
+    Color(0xff101010),
+  ),
   glacier(
     'Glacier Blue',
     Color(0xff0054b3),
@@ -68,8 +75,9 @@ enum Collection {
   const Collection(this.title, this.light, this.dark, this.jewel, this.base);
   final String title;
   final Color light, dark, jewel, base;
+  static const initial = Collection.ember;
   static Collection read(String? key) =>
-      values.where((v) => v.name == key).firstOrNull ?? glacier;
+      values.where((v) => v.name == key).firstOrNull ?? initial;
 }
 
 class CollectionPicker extends StatelessWidget {

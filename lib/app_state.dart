@@ -13,6 +13,11 @@ import 'package:path_provider/path_provider.dart';
 import 'package:wakelock_plus/wakelock_plus.dart'; // v3 speed
 
 import 'core/identity.dart';
+import 'portable.dart';
+import 'core/file_staging.dart';
+
+import 'dart:isolate';
+
 import 'ui/collection.dart';
 import 'core/journal.dart';
 import 'core/lan_beacon.dart';
@@ -38,12 +43,20 @@ class AppState extends ChangeNotifier {
       onUpdate: () {
         if (!_disposed) notifyListeners();
       },
+      onProgress: _reportProgress,
       onOffer: _shellOffer,
     );
-    sender = Sender(journal, () => name, identity, () {
-      if (_disposed) return;
-      notifyListeners();
-    }, openSource: _openSource);
+    sender = Sender(
+      journal,
+      () => name,
+      identity,
+      () {
+        if (_disposed) return;
+        notifyListeners();
+      },
+      openSource: _openSource,
+      onProgress: _reportProgress,
+    );
     receiver.onInvitePaired = (peer) {
       if (isDeviceSaved(peer.pin)) return;
       unawaited(saveVerifiedDevice(peer).catchError((Object _) {}));
@@ -56,10 +69,17 @@ class AppState extends ChangeNotifier {
   late final Receiver receiver;
   late final Sender sender;
 
+  // Byte counts do not change the peer list, offer queue or job ordering.
+  // Keep them off the general notification path, including the OS wake lock.
+  final transferProgress = ValueNotifier<int>(0);
+  void _reportProgress() {
+    if (!_disposed) transferProgress.value++;
+  }
+
   Map<String, bool> _nearbyReceivers = {};
   String name;
   bool allowPlain;
-  final collection = ValueNotifier<Collection>(Collection.glacier);
+  final collection = ValueNotifier<Collection>(Collection.initial);
   Future<void> setCollection(Collection choice) async {
     collection.value = choice;
     await _saveSettings();
@@ -174,16 +194,54 @@ class AppState extends ChangeNotifier {
   Peer? get local => address == null || !listening
       ? null
       : Peer(name, address!, receiver.port!, identity.pin);
-  Iterable<Job> get allJobs =>
-      [...jobs.where((job) => !job.incoming), ...receiver.jobs.values]
-        ..sort((a, b) => b.created.compareTo(a.created));
+  Iterable<Job> get _transfers =>
+      jobs.where((job) => !job.incoming).followedBy(receiver.jobs.values);
 
-  static Future<AppState> load() async {
-    final support = Platform.isWindows
+  static int _newestFirst(Job a, Job b) => b.created.compareTo(a.created);
+
+  /// Live, unsorted source for the Transfers page, including incoming jobs.
+  Iterable<Job> get transferRecords => _transfers;
+
+  Iterable<Job> get allJobs => _transfers.toList()..sort(_newestFirst);
+
+  // Progress and navigation refresh repeatedly. Only sort the jobs the dock
+  // displays. A paused/interrupted job must still be reachable from the dock.
+  List<Job> get dockJobs =>
+      _transfers.where((job) => !job.state.terminal).toList()
+        ..sort(_newestFirst);
+
+  // A broken preferences file must not block access to the inbox. Keep the
+  // original bytes before replacing it, and never regenerate device identity.
+  static Future<Map<String, dynamic>> _readPreferences(File file) async {
+    if (!await file.exists()) return {};
+    final bytes = await file.readAsBytes();
+    try {
+      final data = jsonDecode(utf8.decode(bytes));
+      if (data is Map<String, dynamic>) return data;
+    } on FormatException {
+      // Truncated JSON and invalid UTF-8 both need the same recovery.
+    }
+    final backup = File('${file.path}.damaged-${secret(9)}');
+    await backup.create(exclusive: true);
+    await backup.writeAsBytes(bytes, flush: true);
+    final safe = <String, dynamic>{'receive': false};
+    await saveJson(file, safe);
+    return safe;
+  }
+
+  static Future<AppState> load({Identity? portableIdentity}) async {
+    if (portable && portableIdentity == null) {
+      throw StateError("Unlock portable identity first");
+    }
+    final support = portable
+        ? portableRoot
+        : Platform.isWindows
         ? await getApplicationCacheDirectory()
         : await getApplicationSupportDirectory();
     // Keep the established storage directory when upgrading installed copies.
-    final root = Directory(p.join(support.path, 'Bytween'));
+    final root = portable
+        ? support
+        : Directory(p.join(support.path, 'Bytween'));
     final documents = Platform.isIOS
         ? await getApplicationDocumentsDirectory()
         : root;
@@ -196,44 +254,67 @@ class AppState extends ChangeNotifier {
         received.path,
       ]);
     }
-    const storage = FlutterSecureStorage(
-      mOptions: MacOsOptions(usesDataProtectionKeychain: false),
-    );
-    const identityKey = 'bytween-identity-v1';
-    final saved = await storage.read(key: identityKey);
     final Identity identity;
-    if (saved == null) {
-      identity = await compute((_) => Identity.generate(), 0);
-      await storage.write(
-        key: identityKey,
-        value: jsonEncode({
-          'cert': identity.certificate,
-          'key': identity.privateKey,
-        }),
-      );
+    if (portableIdentity != null) {
+      identity = portableIdentity;
     } else {
-      final data = jsonDecode(saved) as Map<String, dynamic>;
-      identity = Identity(data['cert'] as String, data['key'] as String);
+      const storage = FlutterSecureStorage(
+        mOptions: MacOsOptions(usesDataProtectionKeychain: false),
+      );
+      const identityKey = 'bytween-identity-v1';
+      final saved = await storage.read(key: identityKey);
+      if (saved == null) {
+        identity = await compute((_) => Identity.generate(), 0);
+        await storage.write(
+          key: identityKey,
+          value: jsonEncode({
+            'cert': identity.certificate,
+            'key': identity.privateKey,
+          }),
+        );
+      } else {
+        final data = jsonDecode(saved) as Map<String, dynamic>;
+        identity = Identity(data['cert'] as String, data['key'] as String);
+      }
     }
     final prefs = File(p.join(root.path, 'settings.json'));
-    final config = await prefs.exists()
-        ? jsonDecode(await prefs.readAsString()) as Map<String, dynamic>
-        : <String, dynamic>{};
+    final config = await _readPreferences(prefs);
+    final name = config['name'];
     final host = Platform.localHostname.split('.').first.trim();
     final state = AppState(
       journal,
       identity,
-      await journal.read(),
-      config['name'] as String? ??
-          (host.isEmpty ? 'Bytween device' : host.charactersSafe(60)),
+      await journal.read(
+        cleanDrafts: Platform.isMacOS || Platform.isIOS || Platform.isAndroid,
+        cleanDocuments: !Platform.isAndroid
+            ? null
+            : (retained) async {
+                try {
+                  await platformFiles.invokeMethod<void>(
+                    'cleanDocumentDrafts',
+                    {'root': journal.documents.path, 'keep': retained.toList()},
+                  );
+                } on PlatformException {
+                  // A locked draft can be retried on the next launch.
+                }
+              },
+      ),
+      name is String && name.trim().isNotEmpty && name.length <= 80
+          ? name
+          : (host.isEmpty ? 'Bytween device' : host.charactersSafe(60)),
       false,
     );
-    state.verified.addAll(List<String>.from(config['verified'] as List? ?? []));
+    final verified = config['verified'];
+    if (verified is List) {
+      state.verified.addAll(verified.whereType<String>().where(isPin));
+    }
     state.desktopDockEnabled = config['desktopDockEnabled'] != false;
     if (config['appearance'] case 'light' || 'dark') {
       state.appearance.value = config['appearance'] as String;
     }
-    state.collection.value = Collection.read(config['collection'] as String?);
+    if (config['collection'] case final String key) {
+      state.collection.value = Collection.read(key);
+    }
     state._readShellSettings(config);
     final savedDevices = config['savedDevices'];
     if (savedDevices is List) {
@@ -611,7 +692,7 @@ class AppState extends ChangeNotifier {
     try {
       final paths = await platformFiles.invokeListMethod<String>(
         folder ? 'importFolder' : 'importFiles',
-        Platform.isAndroid && !folder
+        Platform.isAndroid
             ? {'target': target.path, 'documents': documents.path}
             : target.path,
       );
@@ -686,19 +767,23 @@ class AppState extends ChangeNotifier {
     final target = await Directory(p.join(journal.imports.path, secret()))
         .create();
     try {
-      final manifest = await buildManifest(paths);
-      for (final entry in manifest) {
-        final path = safePath(target.path, entry.path);
-        if (entry.directory) {
-          await Directory(path).create();
-        } else {
-          await File(entry.source!).copy(path);
+      return await Isolate.run(() async {
+        final manifest = await buildManifest(paths);
+        for (final entry in manifest) {
+          final path = safePath(target.path, entry.path);
+          if (entry.directory) {
+            await Directory(path).create();
+          } else {
+            if (!tryClone(entry.source!, path)) {
+              await File(entry.source!).copy(path);
+            }
+          }
         }
-      }
-      return manifest
-          .where((e) => !e.path.contains('/'))
-          .map((e) => safePath(target.path, e.path))
-          .toList();
+        return manifest
+            .where((e) => !e.path.contains('/'))
+            .map((e) => safePath(target.path, e.path))
+            .toList();
+      });
     } catch (_) {
       await target.delete(recursive: true);
       rethrow;
@@ -745,7 +830,7 @@ class AppState extends ChangeNotifier {
         'Save a verified device before queuing a transfer.',
       );
     }
-    if (!queued && allJobs.where(sender.isRunning).length >= 2) {
+    if (!queued && _transfers.where(sender.isRunning).take(2).length == 2) {
       throw const TransferException(
         'Pause an active send before starting another.',
       );
@@ -909,7 +994,8 @@ class AppState extends ChangeNotifier {
         'Start a new encrypted transfer to send these files.',
       );
     }
-    if (allJobs.where(sender.isRunning).length >= 2 && !sender.isRunning(job)) {
+    if (_transfers.where(sender.isRunning).take(2).length == 2 &&
+        !sender.isRunning(job)) {
       throw const TransferException(
         'Pause an active send before starting another.',
       );
@@ -1061,7 +1147,7 @@ class AppState extends ChangeNotifier {
   }
 
   void _readShellSettings(Map<String, dynamic> config) {
-    receiveWanted = config['receive'] != false;
+    receiveWanted = !config.containsKey('receive') || config['receive'] == true;
     notificationsEnabled = config['notifications'] == true;
     _autoReceive = true;
   }
@@ -1189,6 +1275,7 @@ class AppState extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    transferProgress.dispose();
     _receiveWatch?.cancel();
     _syncTransferWakelock(); // v3 speed
     _reconnectTimer?.cancel();
@@ -1255,7 +1342,9 @@ class AppState extends ChangeNotifier {
     }
   }
 
-  Future<void> clearHistory() async {
+  Future<void> clearHistory({bool? preserveInbox}) async {
+    final privateInbox =
+        preserveInbox ?? (Platform.isAndroid || Platform.isIOS);
     for (final job
         in allJobs
             .where(
@@ -1267,6 +1356,13 @@ class AppState extends ChangeNotifier {
             )
             .toList()) {
       if (job.incoming) {
+        // The inbox record is the only way back into private app storage.
+        if (privateInbox &&
+            (job.state == JobState.cancelledKept ||
+                (job.state == JobState.complete &&
+                    await journal.destination(job).exists()))) {
+          continue;
+        }
         await receiver.forget(job);
       } else {
         await _releaseSources(job);
@@ -1410,7 +1506,12 @@ class AppState extends ChangeNotifier {
   @visibleForTesting
   void debugOfferSettled(ReceiveOffer offer) => _offerSettled(offer);
 
+  @visibleForTesting
+  bool debugOnCooldown(ReceiveOffer offer) => _offerOnCooldown(offer);
   void _offerSettled(ReceiveOffer offer) {
+    if (offer.job.state == JobState.declined && !offer.explicitlyDeclined) {
+      return;
+    }
     if (_autoDeclined[offer] == true) return;
     final keys = _offerKeys(offer);
     if (offer.job.state != JobState.declined) {

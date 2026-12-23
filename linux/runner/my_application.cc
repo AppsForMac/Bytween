@@ -87,6 +87,11 @@ static void my_application_activate(GApplication* application) {
   gtk_window_set_title(window, "Bytween");
 
   g_autoptr(FlDartProject) project = fl_dart_project_new();
+  // Use the OpenGL Skia path by default. Avoid multisampling the entire
+  // desktop surface on every scroll, particularly with Mesa llvmpipe.
+  // Keep the previous backend selectable for driver-specific problems.
+  fl_dart_project_set_enable_impeller(
+      project, g_strcmp0(g_getenv("BYTWEEN_IMPELLER"), "1") == 0);
   fl_dart_project_set_dart_entrypoint_arguments(
       project, self->dart_entrypoint_arguments);
 

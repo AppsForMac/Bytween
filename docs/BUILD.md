@@ -5,7 +5,7 @@ Use Flutter 3.50.1 with its bundled Dart SDK. The [native workflow](../.github/w
 ```sh
 git clone https://github.com/AppsForMac/Bytween.git
 cd Bytween
-git checkout v1.0.0
+git checkout v1.0.1
 flutter doctor -v
 flutter pub get --enforce-lockfile
 dart format --output=none --set-exit-if-changed lib test tool
@@ -16,6 +16,21 @@ flutter run -d DEVICE_ID
 ```
 
 Use main instead of a tag for contributions. Keep the pinned dependencies and both local plugin overrides in `third_party`. Tests use temporary files and loopback sockets. Performance output is diagnostic and varies by host.
+
+## Desktop responsiveness
+
+Use a local build on the target OS. The probe runs the normal Home screen with 180 sample jobs. It taps Transfers, Settings and Send five times each, scrolls the history and exits. It bypasses live discovery and real transfers. Run it from a disposable worktree so test output cannot replace a release bundle.
+
+```sh
+flutter test test/desktop_sky_test.dart test/ui_latency_test.dart
+flutter run --release -d windows -t tool/ui_probe.dart
+```
+
+Substitute `macos` or `linux` for `windows` on those hosts. Keep the window visible, use the same display scale, and wait for other builds to finish. Save the console lines beginning with `PROBE`. A complete run includes `scroll_extent`, `frames` and `DONE` without `ERROR` or `ABORT`. If the host does not forward release logs, capture the app console directly. Compare before and after in both orders.
+
+- Navigation times are microseconds from starting a synthetic tap to the framework finishing that frame. They include finding the target. They exclude display presentation latency.
+- `build95_us` and `raster95_us` are the 95th percentiles for building and drawing frames. Each stage has about 16,667 microseconds available at 60 Hz. `buildOver16` counts builds exceeding that interval. It is not a count of dropped frames.
+- Test the final installer separately with a mouse, keyboard, live window resize, light and dark palettes and high contrast. Widget tests can emulate the Windows layout on another OS, but they cannot measure the native Windows renderer.
 
 ## Parallel range workers on main
 
@@ -66,6 +81,8 @@ powershell -ExecutionPolicy Bypass -File tool/build-windows.ps1
 
 The script builds the x64 app and packages the full runtime in `build/*Setup.exe`. The environment variable selects the commonly installed NSIS installer stub. The app remains x64. Sign separately for publisher verification.
 
+Test Windows setup on a disposable machine with the previous edition installed. A same-edition upgrade should replace the program and preserve the inbox. Setup must stop before writing files when a different edition is installed. In silent mode, check for exit code 3 on edition conflict and 4 if the setup lock is unavailable. Test both an older installation without an Edition value and a current one. Check that uninstall leaves an unrelated DLL in the installation folder. When plugins change, compare the bundle against the explicit DLL list in the uninstaller.
+
 ## Linux
 
 The packaging script builds the range library into the Linux bundle. The current main branch can use the distribution's OpenSSL 3 library (`libssl.so.3`) at runtime. Keep your OS security updates current. No OpenSSL headers or extra manual linking are required. If unavailable, Bytween uses Dart TLS. To compare both paths on Linux, run `flutter test` and `flutter test --dart-define=BYTWEEN_DART_TLS=true`. The two OpenSSL-specific tests skip when the library is disabled. See the [transport notes](PROTOCOL.md#encrypted-transport-and-compatibility).
@@ -86,3 +103,9 @@ Find the archive and package in `build/packages/`. For runtime prerequisites see
 2. Build from a clean commit. Require the analyzer, test suite and platform jobs to pass. Record skipped checks. Install the signed Android package separately from the CI debug artifact.
 3. Check file and folder transfer, decline, pause, resume, cancellation, duplicate names and a TV export. Verify contents, platform identifiers, OS requirements and signing. Disclose missing physical tests.
 4. Stage release assets in an empty directory. Generate `shasum -a 256 Bytween-* > SHA256SUMS.txt` before upload. Tag the reviewed revision, publish the release and compare each uploaded digest with the manifest. Label the simulator separately from physical device builds.
+
+## Release packages for 1.0.1
+
+Run the Windows script above for both Setup and the portable ZIP. Distribute the ZIP intact.
+On Linux x86-64 run bash tool/build-linux.sh then bash tool/build-appimage.sh from the repository root with appimagetool and zsyncmake on PATH. Publish both the AppImage and its .zsync under the matching stable vVERSION tag without renaming them. Check the update channel after publishing.
+For direct Android downloads set BYTWEEN_KEYSTORE and BYTWEEN_PASSWORD_FILE to the existing release files, set ANDROID_HOME and put Go on PATH. Run bash tool/build-android.sh. All four builds share the same version code so switching to universal in a future release remains possible. Increment the build number for every release.

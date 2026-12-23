@@ -2,19 +2,25 @@
 
 Start at [Releases](https://github.com/AppsForMac/Bytween/releases/latest). Download the package for each device and the matching `SHA256SUMS.txt`. Source archives are for building the app. Use the same release on both devices.
 
+## New package options for 1.0.1
+
+- Android and TV users can choose arm64-v8a for a 64-bit ARM OS, armeabi-v7a for a 32-bit ARM OS or x86_64 for Intel/AMD Android. Choose Android-and-TV if unsure. Install one APK. Android extracts compressed libraries during installation, so allow more free space than the download size.
+- Windows x64 users can extract the portable ZIP to a writable private folder. Read [PORTABLE.txt](../tool/PORTABLE.txt) before moving or updating. The passphrase protects the device key only.
+- Linux x86-64 users can make the AppImage executable and run it on a compatible GTK desktop with libsecret and an unlocked keyring. Compatible updaters use the matching .zsync from the latest stable release. Keep backups and verify downloads.
+
 ## Check your download
 
 Run the appropriate command in the download directory and compare the full result with the line for your file. Change the filename if you chose another package.
 
 ```sh
 # macOS
-shasum -a 256 Bytween-1.0.0-macOS.dmg
+shasum -a 256 Bytween-1.0.1-macOS.dmg
 # Linux
-sha256sum Bytween-1.0.0-Linux-amd64.deb
+sha256sum Bytween-1.0.1-Linux-amd64.deb
 ```
 
 ```powershell
-Get-FileHash .\Bytween-1.0.0-Windows-x64-Setup.exe -Algorithm SHA256
+Get-FileHash .\Bytween-1.0.1-Windows-x64-Setup.exe -Algorithm SHA256
 ```
 
 A matching hash detects a changed download. It cannot authenticate the publisher if someone has replaced both files. This community release lacks Apple notarization and a Windows publisher signature. Follow your organization's software policy. Stop if the checksum differs or a security product reports a threat.
@@ -42,6 +48,8 @@ Open the **macOS.dmg** on macOS 12 or later, drag **Bytween** to Applications an
 
 ## Windows
 
+Use one installed edition at a time. Free and Enterprise share the Windows installation folder and shortcuts. Updated installers stop if they detect another edition. Older setup files can overwrite an existing installation. To switch, first export any files you need and back up your data, then uninstall the current edition from Installed apps. A change of edition does not migrate Enterprise settings.
+
 Close running copies. Open **Windows-x64-Setup.exe** on Windows 10 or 11 x64. Setup requires an administrator to install into Program Files and configure inbound firewall rules on private/domain networks. The optional public-network component is off by default. Leave it off on shared Wi-Fi. When publisher verification is required, ask your administrator to build and sign the [source](BUILD.md). Start Bytween from the Start menu. Right-click a file in Explorer and use **Send to → Send with Bytween** to prepare a draft. **Show files** opens a completed batch.
 
 ## Linux
@@ -49,14 +57,14 @@ Close running copies. Open **Windows-x64-Setup.exe** on Windows 10 or 11 x64. Se
 Use an x86-64 graphical desktop with a running Secret Service keyring. The package is built on Ubuntu 24.04. On a compatible Debian-based desktop, run:
 
 ```sh
-sudo apt install ./Bytween-1.0.0-Linux-amd64.deb
+sudo apt install ./Bytween-1.0.1-Linux-amd64.deb
 bytween
 ```
 
 For the portable build, keep the extracted directory together. Start it as your regular desktop user.
 
 ```sh
-tar -xzf Bytween-1.0.0-Linux-x86_64.tar.gz
+tar -xzf Bytween-1.0.1-Linux-x86_64.tar.gz
 ./Bytween/Bytween
 ```
 

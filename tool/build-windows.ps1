@@ -45,6 +45,14 @@ try {
     $stubArgs = @(); if ($env:NSIS_X86_STUB) { $stubArgs = @('/DX86_STUB') }
     & $makensis /WX @stubArgs "/DVERSION=$version" "/DBUNDLE=$bundle" "/DAPP_ICON=$icon" "/DOUTPUT=$output" 'tool\bytween-windows.nsi'
     if ($LASTEXITCODE -ne 0) { throw 'NSIS installer build failed.' }
+    # Only the separate ZIP gets the portable marker.
+    New-Item -ItemType File -Path (Join-Path $bundle 'portable.flag') | Out-Null
+    Copy-Item 'tool/PORTABLE.txt' $bundle
+    $zip = Join-Path $PWD "build\Bytween-$version-Windows-x64-Portable.zip"
+    [System.Reflection.Assembly]::LoadWithPartialName('System.IO.Compression.FileSystem') | Out-Null
+    if (Test-Path $zip) { Remove-Item -LiteralPath $zip }
+    [System.IO.Compression.ZipFile]::CreateFromDirectory($bundle, $zip)
+    Write-Output "Portable ZIP created at $zip"
     Write-Output "Installer created at $output"
 } finally {
     if ($bundle -and (Test-Path -LiteralPath $bundle)) {

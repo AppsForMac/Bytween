@@ -30,6 +30,14 @@ import 'send_controls.dart';
 import 'transfers.dart';
 import 'transfer_dock.dart';
 
+// Preserve picker order. Avoid scanning the entire draft for each new path.
+void appendDraftPaths(List<String> draft, Iterable<String> paths) {
+  final known = draft.toSet();
+  for (final path in paths) {
+    if (known.add(path)) draft.add(path);
+  }
+}
+
 class Home extends StatefulWidget {
   const Home({super.key, required this.state, this.tv = false});
   final bool tv;
@@ -152,6 +160,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
       WidgetsBinding.instance.addPostFrameCallback((_) => _checkShare());
     }
     unawaited(app.discover());
+    app.transferProgress.addListener(_updateDesktopProgress);
     app.addListener(_scheduleQueue);
     _scheduleQueue();
     // Receive is on by default and survives restarts and network changes.
@@ -170,6 +179,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     unawaited(_shellNavigation?.cancel());
+    app.transferProgress.removeListener(_updateDesktopProgress);
     app.removeListener(_scheduleQueue);
     _queueTimer?.cancel();
     _desktopDock?.dispose();
@@ -250,7 +260,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
             page = 0;
             _viewedDevice = null;
             if (paths.isNotEmpty) {
-              items.addAll(paths.where((path) => !items.contains(path)));
+              appendDraftPaths(items, paths);
             }
           });
         } on MissingPluginException {
@@ -271,11 +281,16 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     _dockUpdateScheduled = true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _dockUpdateScheduled = false;
-      if (!mounted) return;
-      dock.setEnabled(app.desktopDockEnabled);
-      final jobs = app.allJobs.toList();
-      dock.update(jobs: jobs, draftCount: items.length);
+      _updateDesktopProgress();
     });
+  }
+
+  void _updateDesktopProgress() {
+    final dock = _desktopDock;
+    if (dock == null || !mounted) return;
+    dock.setEnabled(app.desktopDockEnabled);
+    final jobs = app.dockJobs;
+    dock.update(jobs: jobs, draftCount: items.length);
   }
 
   void _applyMobileDrops() {
@@ -283,12 +298,17 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     setState(() {
       page = 0;
       _viewedDevice = null;
-      items.addAll(_pendingMobileDrops.toSet().difference(items.toSet()));
+      appendDraftPaths(items, _pendingMobileDrops);
       _pendingMobileDrops.clear();
     });
   }
 
   void _navigate(int index, {String? transferDevice}) {
+    if (index == page &&
+        _viewedDevice == null &&
+        transferDevice == _transferDevice) {
+      return;
+    }
     setState(() {
       page = index;
       _viewedDevice = null;
@@ -367,7 +387,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     if (_openingSheet) return;
     _openingSheet = true;
     try {
-      final peer = await showConnectDeviceSheet(context, app);
+      final peer = await showConnectDeviceSheet(context, app, tv: widget.tv);
       if (peer == null || !mounted) return;
       setState(() {
         scanPeers[peer.pin] = peer;
@@ -407,9 +427,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
         );
       }
       if (mounted) {
-        setState(
-          () => items.addAll(paths.where((path) => !items.contains(path))),
-        );
+        setState(() => appendDraftPaths(items, paths));
       }
     } finally {
       if (mounted) {
@@ -423,16 +441,22 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
 
   Future<void> drop(List<String> paths) async {
     if (working) return;
-    setState(() => working = true);
+    setState(() {
+      working = true;
+      preparingFiles = true;
+    });
     try {
       final staged = await app.stageMac(paths);
       if (mounted) {
-        setState(
-          () => items.addAll(staged.where((path) => !items.contains(path))),
-        );
+        setState(() => appendDraftPaths(items, staged));
       }
     } finally {
-      if (mounted) setState(() => working = false);
+      if (mounted) {
+        setState(() {
+          working = false;
+          preparingFiles = false;
+        });
+      }
     }
   }
 
@@ -535,6 +559,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
   }
 
   Future<void> resumePickup(Job job) async {
+    if (widget.tv) return sendByCode(job);
     final scan = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
@@ -656,93 +681,120 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
           child: Center(
             child: ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 1030),
-              child: ListView(
+              child: CustomScrollView(
                 key: PageStorageKey((
                   page,
                   _viewedDevice?.pin,
                   _transferDevice,
                 )),
-                padding: EdgeInsets.symmetric(
-                  horizontal: horizontal,
-                  vertical: desktop
-                      ? (_viewedDevice == null && !phoneCode
-                            ? (constraints.maxHeight > 775 ? 30 : 14)
-                            : 4)
-                      : 12,
-                ),
-                children: [
-                  if (!widget.tv &&
-                      sendingPhone &&
-                      (_mobileDropHover || constraints.maxWidth >= 600)) ...[
-                    AnimatedContainer(
-                      duration: MediaQuery.disableAnimationsOf(context)
-                          ? Duration.zero
-                          : const Duration(milliseconds: 200),
-                      curve: Curves.easeOutCubic,
-                      decoration: BoxDecoration(
-                        color: _mobileDropHover
-                            ? context.palette.accent.withValues(alpha: .14)
-                            : context.palette.panel,
-                        border: Border.all(
-                          color: _mobileDropHover
-                              ? context.palette.accent
-                              : Colors.white12,
-                        ),
-                        borderRadius: BorderRadius.circular(18),
-                      ),
-                      child: ListTile(
-                        leading: Icon(
-                          Icons.move_to_inbox_outlined,
-                          color: context.palette.accent,
-                        ),
-                        title: Text(
-                          _mobileDropHover
-                              ? 'Drop to add to your draft'
-                              : items.isEmpty
-                              ? 'Drop files or folders'
-                              : '${items.length} ready to send',
-                        ),
-                        trailing: const Icon(Icons.chevron_right),
-                        onTap: () => setState(() {
-                          page = sendPageIndex;
-                          _viewedDevice = null;
-                        }),
-                      ),
+                slivers: [
+                  SliverPadding(
+                    padding: EdgeInsets.symmetric(
+                      horizontal: horizontal,
+                      vertical: desktop
+                          ? (_viewedDevice == null && !phoneCode
+                                ? (constraints.maxHeight > 775 ? 30 : 14)
+                                : 4)
+                          : 12,
                     ),
-                    const SizedBox(height: 16),
-                  ],
-                  switch (page) {
-                    sendPageIndex when _viewedDevice != null => DevicePage(
-                      key: ValueKey(_viewedDevice!.pin),
-                      app: app,
-                      peer: _viewedDevice!,
-                      onBack: () => _navigate(sendPageIndex),
-                      onSend: (peer) {
-                        setState(() => recipient = peer);
-                        _navigate(sendPageIndex);
-                      },
-                      onTransfers: (pin) =>
-                          _navigate(transfersPageIndex, transferDevice: pin),
-                      onQr: sendingPhone
-                          ? scanRecipient
-                          : acceptsPhonePickup
-                          ? () => receiveFromPhone(context, app, useQr: true)
-                          : null,
-                      hasDraft: hasDraft,
-                      confirm: confirm,
+                    sliver: SliverMainAxisGroup(
+                      slivers: [
+                        SliverList.list(
+                          children: [
+                            if (!widget.tv &&
+                                sendingPhone &&
+                                (_mobileDropHover ||
+                                    constraints.maxWidth >= 600)) ...[
+                              AnimatedContainer(
+                                duration:
+                                    MediaQuery.disableAnimationsOf(context)
+                                    ? Duration.zero
+                                    : const Duration(milliseconds: 200),
+                                curve: Curves.easeOutCubic,
+                                decoration: BoxDecoration(
+                                  color: _mobileDropHover
+                                      ? context.palette.accent.withValues(
+                                          alpha: .14,
+                                        )
+                                      : context.palette.panel,
+                                  border: Border.all(
+                                    color: _mobileDropHover
+                                        ? context.palette.accent
+                                        : Colors.white12,
+                                  ),
+                                  borderRadius: BorderRadius.circular(18),
+                                ),
+                                child: ListTile(
+                                  leading: Icon(
+                                    Icons.move_to_inbox_outlined,
+                                    color: context.palette.accent,
+                                  ),
+                                  title: Text(
+                                    _mobileDropHover
+                                        ? 'Drop to add to your draft'
+                                        : items.isEmpty
+                                        ? 'Drop files or folders'
+                                        : '${items.length} ready to send',
+                                  ),
+                                  trailing: const Icon(Icons.chevron_right),
+                                  onTap: () => setState(() {
+                                    page = sendPageIndex;
+                                    _viewedDevice = null;
+                                  }),
+                                ),
+                              ),
+                              const SizedBox(height: 16),
+                            ],
+                          ],
+                        ),
+                        if (page == transfersPageIndex)
+                          TransfersPage(
+                            tv: widget.tv,
+                            key: ValueKey(_transferDevice),
+                            app: app,
+                            action: action,
+                            confirm: confirm,
+                            resumeByCode: (job) =>
+                                action(() => resumePickup(job)),
+                            initialDevice: _transferDevice,
+                            headerAction: qr,
+                          )
+                        else
+                          SliverToBoxAdapter(
+                            child: switch (page) {
+                              sendPageIndex when _viewedDevice != null =>
+                                DevicePage(
+                                  key: ValueKey(_viewedDevice!.pin),
+                                  app: app,
+                                  peer: _viewedDevice!,
+                                  onBack: () => _navigate(sendPageIndex),
+                                  onSend: (peer) {
+                                    setState(() => recipient = peer);
+                                    _navigate(sendPageIndex);
+                                  },
+                                  onTransfers: (pin) => _navigate(
+                                    transfersPageIndex,
+                                    transferDevice: pin,
+                                  ),
+                                  onQr: sendingPhone && !widget.tv
+                                      ? scanRecipient
+                                      : acceptsPhonePickup
+                                      ? () => receiveFromPhone(
+                                          context,
+                                          app,
+                                          useQr: true,
+                                        )
+                                      : null,
+                                  hasDraft: hasDraft,
+                                  confirm: confirm,
+                                ),
+                              sendPageIndex => sendPage(desktop, qr, pinFooter),
+                              _ => settingsPage(qr),
+                            },
+                          ),
+                      ],
                     ),
-                    sendPageIndex => sendPage(desktop, qr, pinFooter),
-                    transfersPageIndex => TransfersPage(
-                      key: ValueKey(_transferDevice),
-                      app: app,
-                      action: action,
-                      confirm: confirm,
-                      resumeByCode: (job) => action(() => resumePickup(job)),
-                      initialDevice: _transferDevice,
-                      headerAction: qr,
-                    ),
-                    _ => settingsPage(qr),
-                  },
+                  ),
                 ],
               ),
             ),
@@ -776,7 +828,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
                 desktop
                     ? Row(
                         children: [
-                          sidebar(),
+                          RepaintBoundary(child: sidebar()),
                           const SizedBox(width: 1),
                           Expanded(
                             child: Column(
@@ -808,11 +860,18 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
                         ],
                       )
                     : content,
-                if (_desktopDock == null)
-                  TransferDock(
-                    jobs: app.allJobs.toList(),
-                    onOpen: () => _navigate(transfersPageIndex),
-                  ),
+                // The unfiltered Transfers page already has the live controls.
+                // A second floating panel covers the last row on short screens.
+                if (_desktopDock == null &&
+                    (page != transfersPageIndex || _transferDevice != null))
+                  if (app.dockJobs case final jobs when jobs.isNotEmpty)
+                    ListenableBuilder(
+                      listenable: app.transferProgress,
+                      builder: (_, _) => TransferDock(
+                        jobs: jobs,
+                        onOpen: () => _navigate(transfersPageIndex),
+                      ),
+                    ),
               ],
             ),
             bottomNavigationBar: desktop
@@ -839,7 +898,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
                         backgroundColor: context.palette.panel.withValues(
                           alpha: MediaQuery.highContrastOf(context) ? 1 : .84,
                         ),
-                        animationDuration: responseTime(context),
+                        animationDuration: responseTime(context, 125),
                         selectedIndex: page.clamp(0, nav.length - 1),
                         onDestinationSelected: _navigate,
                         destinations: [
@@ -874,6 +933,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
           },
           child: Focus(
             autofocus: !widget.tv,
+            skipTraversal: widget.tv,
             child: widget.tv
                 ? SafeArea(minimum: const EdgeInsets.all(18), child: scaffold)
                 : scaffold,
@@ -984,7 +1044,8 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
                               selected: i == page,
                               button: true,
                               child: AnimatedContainer(
-                                duration: responseTime(context, 145),
+                                duration: responseTime(context, 115),
+                                curve: Curves.easeOutCubic,
                                 decoration: BoxDecoration(
                                   borderRadius: BorderRadius.circular(11),
                                   color: i == page
@@ -1023,9 +1084,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
                                                     ? c.accent
                                                     : c.text,
                                                 fontSize: 14,
-                                                fontWeight: i == page
-                                                    ? FontWeight.w600
-                                                    : FontWeight.w500,
+                                                fontWeight: FontWeight.w600,
                                                 letterSpacing: -.25,
                                               ),
                                             ),
@@ -1136,26 +1195,63 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
       spacing: 9,
       children: [
         if (widget.tv &&
-            app.allJobs.any((j) => j.incoming && j.state == JobState.complete))
+            app.receiver.jobs.values.any(
+              (j) => j.incoming && j.state == JobState.complete,
+            ))
           OutlinedButton.icon(
             icon: const Icon(Icons.inbox_outlined),
             label: const Text('From inbox'),
             onPressed: working
                 ? null
                 : () => action(() async {
+                    final batches =
+                        app.receiver.jobs.values
+                            .where(
+                              (j) => j.incoming && j.state == JobState.complete,
+                            )
+                            .toList()
+                          ..sort((a, b) => b.created.compareTo(a.created));
                     final batch = await showDialog<Job>(
                       context: context,
-                      builder: (context) => SimpleDialog(
-                        title: const Text('Send a received batch'),
-                        children: [
-                          for (final job in app.allJobs.where(
-                            (j) => j.incoming && j.state == JobState.complete,
-                          ))
-                            SimpleDialogOption(
-                              onPressed: () => Navigator.pop(context, job),
-                              child: Text(job.title),
-                            ),
-                        ],
+                      builder: (context) => Dialog(
+                        child: SizedBox(
+                          width: 480,
+                          height: 420,
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              Padding(
+                                padding: const EdgeInsets.all(20),
+                                child: Text(
+                                  'Send a received batch',
+                                  style: Theme.of(context).textTheme.titleLarge,
+                                ),
+                              ),
+                              Expanded(
+                                child: ListView.builder(
+                                  itemCount: batches.length,
+                                  itemBuilder: (context, index) {
+                                    final job = batches[index];
+                                    return ListTile(
+                                      autofocus: index == 0,
+                                      title: Text(
+                                        job.title,
+                                        maxLines: 2,
+                                        overflow: TextOverflow.ellipsis,
+                                      ),
+                                      subtitle: Text(
+                                        'From ${job.peer.name}',
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                      ),
+                                      onTap: () => Navigator.pop(context, job),
+                                    );
+                                  },
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
                       ),
                     );
                     if (batch == null || !mounted) return;
@@ -1165,11 +1261,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
                         .map((f) => f.path)
                         .toList();
                     if (mounted) {
-                      setState(
-                        () => items.addAll(
-                          paths.where((p) => !items.contains(p)),
-                        ),
-                      );
+                      setState(() => appendDraftPaths(items, paths));
                     }
                   }),
           ),
@@ -1488,7 +1580,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
             );
           },
         ),
-        if (saved.isEmpty || sendingPhone) ...[
+        if (saved.isEmpty || (sendingPhone && !widget.tv)) ...[
           const SizedBox(height: 5),
           Wrap(
             alignment: WrapAlignment.end,
@@ -1496,7 +1588,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
             runSpacing: 4,
             children: [
               if (saved.isEmpty) add,
-              if (sendingPhone)
+              if (sendingPhone && !widget.tv)
                 TextButton.icon(
                   icon: const Icon(Icons.qr_code_scanner),
                   label: Text(qrUsesImage ? 'Open QR image' : 'Scan QR'),
@@ -1859,13 +1951,17 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
 
               trailing: const Icon(Icons.history_outlined),
               title: const Text('Clear finished history'),
-              subtitle: const Text(
-                'Removes finished transfers from this list. Received files stay.',
+              subtitle: Text(
+                Platform.isAndroid || Platform.isIOS
+                    ? 'Received files and their inbox entries stay.'
+                    : 'Removes finished transfers from this list. Received files stay.',
               ),
               onTap: () => action(() async {
                 if (await confirm(
                   'Clear finished history?',
-                  'Finished transfers will disappear from history. Received files will stay on this device.',
+                  Platform.isAndroid || Platform.isIOS
+                      ? 'Received files stay in the inbox. Export them before uninstalling Bytween.'
+                      : 'Finished transfers will disappear from history. Received files will stay on this device.',
                   'Clear history',
                 )) {
                   await app.clearHistory();

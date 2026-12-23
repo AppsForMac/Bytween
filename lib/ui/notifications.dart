@@ -6,7 +6,11 @@
 // asks for attention (dock bounce, taskbar flash, urgency hint).
 
 import 'dart:async';
+import 'dart:ffi' show DynamicLibrary;
 import 'dart:io';
+
+import '../portable.dart';
+
 import 'dart:isolate';
 import 'dart:ui' show IsolateNameServer;
 
@@ -75,6 +79,14 @@ void bytweenNotificationBackground(NotificationResponse response) {
       ?.send(<String?>[response.actionId, response.payload]);
 }
 
+// Wine lacks the WinRT toast manager. The plugin can terminate the process
+// inside its native initializer before a Dart exception can be caught.
+// Keep in-app requests, taskbar attention and focus available independently.
+bool canInitializeToasts({
+  required bool windows,
+  required bool Function(String) providesSymbol,
+}) => !windows || !providesSymbol('wine_get_version');
+
 class AppNotifications {
   AppNotifications._();
 
@@ -106,8 +118,16 @@ class AppNotifications {
   Future<bool> initialize() => _ready ??= _initialize();
 
   Future<bool> _initialize() async {
+    if (portable) return false;
     if (!supported) return false;
     try {
+      if (!canInitializeToasts(
+        windows: Platform.isWindows,
+        providesSymbol: (name) =>
+            DynamicLibrary.open('ntdll.dll').providesSymbol(name),
+      )) {
+        return false;
+      }
       final darwin = DarwinInitializationSettings(
         requestAlertPermission: false,
         requestBadgePermission: false,
@@ -150,7 +170,7 @@ class AppNotifications {
           }
         });
       }
-      await _plugin.initialize(
+      final initialized = await _plugin.initialize(
         settings: InitializationSettings(
           android: const AndroidInitializationSettings('@mipmap/ic_launcher'),
           iOS: darwin,
@@ -169,6 +189,7 @@ class AppNotifications {
         onDidReceiveBackgroundNotificationResponse:
             bytweenNotificationBackground,
       );
+      if (initialized == false) return false;
       final launch = await _plugin.getNotificationAppLaunchDetails();
       final response = launch?.notificationResponse;
       if (launch?.didNotificationLaunchApp == true && response != null) {

@@ -12,10 +12,13 @@ double contrast(Color a, Color b) {
 
 void main() {
   test(
-    'nine persistent themes have readable text and actions in both modes',
+    'ten persistent themes have readable text and actions in both modes',
     () {
-      expect(Collection.values.length, 9);
-      expect(Collection.read('unknown'), Collection.glacier);
+      expect(Collection.values.length, 10);
+      expect(Collection.read('unknown'), Collection.ember);
+      expect(Collection.read(null), Collection.ember);
+      expect(Collection.read('glacier'), Collection.glacier);
+      expect(bytweenTheme().extension<AppPalette>()!.choice, Collection.ember);
       for (final choice in Collection.values) {
         expect(Collection.read(choice.name), choice);
         for (final mode in Brightness.values) {

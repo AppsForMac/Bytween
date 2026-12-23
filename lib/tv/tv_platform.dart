@@ -11,6 +11,7 @@ class TvPlatform {
   static const channel = MethodChannel('bytween/platform');
 
   static bool? _isTv;
+  static bool get detected => _isTv ?? false;
 
   /// True on Android TV, Google TV and Fire TV. Cached after the first call.
   static Future<bool> isTv() async {

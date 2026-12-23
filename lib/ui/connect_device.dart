@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:material_ui/material_ui.dart';
 
 import '../app_state.dart';
+import '../tv/tv_platform.dart';
 import '../core/models.dart';
 import '../core/pickup.dart';
 import '../core/receiver.dart';
@@ -23,6 +24,7 @@ Future<Peer?> showConnectDeviceSheet(
   BuildContext context,
   AppState app, {
   String? reason,
+  bool? tv,
 }) => showModalBottomSheet<Peer>(
   context: context,
   isScrollControlled: true,
@@ -30,7 +32,11 @@ Future<Peer?> showConnectDeviceSheet(
   showDragHandle: true,
   backgroundColor: context.palette.panel,
   constraints: const BoxConstraints(maxWidth: 560),
-  builder: (_) => ConnectDeviceSheet(app: app, reason: reason),
+  builder: (_) => ConnectDeviceSheet(
+    app: app,
+    reason: reason,
+    tv: tv ?? TvPlatform.detected,
+  ),
 );
 
 /// Connects to [value], asks the user to compare verification codes when the
@@ -127,10 +133,16 @@ Future<bool> confirmCode(BuildContext context, Peer peer) async =>
     false;
 
 class ConnectDeviceSheet extends StatefulWidget {
-  const ConnectDeviceSheet({super.key, required this.app, this.reason});
+  const ConnectDeviceSheet({
+    super.key,
+    required this.app,
+    this.reason,
+    this.tv = false,
+  });
 
   final AppState app;
   final String? reason;
+  final bool tv;
 
   @override
   State<ConnectDeviceSheet> createState() => _ConnectDeviceSheetState();
@@ -302,13 +314,14 @@ class _ConnectDeviceSheetState extends State<ConnectDeviceSheet> {
               ),
             const SizedBox(height: 8),
             const Divider(),
-            _option(
-              key: 'scan',
-              icon: Icons.qr_code_scanner,
-              title: qrUsesImage ? 'Open a QR image' : 'Scan a QR code',
-              subtitle: 'Use the QR in My QR on the other device.',
-              onTap: _scan,
-            ),
+            if (!widget.tv)
+              _option(
+                key: 'scan',
+                icon: Icons.qr_code_scanner,
+                title: qrUsesImage ? 'Open a QR image' : 'Scan a QR code',
+                subtitle: 'Use the QR in My QR on the other device.',
+                onTap: _scan,
+              ),
             _option(
               key: 'show',
               icon: Icons.qr_code_2,

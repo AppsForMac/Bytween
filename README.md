@@ -106,12 +106,12 @@ The first seven rows compare encrypted copies on the same Linux computer. CLI me
 
 | Device | Distribution | Requirements |
 | --- | --- | --- |
-| Android phone or tablet | Universal APK | Android 7+, ARM32, ARM64 or x86-64 |
+| Android phone or tablet | Universal or processor-specific APK | Android 7+, ARM32, ARM64 or x86-64 |
 | Android TV, Google TV, Android-based Fire TV | Same APK, remote navigation | Android 7+ and APK support |
 | iPhone and iPad | Xcode project and simulator build | iOS 15+ and Apple signing for a device |
 | Mac | Disk image | macOS 12+, see signing notes |
-| Windows | x64 installer | Windows 10 or 11 |
-| Linux | Debian package or portable archive | Modern x86-64 desktop with a Secret Service keyring |
+| Windows | x64 installer or portable ZIP | Windows 10 or 11 |
+| Linux | AppImage, Debian package or portable archive | Modern x86-64 desktop with a Secret Service keyring |
 
 Use the [installation guide](docs/INSTALL.md) for per-platform steps, signatures, limitations, save locations and network troubleshooting. See [release notes](https://github.com/AppsForMac/Bytween/releases) for the exact builds tested.
 
@@ -119,7 +119,7 @@ Use the [installation guide](docs/INSTALL.md) for per-platform steps, signatures
 
 - When cancelling a transfer, choose whether to keep completed files.
 - Pair by local discovery, QR or address. Saved devices still need to accept transfers.
-- Personalize **Settings → Color theme** with Glacier Blue, Cherry Cola, Lavender, Tropical Aqua, Desert Sand, Peach Sorbet, Olive Luxe, Electric Cyan or Pistachio. Appearance follows the system or stays light or dark.
+- Personalize **Settings → Color theme** with Ink & Ember (default), Glacier Blue, Cherry Cola, Lavender, Tropical Aqua, Desert Sand, Peach Sorbet, Olive Luxe, Electric Cyan or Pistachio. Appearance follows the system or stays light or dark.
 - Keep both apps open. Each batch supports up to 10,000 entries, including directories, within an 8 MiB control message. Device storage and filesystem limits apply.
 - TV file pickers vary by manufacturer. You can receive without a picker and send a previously received batch from the inbox.
 

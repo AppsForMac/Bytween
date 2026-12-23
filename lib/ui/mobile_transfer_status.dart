@@ -87,7 +87,7 @@ class MobileTransferStatus {
           : job.progress.clamp(0, job.total);
       received += bytes;
       if (!transferring || bytes == job.total) continue;
-      final seconds = job.eta?.inSeconds;
+      final seconds = job.etaAtProgress(bytes)?.inSeconds;
       if (seconds == null) {
         knowsEta = false;
       } else if (seconds > eta) {

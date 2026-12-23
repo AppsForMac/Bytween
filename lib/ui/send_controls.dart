@@ -36,27 +36,35 @@ class ChoiceStrip<T> extends StatelessWidget {
         child: Stack(
           children: [
             Positioned.fill(
-              child: AnimatedAlign(
-                duration: responseTime(context, 210),
-                curve: Curves.easeOutCubic,
-                alignment: AlignmentDirectional(
-                  -1 + 2 * i / (options.length - 1),
-                  0,
-                ),
+              child: Align(
+                alignment: AlignmentDirectional.centerStart,
                 child: FractionallySizedBox(
                   widthFactor: 1 / options.length,
                   heightFactor: 1,
-                  child: DecoratedBox(
-                    decoration: BoxDecoration(
-                      color: dark ? c.panel : Colors.white,
-                      borderRadius: BorderRadius.circular(11),
-                      boxShadow: const [
-                        BoxShadow(
-                          color: Color(0x1c000000),
-                          offset: Offset(0, 1),
-                          blurRadius: 3,
-                        ),
-                      ],
+                  // Translate at paint time. AnimatedAlign performs layout on
+                  // every frame, even though each segment keeps its width.
+                  child: AnimatedSlide(
+                    duration: responseTime(context, 165),
+                    curve: Curves.easeOutCubic,
+                    offset: Offset(
+                      (Directionality.of(context) == TextDirection.rtl
+                              ? -1.0
+                              : 1.0) *
+                          i,
+                      0,
+                    ),
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(
+                        color: dark ? c.panel : Colors.white,
+                        borderRadius: BorderRadius.circular(11),
+                        boxShadow: const [
+                          BoxShadow(
+                            color: Color(0x1c000000),
+                            offset: Offset(0, 1),
+                            blurRadius: 3,
+                          ),
+                        ],
+                      ),
                     ),
                   ),
                 ),
@@ -94,9 +102,7 @@ class ChoiceStrip<T> extends StatelessWidget {
                                   style: TextStyle(
                                     fontSize: 13,
                                     letterSpacing: -.15,
-                                    fontWeight: option.$1 == value
-                                        ? FontWeight.w600
-                                        : FontWeight.w500,
+                                    fontWeight: FontWeight.w600,
                                     color: option.$1 == value
                                         ? c.text
                                         : c.muted,

@@ -1,4 +1,6 @@
 import 'dart:async';
+import 'dart:io';
+import 'dart:convert';
 
 import 'package:flutter/foundation.dart'
     show LicenseRegistry, LicenseEntryWithLineBreaks;
@@ -6,6 +8,8 @@ import 'package:flutter/services.dart' show rootBundle, LogicalKeyboardKey;
 import 'package:material_ui/material_ui.dart';
 
 import 'app_state.dart';
+import 'portable.dart';
+import 'core/identity.dart';
 import 'tv/tv_platform.dart';
 
 import 'ui/home.dart';
@@ -24,12 +28,45 @@ Future<void> main() async {
       'Go standard library',
     ], await rootBundle.loadString('native/lanes/GO-LICENSE'));
   });
+  if (portable) {
+    runApp(PortableUnlock((id) => runApp(BytweenApp(portableIdentity: id))));
+    return;
+  }
   // Android TV, Google TV and Fire TV get the 10-foot layout.
   runApp(BytweenApp(tv: await TvPlatform.isTv()));
 }
 
+// A held remote OK must not answer the next request when the first closes.
+// Arrow keys still repeat for scrolling through long histories.
+const _tvAcceptKeys = [
+  LogicalKeyboardKey.enter,
+  LogicalKeyboardKey.numpadEnter,
+  LogicalKeyboardKey.select,
+  LogicalKeyboardKey.gameButtonA,
+];
+final tvShortcuts = <ShortcutActivator, Intent>{
+  for (final e in WidgetsApp.defaultShortcuts.entries)
+    if (!(e.key is SingleActivator &&
+        e.value is ActivateIntent &&
+        _tvAcceptKeys.contains((e.key as SingleActivator).trigger)))
+      e.key: e.value,
+  for (final key in _tvAcceptKeys)
+    SingleActivator(key, includeRepeats: false): const ActivateIntent(),
+};
+
+String androidDisplayName(String value) {
+  var result = '';
+  for (final part in value.trim().characters) {
+    final next = result + part;
+    if (next.length > 32 || utf8.encode(next).length > 48) break;
+    result = next;
+  }
+  return result.trim();
+}
+
 class BytweenApp extends StatefulWidget {
-  const BytweenApp({super.key, this.tv = false});
+  const BytweenApp({super.key, this.tv = false, this.portableIdentity});
+  final Identity? portableIdentity;
   final bool tv;
 
   @override
@@ -42,13 +79,15 @@ class _BytweenState extends State<BytweenApp> {
   late Future<AppState> load = _load();
 
   Future<AppState> _load() async {
-    final state = await AppState.load();
-    if (widget.tv &&
+    final state = await AppState.load(
+      portableIdentity: widget.portableIdentity,
+    );
+    if (Platform.isAndroid &&
         (state.name == 'localhost' || state.name == 'Bytween device')) {
       final name = await TvPlatform.deviceName();
       if (name != null && name.trim().isNotEmpty) {
         await state
-            .updateSettings(deviceName: name.characters.take(24).toString())
+            .updateSettings(deviceName: androidDisplayName(name))
             .catchError((_) {});
       }
     }
@@ -76,15 +115,7 @@ class _BytweenState extends State<BytweenApp> {
   @override
   Widget build(BuildContext context) => MaterialApp(
     title: 'Bytween',
-    shortcuts: widget.tv
-        ? {
-            ...WidgetsApp.defaultShortcuts,
-            const SingleActivator(LogicalKeyboardKey.select):
-                const ActivateIntent(),
-            const SingleActivator(LogicalKeyboardKey.gameButtonA):
-                const ActivateIntent(),
-          }
-        : null,
+    shortcuts: widget.tv ? tvShortcuts : null,
     theme: bytweenTheme(
       brightness: Brightness.light,
       collection: _loaded.value?.collection.value,

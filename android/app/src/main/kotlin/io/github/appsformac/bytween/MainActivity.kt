@@ -34,6 +34,10 @@ class MainActivity : FlutterActivity() {
     private var pending: Selection? = null
     private val openDocuments = mutableMapOf<Int, ParcelFileDescriptor>()
 
+    // At the root behave like Home. Finishing destroys the receiver and
+    // transfer service. Flutter still pops dialogs and nested routes first.
+    override fun popSystemNavigator(): Boolean = moveTaskToBack(true)
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
@@ -109,6 +113,15 @@ class MainActivity : FlutterActivity() {
                     documentAction(result) { openDocuments.remove(call.arguments as Int)?.close(); null }
                     return@setMethodCallHandler
                 }
+                if (method == "cleanDocumentDrafts") {
+                    val root = File(requireNotNull(call.argument<String>("root")))
+                    val keep = requireNotNull(call.argument<List<String>>("keep")).toSet()
+                    documentAction(result) {
+                        cleanDocuments(root, keep)
+                        null
+                    }
+                    return@setMethodCallHandler
+                }
                 if (method == "releaseDocumentSource") {
                     documentAction(result) {
                         val marker = File(requireNotNull(call.argument<String>("path")))
@@ -160,7 +173,9 @@ class MainActivity : FlutterActivity() {
                         putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
                     }
                 } else {
-                    Intent(Intent.ACTION_OPEN_DOCUMENT_TREE)
+                    Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).apply {
+                        if (method == "importFolder") addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
+                    }
                 }
                 intent.putExtra(Intent.EXTRA_LOCAL_ONLY, true)
                 val documents = (call.arguments as? Map<*, *>)?.get("documents") as? String
@@ -192,7 +207,7 @@ class MainActivity : FlutterActivity() {
             try {
                 val result = when (selection.method) {
                     "importFiles" -> importFiles(selectedUris(data), selection.directory, selection.documents)
-                    "importFolder" -> importFolder(requireNotNull(data.data), selection.directory)
+                    "importFolder" -> importFolder(requireNotNull(data.data), selection.directory, documents = selection.documents)
                     else -> exportFolder(requireNotNull(data.data), selection.directory)
                 }
                 runOnUiThread {
@@ -258,12 +273,45 @@ class MainActivity : FlutterActivity() {
         } ?: false
     }.getOrDefault(false)
 
+    // Only direct file markers and .tree-grant represent persisted grants.
+    // Nested document URIs share that single grant. Never revoke one still
+    // referenced by a different draft or resumable job.
+    private fun cleanDocuments(root: File, keep: Set<String>) {
+        val id = Regex("[a-zA-Z0-9_-]{32}")
+        val candidates = mutableSetOf<String>()
+        for (group in root.listFiles() ?: return) {
+            if (!id.matches(group.name) || group.name in keep || group.canonicalFile != group.absoluteFile) continue
+            val markers = group.listFiles()?.filter { it.isFile } ?: continue
+            val grants = markers.map { it.readText() }
+            if (group.deleteRecursively()) candidates.addAll(grants)
+        }
+        if (candidates.isEmpty()) return
+        for (group in root.listFiles() ?: return) {
+            for (marker in group.listFiles() ?: return) {
+                if (marker.isFile) candidates.remove(marker.readText())
+            }
+        }
+        for (value in candidates) runCatching {
+            contentResolver.releasePersistableUriPermission(Uri.parse(value), Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+    }
+
     private fun releaseDocument(root: File, marker: File) {
+        require(marker.canonicalPath.startsWith(root.canonicalPath + File.separator))
+        if (marker.isDirectory) {
+            val group = marker.parentFile?.parentFile ?: return
+            if (group.parentFile != root || marker.parentFile?.name != "tree") return
+            val grant = File(group, ".tree-grant")
+            if (!grant.isFile) return
+            val tree = Uri.parse(grant.readText())
+            if (group.deleteRecursively()) releaseTree(root, tree)
+            return
+        }
         if (!marker.isFile) return
         val uri = marker.readText()
         check(marker.delete())
         marker.parentFile?.delete()
-        if (root.walkTopDown().filter { it.isFile }.none { runCatching { it.readText() }.getOrNull() == uri }) {
+        if (root.walkTopDown().maxDepth(2).filter { it.isFile }.none { runCatching { it.readText() }.getOrNull() == uri }) {
             runCatching { contentResolver.releasePersistableUriPermission(Uri.parse(uri), Intent.FLAG_GRANT_READ_URI_PERMISSION) }
         }
     }
@@ -356,26 +404,57 @@ class MainActivity : FlutterActivity() {
         super.onDestroy()
     }
 
-    private fun importFolder(tree: Uri, target: File, count: IntArray = intArrayOf(0)): List<String> {
+    private fun releaseTree(root: File, tree: Uri) {
+        val groups = root.listFiles() ?: return
+        if (groups.any { File(it, ".tree-grant").let { grant -> grant.isFile && grant.readText() == tree.toString() } }) return
+        runCatching { contentResolver.releasePersistableUriPermission(tree, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+    }
+
+    private class NeedsCopy : Exception()
+
+    private fun importFolder(tree: Uri, target: File, count: IntArray = intArrayOf(0), documents: File? = null): List<String> {
         val id = if (DocumentsContract.isDocumentUri(this, tree)) {
             DocumentsContract.getDocumentId(tree)
         } else {
             DocumentsContract.getTreeDocumentId(tree)
         }
         val uri = DocumentsContract.buildDocumentUriUsingTree(tree, id)
+        // A single persisted tree permission covers all the children. Keep
+        // the grant outside the selected root so it can never be sent.
+        if (documents != null && runCatching {
+                contentResolver.takePersistableUriPermission(tree, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }.isSuccess) {
+            var ready = false
+            try {
+                val parent = File(documents, "tree")
+                check(parent.mkdirs())
+                File(documents, ".tree-grant").writeText(tree.toString())
+                val selected = unique(parent, displayName(uri))
+                importTree(tree, id, selected, 0, intArrayOf(0), true)
+                ready = true
+                return listOf(selected.absolutePath)
+            } catch (_: NeedsCopy) {
+                // Some providers expose pipes. They need a local snapshot for resume.
+            } finally {
+                if (!ready) {
+                    documents.deleteRecursively()
+                    documents.parentFile?.let { releaseTree(it, tree) }
+                }
+            }
+        }
         check(target.mkdirs() || target.isDirectory)
         val root = unique(target, displayName(uri))
         importTree(tree, id, root, 0, count)
         return listOf(root.absolutePath)
     }
 
-    private fun importTree(tree: Uri, id: String, folder: File, depth: Int, count: IntArray) {
+    private fun importTree(tree: Uri, id: String, folder: File, depth: Int, count: IntArray, reference: Boolean = false) {
         check(depth < 32) { "The selected folder is nested too deeply." }
         countEntry(count)
         check(folder.mkdir())
         val children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, id)
         val projection = arrayOf(Document.COLUMN_DOCUMENT_ID, Document.COLUMN_DISPLAY_NAME,
-            Document.COLUMN_MIME_TYPE)
+            Document.COLUMN_MIME_TYPE, Document.COLUMN_SIZE)
         val cursor = contentResolver.query(children, projection, null, null, null)
             ?: error("Could not open a selected folder.")
         cursor.use {
@@ -383,10 +462,21 @@ class MainActivity : FlutterActivity() {
                 val childId = it.getString(0)
                 val child = unique(folder, it.getString(1) ?: "Untitled")
                 if (it.getString(2) == Document.MIME_TYPE_DIR) {
-                    importTree(tree, childId, child, depth + 1, count)
+                    importTree(tree, childId, child, depth + 1, count, reference)
                 } else {
                     countEntry(count)
-                    copyToFile(DocumentsContract.buildDocumentUriUsingTree(tree, childId), child)
+                    val uri = DocumentsContract.buildDocumentUriUsingTree(tree, childId)
+                    if (reference) {
+                        val descriptor = runCatching { openSeekable(uri) }.getOrNull() ?: throw NeedsCopy()
+                        descriptor.close()
+                        child.writeText(uri.toString())
+                    } else {
+                        val sizeIndex = it.getColumnIndex(Document.COLUMN_SIZE)
+                        if (sizeIndex >= 0 && !it.isNull(sizeIndex)) {
+                            check(it.getLong(sizeIndex) <= folder.usableSpace) { "Not enough space to prepare this folder." }
+                        }
+                        copyToFile(uri, child)
+                    }
                 }
             }
         }

@@ -1,12 +1,42 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart' as crypto;
 import 'package:path/path.dart' as p;
 
 import 'models.dart';
+import 'file_staging.dart';
+
+// Keep JSON parsing and path validation off the UI isolate for large
+// manifests. Pass only the bytes, never the journal or its pending writes.
+Job _decodeRecord(Uint8List bytes) {
+  final job = Job.fromJson(
+    jsonDecode(utf8.decode(bytes)) as Map<String, dynamic>,
+  );
+  if (!isId(job.id) || job.offsets.length != job.entries.length) {
+    throw const FormatException('Invalid checkpoint');
+  }
+  Entry.validate(job.entries);
+  for (var i = 0; i < job.offsets.length; i++) {
+    if (job.offsets[i] < 0 || job.offsets[i] > job.entries[i].size) {
+      throw const FormatException('Invalid checkpoint offset');
+    }
+  }
+  return job;
+}
+
+Future<Job> _decodeLargeRecord(Uint8List bytes) =>
+    Isolate.run(() => _decodeRecord(bytes), debugName: 'Restore transfer');
+
+// Isolate.run snapshots the job when dispatching it. The per-file queue
+// still waits for the flushed, atomic rename before starting another save.
+Future<void> _writeLargeRecord(String path, Job job) => Isolate.run(
+  () => saveJson(File(path), job.toJson()),
+  debugName: 'Save transfer',
+);
 
 class Journal {
   Journal(this.root, this.received);
@@ -59,6 +89,7 @@ class Journal {
           );
         }
         await copy.parent.create(recursive: true);
+        if (recovering && linkRecovery(original.path, copy.path)) continue;
         await original.copy(copy.path);
         if (entry.modified != null) {
           await copy.setLastModified(
@@ -116,15 +147,15 @@ class Journal {
     p.join(_records.path, '${job.incoming ? 'in' : 'out'}-${job.id}.json'),
   );
 
-  // A cancel can land while the sender is saving its last progress.
-  // Serialize writes per record so an older snapshot cannot win at restart.
+  // Keep deletion in the same queue as saves. Otherwise the atomic rename
+  // of a pending save could bring a cleared history item back on restart.
   final _writes = <String, Future<void>>{};
-  Future<void> write(Job job) async {
+  Future<void> _inOrder(Job job, Future<void> Function(File) action) async {
     final file = _record(job);
     final previous = _writes[file.path];
     final next = () async {
       if (previous != null) await previous.catchError((Object _) {});
-      await saveJson(file, job.toJson());
+      await action(file);
     }();
     _writes[file.path] = next;
     try {
@@ -134,10 +165,17 @@ class Journal {
     }
   }
 
-  Future<void> remove(Job job) async {
+  Future<void> write(Job job) => _inOrder(
+    job,
+    (file) => job.entries.length >= 1500
+        ? _writeLargeRecord(file.path, job)
+        : saveJson(file, job.toJson()),
+  );
+
+  Future<void> remove(Job job) => _inOrder(job, (file) async {
     await clearCheckpoints(job);
-    await _record(job).delete();
-  }
+    await file.delete();
+  });
 
   File _checkpoints(Job job) =>
       File(p.join(_records.path, 'in-${job.id}.offsets'));
@@ -279,25 +317,58 @@ class Journal {
     ),
   ).getUint32(0);
 
-  Future<List<Job>> read() async {
+  // Run only before the first draft can be created. Never follow links or
+  // discard data when a transfer record might be missing or unreadable.
+  Future<void> _cleanDrafts(List<Job> jobs) async {
+    final used = <String>{};
+    for (final job in jobs.where((j) => !j.incoming && !j.state.terminal)) {
+      for (final entry in job.entries) {
+        final source = entry.source;
+        if (source == null || !p.isWithin(imports.path, source)) continue;
+        used.add(p.split(p.relative(source, from: imports.path)).first);
+      }
+    }
+    final uuid = RegExp(
+      r'^[a-fA-F0-9]{8}(-[a-fA-F0-9]{4}){3}-[a-fA-F0-9]{12}$',
+    );
+    try {
+      if (await FileSystemEntity.type(imports.path, followLinks: false) !=
+          FileSystemEntityType.directory) {
+        return;
+      }
+      await for (final dir in imports.list(followLinks: false)) {
+        final id = p.basename(dir.path);
+        if (dir is! Directory ||
+            used.contains(id) ||
+            !(isId(id) || uuid.hasMatch(id))) {
+          continue;
+        }
+        try {
+          await dir.delete(recursive: true);
+        } on FileSystemException {
+          // A locked file can be retried at next launch.
+        }
+      }
+    } on FileSystemException {
+      return;
+    }
+  }
+
+  Future<List<Job>> read({
+    bool cleanDrafts = false,
+    Future<void> Function(Set<String>)? cleanDocuments,
+  }) async {
     final jobs = <Job>[];
     final unreadable = <String>[];
     await for (final entity in _records.list(followLinks: false)) {
       if (entity is! File || !entity.path.endsWith('.json')) continue;
       Job job;
       try {
-        job = Job.fromJson(
-          jsonDecode(await entity.readAsString()) as Map<String, dynamic>,
-        );
-        if (!isId(job.id) || job.offsets.length != job.entries.length) {
-          throw const FormatException('Invalid checkpoint');
-        }
-        Entry.validate(job.entries);
-        for (var i = 0; i < job.offsets.length; i++) {
-          if (job.offsets[i] < 0 || job.offsets[i] > job.entries[i].size) {
-            throw const FormatException('Invalid checkpoint offset');
-          }
-        }
+        // Reading bytes keeps malformed UTF-8 distinct from storage errors.
+        final bytes = await entity.readAsBytes();
+        job = bytes.length < 128 * 1024
+            ? _decodeRecord(bytes)
+            : await _decodeLargeRecord(bytes);
       } on FormatException {
         unreadable.add(p.basename(entity.path));
         continue;
@@ -333,6 +404,23 @@ class Journal {
         await write(job);
       }
       jobs.add(job);
+    }
+    if (unreadable.isEmpty) {
+      if (cleanDrafts) await _cleanDrafts(jobs);
+      if (cleanDocuments != null) {
+        final retained = <String>{};
+        for (final job in jobs.where((j) => !j.incoming && !j.state.terminal)) {
+          for (final entry in job.entries) {
+            final source = entry.source;
+            if (source != null && p.isWithin(documents.path, source)) {
+              retained.add(
+                p.split(p.relative(source, from: documents.path)).first,
+              );
+            }
+          }
+        }
+        await cleanDocuments(retained);
+      }
     }
     if (unreadable.isNotEmpty) {
       // Keep unrelated transfers available and preserve the unreadable records.

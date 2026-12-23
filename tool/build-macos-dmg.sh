@@ -15,6 +15,12 @@ test -d "$app"
 stage=$(mktemp -d)
 trap 'rm -rf -- "$stage"' EXIT
 ditto "$app" "$stage/Bytween.app"
+# Flutter may replace App.framework after the initial ad-hoc signature.
+# Refresh only local builds. Never replace a distribution identity.
+if codesign -dv "$stage/Bytween.app" 2>&1 | grep -Fx 'Signature=adhoc' >/dev/null; then
+  codesign --force --sign - --entitlements macos/Runner/Release.entitlements "$stage/Bytween.app"
+fi
+codesign --verify --deep --strict "$stage/Bytween.app"
 ln -s /Applications "$stage/Applications"
 mkdir -p "$(dirname "$output")"
 hdiutil create -ov -format UDZO -volname Bytween -srcfolder "$stage" "$output"

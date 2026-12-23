@@ -383,12 +383,22 @@ class Job {
     };
   }
 
-  int get completedFiles =>
-      entries.indexed.where((item) => fileComplete(item.$1)).length;
+  int get completedFiles {
+    var count = 0;
+    for (var i = 0; i < entries.length; i++) {
+      if (fileComplete(i)) count++;
+    }
+    return count;
+  }
+
   int get remainingBytes => max(0, total - progress);
-  Duration? get eta =>
+  Duration? get eta => etaAtProgress();
+
+  // Reuse the bytes already counted for this frame. Never retain a snapshot
+  // across frames since incoming chunks and offsets can change independently.
+  Duration? etaAtProgress([int? transferred]) =>
       transferring && _metricsClock.elapsedMilliseconds - _lastSample <= 3000
-      ? _eta(remainingBytes, speed)
+      ? _eta(total - (transferred ?? progress), speed)
       : null;
 
   Duration? etaForEntry(int index) {
@@ -524,10 +534,22 @@ class Job {
       (end - 1) ~/ parallelChunkBytes * parallelChunkBytes;
 
   late final int fileCount = entries.where((entry) => !entry.directory).length;
-  String get title {
-    final roots = entries.where((entry) => !entry.path.contains('/')).toList();
-    return roots.length == 1 ? roots.first.path : '${roots.length} items';
+  // The manifest is fixed for a job, just like total and fileCount.
+  // Dock, title and tooltip refresh frequently even for a 10,000-file batch.
+  late final _roots = _describeRoots();
+  ({int count, String? single}) _describeRoots() {
+    var count = 0;
+    String? name;
+    for (final entry in entries) {
+      if (entry.path.contains('/')) continue;
+      count++;
+      name = entry.path;
+    }
+    return (count: count, single: count == 1 ? name : null);
   }
+
+  String? get singleRoot => _roots.single;
+  late final String title = singleRoot ?? '${_roots.count} items';
 
   Map<String, Object?> toJson() => {
     'id': id,

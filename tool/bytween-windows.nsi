@@ -9,7 +9,7 @@ Unicode true
 ; admin-protected, so the path in the rules stays valid and cannot be swapped.
 ; See docs/INSTALL.md.
 RequestExecutionLevel admin
-Name "Bytween ${VERSION}"
+Name "Bytween Free ${VERSION}"
 OutFile "${OUTPUT}"
 InstallDir "$PROGRAMFILES64\Bytween"
 InstallDirRegKey HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\Bytween" "InstallLocation"
@@ -71,17 +71,62 @@ VIAddVersionKey "LegalCopyright" "Copyright 2026 GoodReco"
   done:
 !macroend
 
+; Free and Enterprise share the machine-wide registration and shortcuts.
+; Keep setup and removal mutually exclusive, even in unattended installs.
+!macro LockSetup
+  System::Call 'kernel32::CreateMutexW(p 0, i 0, w "Global\GoodReco.Bytween.Setup") p .r0 ?e'
+  Pop $1
+  StrCmp $0 0 busy
+  StrCmp $1 183 busy ready
+  busy:
+    IfSilent +2
+    MessageBox MB_OK|MB_ICONSTOP "Another Bytween setup may be active. Close it before trying again."
+    SetErrorLevel 4
+    Abort
+  ready:
+!macroend
+
+!define EDITION "Free"
+!macro CheckEdition
+  ReadRegStr $0 HKLM "${UNINSTALL_KEY}" "Edition"
+  StrCmp $0 "" legacy
+  StrCmp $0 "${EDITION}" compatible conflict
+  legacy:
+    ; Older installers did not record the edition. Check the registered
+    ; location too, since silent installs can override the destination.
+    ReadRegStr $1 HKLM "${UNINSTALL_KEY}" "InstallLocation"
+    StrCmp $1 "" destination
+    !insertmacro CheckLegacy "$1" destination
+  destination:
+    !insertmacro CheckLegacy "$INSTDIR" compatible
+  conflict:
+    IfSilent +2
+    MessageBox MB_OK|MB_ICONSTOP "Setup found a different Bytween edition. Keep your existing installation or back up your files and uninstall that edition before switching to Bytween ${EDITION}."
+    SetErrorLevel 3
+    Abort
+  compatible:
+!macroend
+
+!macro CheckLegacy DIR NEXT
+  IfFileExists "${DIR}\mdk.dll" conflict
+  IfFileExists "${DIR}\data\flutter_assets\assets\web\guest\index.html" conflict ${NEXT}
+!macroend
+
 Function .onInit
   !insertmacro RequireAdmin
   ; CI builds with the x86 stub. Keep HKLM keys in the 64-bit view, where
   ; a 64-bit app's uninstall entry belongs, whichever stub built setup.
   SetRegView 64
+  !insertmacro LockSetup
+  !insertmacro CheckEdition
   !insertmacro RequireAppClosed "updating"
 FunctionEnd
 
 Function un.onInit
   !insertmacro RequireAdmin
   SetRegView 64
+  !insertmacro LockSetup
+  !insertmacro CheckEdition
   !insertmacro RequireAppClosed "uninstalling"
 FunctionEnd
 
@@ -115,7 +160,8 @@ Section "Bytween"
   StrCmp $0 "0" +2
     DetailPrint "Windows Firewall did not accept the UDP rule ($0). Open Bytween -> Settings -> Network check."
 
-  WriteRegStr HKLM "${UNINSTALL_KEY}" "DisplayName" "Bytween"
+  WriteRegStr HKLM "${UNINSTALL_KEY}" "Edition" "${EDITION}"
+  WriteRegStr HKLM "${UNINSTALL_KEY}" "DisplayName" "Bytween ${EDITION}"
   WriteRegStr HKLM "${UNINSTALL_KEY}" "DisplayVersion" "${VERSION}"
   WriteRegStr HKLM "${UNINSTALL_KEY}" "Publisher" "GoodReco"
   WriteRegStr HKLM "${UNINSTALL_KEY}" "InstallLocation" "$INSTDIR"
@@ -146,7 +192,17 @@ Section "Uninstall"
   Delete "$SMPROGRAMS\Bytween.lnk"
   Delete "$SENDTO\Send with Bytween.lnk"
   Delete "$INSTDIR\bytween.exe"
-  Delete "$INSTDIR\*.dll"
+  ; Leave files from other software alone.
+  Delete "$INSTDIR\dartjni.dll"
+  Delete "$INSTDIR\desktop_drop_plugin.dll"
+  Delete "$INSTDIR\file_selector_windows_plugin.dll"
+  Delete "$INSTDIR\flutter_local_notifications_windows.dll"
+  Delete "$INSTDIR\flutter_secure_storage_windows_plugin.dll"
+  Delete "$INSTDIR\flutter_windows.dll"
+  Delete "$INSTDIR\msvcp140.dll"
+  Delete "$INSTDIR\nsd_windows_plugin.dll"
+  Delete "$INSTDIR\vcruntime140.dll"
+  Delete "$INSTDIR\vcruntime140_1.dll"
   RMDir /r "$INSTDIR\data\flutter_assets"
   Delete "$INSTDIR\data\app.so"
   Delete "$INSTDIR\data\icudtl.dat"

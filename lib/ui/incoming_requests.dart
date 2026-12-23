@@ -216,7 +216,10 @@ class _IncomingRequestsHostState extends State<IncomingRequestsHost>
       return;
     }
     if (tap.kind == 'done') {
-      final job = app.jobs.where((job) => job.id == tap.id).firstOrNull;
+      // New incoming jobs are held by the receiver until a relaunch.
+      final job =
+          app.receiver.jobs[tap.id] ??
+          app.jobs.where((job) => job.id == tap.id && job.incoming).firstOrNull;
       if (tap.action == 'open' &&
           job != null &&
           (Platform.isMacOS || Platform.isWindows || Platform.isLinux)) {

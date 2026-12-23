@@ -1,6 +1,17 @@
 # Release history
 
-## Unreleased
+## 1.0.1
+
+- Add a portable Windows x64 ZIP with folder-local settings, history, received files and a passphrase-protected device key (#1).
+- Offer smaller, compressed Android and TV APKs for ARM64, ARMv7 and x86-64 as well as a universal build (#2).
+- Add a Linux x86-64 AppImage with versioned desktop metadata, embedded update information and a companion zsync file (#3).
+
+- Reuse the soft desktop background when scrolling and clicking. Keep foreground text and controls at full resolution. Use outlined panels without blurred shadows on Linux.
+- Make the TV inbox and transfer history load only the visible rows. Keep the remote on interactive controls and ignore repeated OK presses.
+- Keep the receiver available when Back backgrounds Android. Use the Android device name for phones and TVs.
+- Keep mobile inbox entries when clearing history. Only explicit declines delay subsequent requests.
+- Prefer independent macOS file clones, Android document references and same-volume recovery links. Keep copy fallback for incompatible storage.
+- Clean up abandoned private drafts on launch while retaining pending transfers. Refresh ad-hoc Mac signatures at packaging time.
 
 - Use parallel Go workers for large direct transfers between compatible Linux and Android builds. Keep existing HTTPS uploads for older peers.
 - Handle sender disconnects during streamed acknowledgements and check for writes still in progress before resuming.

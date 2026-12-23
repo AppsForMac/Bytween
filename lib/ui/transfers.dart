@@ -8,6 +8,7 @@ import '../core/models.dart';
 import '../core/receiver.dart';
 import 'pairing.dart';
 import 'theme.dart';
+import 'transfer_index.dart';
 
 typedef RunAction = Future<void> Function(Future<void> Function());
 typedef Confirm = Future<bool> Function(String, String, String);
@@ -82,6 +83,7 @@ class TransfersPage extends StatefulWidget {
     this.headerAction,
     required this.resumeByCode,
     this.initialDevice,
+    this.tv = false,
   });
   final AppState app;
   final RunAction action;
@@ -89,12 +91,14 @@ class TransfersPage extends StatefulWidget {
   final Widget? headerAction;
   final Future<void> Function(Job) resumeByCode;
   final String? initialDevice;
+  final bool tv;
 
   @override
   State<TransfersPage> createState() => _TransfersPageState();
 }
 
 class _TransfersPageState extends State<TransfersPage> {
+  final _index = TransferIndex();
   late String? filter = widget.initialDevice;
   String? exporting;
   final cancelling = <String>{};
@@ -181,6 +185,11 @@ class _TransfersPageState extends State<TransfersPage> {
   }
 
   Future<void> reconnect(Job job) async {
+    if (widget.tv) {
+      final peer = await manualPeer(context);
+      if (mounted && peer != null) await app.run(job, endpoint: peer);
+      return;
+    }
     final scan = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
@@ -205,6 +214,38 @@ class _TransfersPageState extends State<TransfersPage> {
     if (peer != null) await app.run(job, endpoint: peer);
   }
 
+  // Android TV treats a focused inline editor as a text-entry destination
+  // and swallows directional keys. Only enter text mode after an explicit OK.
+  Future<void> _tvSearch() async {
+    var value = query;
+    final term = await showDialog<String>(
+      context: context,
+      builder: (dialog) => AlertDialog(
+        title: const Text('Search files or devices'),
+        content: TextFormField(
+          initialValue: query,
+          autofocus: true,
+          onChanged: (v) => value = v,
+          textInputAction: TextInputAction.search,
+          onFieldSubmitted: (v) => Navigator.pop(dialog, v),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialog, ''),
+            child: const Text('Clear'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialog, value),
+            child: const Text('Search'),
+          ),
+        ],
+      ),
+    );
+    if (mounted && term != null) {
+      setState(() => query = term.trim().toLowerCase());
+    }
+  }
+
   Future<void> remove(Job job) async {
     if (cancelling.contains(job.id)) return;
     final keepCompleted = await confirmTransferCancellation(context, job);
@@ -219,27 +260,14 @@ class _TransfersPageState extends State<TransfersPage> {
 
   @override
   Widget build(BuildContext context) {
-    final jobs = app.allJobs.toList();
-    final devices = <String, String>{
-      for (final job in jobs) job.peer.pin: job.peer.name,
-    };
-    final activeFilter = devices.containsKey(filter) ? filter : null;
-    final visible = jobs
-        .where(
-          (job) =>
-              (activeFilter == null || job.peer.pin == activeFilter) &&
-              (query.isEmpty ||
-                  job.title.toLowerCase().contains(query) ||
-                  job.peer.name.toLowerCase().contains(query) ||
-                  job.entries.any(
-                    (entry) => entry.path.toLowerCase().contains(query),
-                  )),
-        )
-        .toList();
-    final active = visible.where((job) => !job.state.terminal);
-    final history = visible.where((job) => job.state.terminal);
+    final (:devices, :activeFilter, :active, :history) = _index.select(
+      app.transferRecords,
+      query,
+      filter,
+    );
 
-    return Column(
+    // Only mount cards near the viewport, even during progress updates.
+    final header = Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         PageTitle('Transfers', '', action: widget.headerAction),
@@ -247,15 +275,25 @@ class _TransfersPageState extends State<TransfersPage> {
         if (devices.isNotEmpty) ...[
           LayoutBuilder(
             builder: (context, box) {
-              final search = TextField(
-                onChanged: (value) =>
-                    setState(() => query = value.trim().toLowerCase()),
-                decoration: const InputDecoration(
-                  hintText: 'Search files or devices',
-                  isDense: true,
-                  prefixIcon: Icon(Icons.search),
-                ),
-              );
+              final search = widget.tv
+                  ? OutlinedButton.icon(
+                      icon: const Icon(Icons.search),
+                      label: Text(
+                        query.isEmpty ? 'Search files or devices' : query,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      onPressed: _tvSearch,
+                    )
+                  : TextField(
+                      onChanged: (value) =>
+                          setState(() => query = value.trim().toLowerCase()),
+                      decoration: const InputDecoration(
+                        hintText: 'Search files or devices',
+                        isDense: true,
+                        prefixIcon: Icon(Icons.search),
+                      ),
+                    );
               final filterMenu = Container(
                 decoration: BoxDecoration(
                   color: context.palette.panel,
@@ -305,7 +343,7 @@ class _TransfersPageState extends State<TransfersPage> {
           ),
           const SizedBox(height: 18),
         ],
-        if (visible.isEmpty)
+        if (active.isEmpty && history.isEmpty)
           Surface(
             child: Padding(
               padding: EdgeInsets.symmetric(vertical: 24),
@@ -318,12 +356,14 @@ class _TransfersPageState extends State<TransfersPage> {
                   ),
                   const SizedBox(height: 12),
                   Text(
-                    jobs.isEmpty ? 'No transfers yet' : 'No matching transfers',
+                    devices.isEmpty
+                        ? 'No transfers yet'
+                        : 'No matching transfers',
                     style: const TextStyle(fontWeight: FontWeight.bold),
                   ),
                   const SizedBox(height: 4),
                   Text(
-                    jobs.isEmpty
+                    devices.isEmpty
                         ? 'Your sent and received batches will appear here.'
                         : 'Try another search or device.',
                     style: TextStyle(color: context.palette.muted),
@@ -333,22 +373,44 @@ class _TransfersPageState extends State<TransfersPage> {
               ),
             ),
           ),
-        if (active.isNotEmpty) ...[
-          const SectionTitle('In progress'),
-          const SizedBox(height: 10),
-          for (final job in active) _tile(job),
-          const SizedBox(height: 10),
-        ],
-        if (history.isNotEmpty) ...[
-          const SectionTitle('History'),
-          const SizedBox(height: 10),
-          for (final job in history) _tile(job),
-        ],
+      ],
+    );
+    return SliverMainAxisGroup(
+      slivers: [
+        SliverToBoxAdapter(child: header),
+        if (active.isNotEmpty) ..._section('In progress', active),
+        if (history.isNotEmpty) ..._section('History', history),
       ],
     );
   }
 
+  List<Widget> _section(String name, List<Job> rows) => [
+    SliverToBoxAdapter(
+      child: Padding(
+        padding: EdgeInsets.only(top: name == 'History' ? 10 : 0, bottom: 10),
+        child: SectionTitle(name),
+      ),
+    ),
+    SliverList.builder(
+      itemCount: rows.length,
+      itemBuilder: (_, index) {
+        final job = rows[index];
+        return KeyedSubtree(
+          key: ValueKey(job.id),
+          child: job.state.terminal
+              ? _tile(job)
+              : ListenableBuilder(
+                  listenable: app.transferProgress,
+                  builder: (_, _) => _tile(job),
+                ),
+        );
+      },
+    ),
+  ];
+
   Widget _tile(Job job) {
+    late final transferred = job.progress;
+    late final finished = job.completedFiles;
     final sending = app.sender.isRunning(job);
     final reconnecting = !sending && app.isReconnecting(job);
     final (label, color) = reconnecting
@@ -414,7 +476,7 @@ class _TransfersPageState extends State<TransfersPage> {
             const SizedBox(height: 10),
             if (!job.state.terminal) ...[
               LinearProgressIndicator(
-                value: job.total == 0 ? null : job.progress / job.total,
+                value: job.total == 0 ? null : transferred / job.total,
                 borderRadius: BorderRadius.circular(8),
                 minHeight: 6,
               ),
@@ -429,7 +491,7 @@ class _TransfersPageState extends State<TransfersPage> {
                 Text(
                   job.state.terminal && !job.state.isCancelled
                       ? readableSize(job.total)
-                      : '${readableSize(job.progress)} of ${readableSize(job.total)}',
+                      : '${readableSize(transferred)} of ${readableSize(job.total)}',
                   style: TextStyle(color: context.palette.muted),
                 ),
                 if (job.speed > 0)
@@ -440,19 +502,20 @@ class _TransfersPageState extends State<TransfersPage> {
                       fontWeight: FontWeight.w700,
                     ),
                   ),
-                if (job.eta case final eta?)
+                if ((job.transferring ? job.etaAtProgress(transferred) : null)
+                    case final eta?)
                   Text(
                     'About ${_formatEta(eta)} left',
                     style: TextStyle(color: context.palette.muted),
                   )
-                else if (job.transferring && job.remainingBytes > 0)
+                else if (job.transferring && transferred < job.total)
                   Text(
                     'Estimating time…',
                     style: TextStyle(color: context.palette.muted),
                   ),
                 if (!job.state.terminal && job.fileCount > 1)
                   Text(
-                    '${job.completedFiles} of ${job.fileCount} files complete',
+                    '$finished of ${job.fileCount} files complete',
                     style: TextStyle(color: context.palette.muted),
                   ),
                 if (job.encrypted)
@@ -556,7 +619,7 @@ class _TransfersPageState extends State<TransfersPage> {
                   if (job.incoming &&
                       (job.state == JobState.complete ||
                           job.state == JobState.cancelledKept ||
-                          (resumable && job.completedFiles > 0)))
+                          (resumable && finished > 0)))
                     Tooltip(
                       message: app.journal.destination(job).path,
                       waitDuration: const Duration(milliseconds: 400),
@@ -566,7 +629,7 @@ class _TransfersPageState extends State<TransfersPage> {
                           exporting == job.id
                               ? 'Exporting…'
                               : resumable
-                              ? 'Export ${job.completedFiles} completed'
+                              ? 'Export $finished completed'
                               : Platform.isAndroid
                               ? 'Export files'
                               : 'Show files',
@@ -615,7 +678,7 @@ class _TransfersPageState extends State<TransfersPage> {
   Future<void> details(Job job) => showDialog<void>(
     context: context,
     builder: (context) => ListenableBuilder(
-      listenable: app,
+      listenable: Listenable.merge([app, app.transferProgress]),
       builder: (context, _) => AlertDialog(
         title: Tooltip(
           message: job.title,

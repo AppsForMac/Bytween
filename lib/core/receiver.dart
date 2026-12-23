@@ -50,8 +50,16 @@ class ReceiveOffer {
   final Job job;
   final _decision = Completer<bool>();
   final _settled = Completer<void>();
+  bool _explicitlyDeclined = false;
+  bool get explicitlyDeclined => _explicitlyDeclined;
+  void expire() {
+    if (!_decision.isCompleted) _decision.complete(false);
+  }
+
   void decide(bool accepted) {
-    if (!_decision.isCompleted) _decision.complete(accepted);
+    if (_decision.isCompleted) return;
+    _explicitlyDeclined = !accepted;
+    _decision.complete(accepted);
   }
 
   /// Completes once the offer is accepted, declined or timed out.
@@ -85,6 +93,7 @@ class Receiver {
     required this.deviceName,
     required this.allowPlain,
     required this.onUpdate,
+    this.onProgress,
     required this.onOffer,
     bool Function(String)? diagnosticPeerAllowed,
   }) : jobs = {for (final job in jobs.where((j) => j.incoming)) job.id: job},
@@ -99,6 +108,7 @@ class Receiver {
   final String Function() deviceName;
   final bool Function() allowPlain;
   final void Function() onUpdate;
+  final void Function()? onProgress;
   final void Function(ReceiveOffer?) onOffer;
   bool acceptTransfers = true;
 
@@ -113,7 +123,7 @@ class Receiver {
   final _deadlines = <String, Timer>{};
   final _connected = <HttpServer>{};
   final _hashes = _HashPool();
-  late final _progress = UpdateThrottle(() => onUpdate());
+  late final _progress = UpdateThrottle(onProgress ?? onUpdate);
   int _inflight = 0;
   final _controlByHost = <String, int>{};
   int _controlRequests = 0;
@@ -191,7 +201,7 @@ class Receiver {
 
   Future<void> stop() async {
     for (final offer in _pending.values.toList()) {
-      offer.decide(false);
+      offer.expire();
     }
     _invite = null;
     _permits.clear();
@@ -432,7 +442,7 @@ class Receiver {
         throw const TransferException('Invalid cancellation choice');
       }
       if (identical(pending?.job, job)) {
-        pending!.decide(false);
+        pending!.expire();
         await pending._settled.future;
       }
       // A sender may stop the data, but only the recipient can discard
@@ -659,7 +669,10 @@ class Receiver {
     try {
       final accepted = await offer._decision.future.timeout(
         const Duration(seconds: 90),
-        onTimeout: () => false,
+        onTimeout: () {
+          offer.expire();
+          return false;
+        },
       );
       return await _recordOffer(
         job,
@@ -889,7 +902,11 @@ class Receiver {
                     }
                     job.state = JobState.receiving;
                     if (_active) _watch(job);
-                    onUpdate();
+                    if (onProgress == null) {
+                      onUpdate();
+                    } else {
+                      _progress();
+                    }
                   },
                   onError: (Object error) {
                     ackError = error;
@@ -1106,9 +1123,8 @@ class Receiver {
       durable = cursor;
       job.state = JobState.receiving;
       if (_active) _watch(job);
-      // A finished file is reported at once; progress within a file is
-      // throttled.
-      if (job.offsets[index] == job.entries[index].size) {
+      // Coalesce per-file completions on the progress channel.
+      if (onProgress == null && job.offsets[index] == job.entries[index].size) {
         onUpdate();
       } else {
         _progress();

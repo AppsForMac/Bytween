@@ -32,6 +32,9 @@ android {
         versionName = flutter.versionName
     }
 
+    // Compress native libraries for direct APK downloads. Android extracts them at install.
+    packaging { jniLibs { useLegacyPackaging = true } }
+
     signingConfigs {
         if (releaseStore != null && releasePassFile != null) {
             create("distribution") {

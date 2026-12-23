@@ -122,6 +122,7 @@ class Sender {
     this.selfName,
     this.identity,
     this.onUpdate, {
+    this.onProgress,
     this.parallelism,
     this.bundlePlain = true,
     this.openSource,
@@ -131,6 +132,7 @@ class Sender {
   final String Function() selfName;
   final Identity identity;
   final void Function() onUpdate;
+  final void Function()? onProgress;
   final int? parallelism;
   final bool bundlePlain;
   final Future<SourceLease> Function(String)? openSource;
@@ -138,7 +140,7 @@ class Sender {
 
   /// Byte progress is reported at most about ten times a second; state
   /// changes still call [onUpdate] directly.
-  late final _progress = UpdateThrottle(() => onUpdate());
+  late final _progress = UpdateThrottle(onProgress ?? onUpdate);
 
   Future<Job> create(
     Peer peer,
@@ -338,8 +340,8 @@ class Sender {
       final stopwatch = Stopwatch()..start();
       var lastJournal = 0;
       Future<void>? pendingJournal;
-      // A finished file is reported at once; progress within a file is
-      // throttled.
+      // A batch may complete thousands of files per second. Only the
+      // final job state needs an immediate full-screen update.
       Future<void> checkpointProgress({bool fileDone = false}) async {
         final now = stopwatch.elapsedMilliseconds;
         if (pendingJournal == null && now - lastJournal >= 1000) {
@@ -351,7 +353,7 @@ class Sender {
             pendingJournal = null;
           }
         }
-        if (fileDone) {
+        if (fileDone && onProgress == null) {
           onUpdate();
         } else {
           _progress();
@@ -394,6 +396,7 @@ class Sender {
         final Map<String, dynamic> result;
         try {
           if (workers &&
+              !(job.encrypted && source.path.startsWith('/proc/self/fd/')) &&
               (parallel ||
                   (job.entries[index].size >= compactParallelMinimum &&
                       !stream &&

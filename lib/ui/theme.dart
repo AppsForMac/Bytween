@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:material_ui/material_ui.dart';
 
 import 'glass.dart';
@@ -14,15 +15,25 @@ const teal = Color(0xff54e7ca);
 
 class AppPalette extends ThemeExtension<AppPalette> {
   AppPalette(this.choice, bool dark)
-    : ink = dark
+    : ink = choice == Collection.ember
+          ? (dark ? Colors.black : const Color(0xfff5f5f5))
+          : dark
           ? Color.lerp(Colors.black, choice.base, .47)!
           : Color.lerp(Colors.white, choice.jewel, .065)!,
-      panel = dark ? Color.lerp(choice.base, Colors.black, .14)! : Colors.white,
-      line = dark
+      panel = choice == Collection.ember && dark
+          ? const Color(0xff191919)
+          : dark
+          ? Color.lerp(choice.base, Colors.black, .14)!
+          : Colors.white,
+      line = choice == Collection.ember
+          ? (dark ? const Color(0xff404040) : const Color(0xffdedede))
+          : dark
           ? Color.lerp(choice.base, choice.dark, .25)!
           : Color.lerp(Colors.white, choice.light, .24)!,
       text = dark ? Color.lerp(Colors.white, choice.dark, .07)! : choice.base,
-      muted = dark
+      muted = choice == Collection.ember
+          ? (dark ? const Color(0xffb3b3b3) : const Color(0xff606060))
+          : dark
           ? Color.lerp(Colors.white, choice.base, .25)!
           : Color.lerp(choice.base, Colors.white, .18)!,
       accent = dark ? choice.dark : choice.light,
@@ -38,8 +49,8 @@ class AppPalette extends ThemeExtension<AppPalette> {
       other == null || t < .5 ? this : other;
 }
 
-final night = AppPalette(Collection.glacier, true);
-final day = AppPalette(Collection.glacier, false);
+final night = AppPalette(Collection.initial, true);
+final day = AppPalette(Collection.initial, false);
 
 Duration responseTime(BuildContext context, [int ms = 180]) =>
     MediaQuery.disableAnimationsOf(context)
@@ -52,12 +63,44 @@ extension PaletteContext on BuildContext {
       (Theme.of(this).brightness == Brightness.light ? day : night);
 }
 
+// Cache each palette in both brightness modes. ThemeData depends on the
+// platform as well, including the typography and page transitions.
+final _themes = <(Collection, Brightness, TargetPlatform), ThemeData>{};
+
 ThemeData bytweenTheme({
   Brightness brightness = Brightness.dark,
   Collection? collection,
+}) => _themes.putIfAbsent((
+  collection ?? Collection.initial,
+  brightness,
+  defaultTargetPlatform,
+), () => _buildTheme(brightness: brightness, collection: collection));
+
+// Animate only the foreground. The hit area and surrounding layout never
+// change as the pointer crosses a control or the press is released.
+Widget _pressFeedback(
+  BuildContext context,
+  Set<WidgetState> states,
+  Widget? child,
+) {
+  final down =
+      states.contains(WidgetState.pressed) &&
+      !states.contains(WidgetState.disabled);
+  if (MediaQuery.disableAnimationsOf(context)) return child!;
+  return AnimatedScale(
+    duration: Duration(milliseconds: down ? 65 : 115),
+    curve: Curves.easeOutCubic,
+    scale: down ? .975 : 1,
+    child: child,
+  );
+}
+
+ThemeData _buildTheme({
+  required Brightness brightness,
+  Collection? collection,
 }) {
   final c = AppPalette(
-    collection ?? Collection.glacier,
+    collection ?? Collection.initial,
     brightness == Brightness.dark,
   );
   final dark = brightness == Brightness.dark;
@@ -77,6 +120,9 @@ ThemeData bytweenTheme({
           brightness: brightness,
         ).copyWith(
           primary: c.accent,
+          tertiary: c.choice == Collection.ember
+              ? (dark ? const Color(0xffff9184) : const Color(0xffae2216))
+              : null,
           onPrimary: dark ? c.ink : Colors.white,
           surface: c.panel,
           onSurface: c.text,
@@ -98,9 +144,12 @@ ThemeData bytweenTheme({
         ),
     scaffoldBackgroundColor: c.ink,
   );
-  const shape = RoundedRectangleBorder(
-    borderRadius: BorderRadius.all(Radius.circular(14)),
-  );
+  final mono = c.choice == Collection.ember;
+  final shape = mono
+      ? const StadiumBorder()
+      : const RoundedRectangleBorder(
+          borderRadius: BorderRadius.all(Radius.circular(14)),
+        );
   final label = base.textTheme.labelLarge!.copyWith(
     fontSize: 14,
     fontWeight: FontWeight.w600,
@@ -160,7 +209,12 @@ ThemeData bytweenTheme({
         ),
       ),
     ),
-    listTileTheme: ListTileThemeData(iconColor: c.muted),
+    listTileTheme: ListTileThemeData(
+      iconColor: c.muted,
+      selectedColor: mono
+          ? (dark ? const Color(0xffff9184) : const Color(0xffae2216))
+          : null,
+    ),
     dialogTheme: DialogThemeData(
       backgroundColor: c.panel,
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(22)),
@@ -171,9 +225,12 @@ ThemeData bytweenTheme({
     ),
     filledButtonTheme: FilledButtonThemeData(
       style: FilledButton.styleFrom(
+        animationDuration: const Duration(milliseconds: 105),
+        foregroundBuilder: _pressFeedback,
         minimumSize: const Size(0, 42),
         backgroundBuilder: (context, states, child) {
-          if (states.contains(WidgetState.disabled) ||
+          if (mono ||
+              states.contains(WidgetState.disabled) ||
               MediaQuery.highContrastOf(context)) {
             return child!;
           }
@@ -202,6 +259,8 @@ ThemeData bytweenTheme({
     ),
     outlinedButtonTheme: OutlinedButtonThemeData(
       style: OutlinedButton.styleFrom(
+        animationDuration: const Duration(milliseconds: 105),
+        foregroundBuilder: _pressFeedback,
         foregroundColor: c.accent,
         backgroundColor: c.panel.withValues(alpha: dark ? .82 : .76),
         minimumSize: const Size(0, 42),
@@ -212,7 +271,12 @@ ThemeData bytweenTheme({
       ),
     ),
     textButtonTheme: TextButtonThemeData(
-      style: TextButton.styleFrom(iconSize: 17, shape: shape),
+      style: TextButton.styleFrom(
+        animationDuration: const Duration(milliseconds: 105),
+        foregroundBuilder: _pressFeedback,
+        iconSize: 17,
+        shape: shape,
+      ),
     ),
     inputDecorationTheme: InputDecorationTheme(
       filled: true,
@@ -246,6 +310,10 @@ class BrandMark extends StatelessWidget {
       'assets/brand/mark.png',
       width: size,
       height: size,
+      cacheWidth: (size * MediaQuery.devicePixelRatioOf(context)).ceil().clamp(
+        1,
+        1024,
+      ),
       filterQuality: FilterQuality.medium,
       excludeFromSemantics: true,
     ),

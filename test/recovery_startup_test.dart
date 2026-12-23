@@ -1,0 +1,173 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:bytween/app_state.dart';
+import 'package:bytween/core/identity.dart';
+import 'package:bytween/core/journal.dart';
+import 'package:bytween/core/models.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:flutter_test/flutter_test.dart';
+// The official path_provider test seam lets us isolate every app file.
+// ignore: depend_on_referenced_packages
+import 'package:path_provider_platform_interface/path_provider_platform_interface.dart';
+
+class _Paths extends PathProviderPlatform {
+  _Paths(this.dir);
+  final Directory dir;
+  @override
+  Future<String?> getApplicationSupportPath() async => dir.path;
+  @override
+  Future<String?> getApplicationCachePath() async => dir.path;
+}
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  final id = Identity.generate();
+  late Directory dir;
+  late Journal journal;
+  late File settings;
+  setUp(() async {
+    dir = await Directory.systemTemp.createTemp('bytween-restart-');
+    final old = PathProviderPlatform.instance;
+    PathProviderPlatform.instance = _Paths(dir);
+    addTearDown(() async {
+      PathProviderPlatform.instance = old;
+      await dir.delete(recursive: true);
+    });
+    FlutterSecureStorage.setMockInitialValues({
+      'bytween-identity-v1': jsonEncode({
+        'cert': id.certificate,
+        'key': id.privateKey,
+      }),
+    });
+    final root = Directory('${dir.path}/Bytween');
+    journal = Journal(root, Directory('${root.path}/Received'));
+    await journal.initialize();
+    settings = File('${root.path}/settings.json');
+  });
+
+  Future<AppState> load() async {
+    final app = await AppState.load();
+    addTearDown(app.dispose);
+    expect(app.identity.pin, id.pin);
+    return app;
+  }
+
+  test(
+    'truncated settings do not lock the user out or turn on Receive',
+    () async {
+      const truncated = '{"receive":false,"name":"Des';
+      await settings.writeAsString(truncated);
+      final app = await load();
+      expect(app.receiveWanted, isFalse);
+      expect(app.verified, isEmpty);
+      await app.updateSettings(deviceName: 'Recovered');
+      final next = await load();
+      expect(next.name, 'Recovered');
+      expect(next.receiveWanted, isFalse);
+      final backups = await journal.root
+          .list()
+          .where((e) => e.path.contains('settings.json.damaged-'))
+          .toList();
+      expect(await File(backups.single.path).readAsString(), truncated);
+    },
+  );
+  test(
+    'wrong settings types keep valid preferences and drop invalid trust',
+    () async {
+      await settings.writeAsString(
+        jsonEncode({
+          'name': 9,
+          'collection': {},
+          'appearance': 'dark',
+          'receive': false,
+          'verified': [12, 'not a device', 'a' * 64],
+        }),
+      );
+      final app = await load();
+      expect(app.appearance.value, 'dark');
+      expect(app.receiveWanted, isFalse);
+      expect(app.verified, {'a' * 64});
+    },
+  );
+  test(
+    'unreadable bytes in one history record preserve drafts and other jobs',
+    () async {
+      final draft = await Directory('${journal.imports.path}/${secret()}')
+          .create();
+      final job = Job(
+        id: secret(),
+        token: secret(),
+        peer: Peer('Sender', '127.0.0.1', 4567, 'b' * 64),
+        entries: [const Entry('one.txt', 4)],
+        encrypted: true,
+        incoming: true,
+        state: JobState.complete,
+        created: DateTime.now(),
+        offsets: [4],
+      );
+      await journal.write(job);
+      final damaged = File(
+        '${journal.root.path}/transfers/in-${secret()}.json',
+      );
+      await damaged.writeAsBytes([0xff, 0xfe]);
+      var cleaned = false;
+      final jobs = await journal.read(
+        cleanDrafts: true,
+        cleanDocuments: (_) async {
+          cleaned = true;
+        },
+      );
+      expect(jobs.single.id, job.id);
+      expect(await draft.exists(), isTrue);
+      expect(cleaned, isFalse);
+      expect(await damaged.readAsBytes(), [0xff, 0xfe]);
+    },
+  );
+
+  test(
+    'a fresh installation uses normal defaults and valid trust survives',
+    () async {
+      final fresh = await load();
+      expect(fresh.receiveWanted, isTrue);
+      final peer = Peer('Desktop', '127.0.0.1', 4567, 'a' * 64);
+      await fresh.trust(peer);
+      final next = await load();
+      expect(next.verified, contains(peer.pin));
+      expect(next.receiveWanted, isTrue);
+    },
+  );
+
+  test(
+    'invalid settings bytes and roots are backed up once with receive off',
+    () async {
+      for (final payload in [
+        [0xc3, 0x28],
+        utf8.encode('[]'),
+        utf8.encode('null'),
+      ]) {
+        await settings.writeAsBytes(payload);
+        final app = await load();
+        expect(app.receiveWanted, isFalse);
+        final persisted = await load();
+        expect(persisted.receiveWanted, isFalse);
+        expect(persisted.verified, isEmpty);
+      }
+      final files = await journal.root
+          .list()
+          .where((e) => e.path.contains('settings.json.damaged-'))
+          .toList();
+      expect(files, hasLength(3));
+    },
+  );
+
+  test('malformed receive choice stays off', () async {
+    await settings.writeAsString(
+      '{"receive":"false","verified":true,"name":"TV"}',
+    );
+    final app = await load();
+    expect(app.receiveWanted, isFalse);
+    expect(app.name, 'TV');
+    expect(app.verified, isEmpty);
+  });
+}
