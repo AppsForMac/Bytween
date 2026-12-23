@@ -26,11 +26,19 @@ for f in *.apk; do
   test "$(grep -c '/libflutter.so$' entries)" = "$(wc -w <<<"$abis")"
 done
 sudo chown "$USER" /dev/kvm
-image='system-images;android-36;android-tv;x86_64'
+if [[ "$DEVICE" == tv ]]; then
+  image='system-images;android-36;android-tv;x86_64'
+  profile=tv_720p
+  gpu=off
+else
+  image='system-images;android-33;google_apis;x86_64'
+  profile=pixel_4
+  gpu=swiftshader
+fi
 sdkmanager "$image" emulator > sdk.log
 export ANDROID_AVD_HOME="$RUNNER_TEMP/tv-images"
 mkdir -p "$ANDROID_AVD_HOME" "$HOME/.android"
-avdmanager create avd -n lab -k "$image" -d tv_720p <<< no
+avdmanager create avd -n lab -k "$image" -d "$profile" <<< no
 if [[ ! -s "$ANDROID_AVD_HOME/lab.ini" ]]; then
    export ANDROID_AVD_HOME="$(dirname "$(find "$HOME" -name lab.ini -print -quit)")"
 fi
@@ -38,17 +46,18 @@ if [[ ! -s "$HOME/.android/adbkey" ]]; then adb keygen "$HOME/.android/adbkey"; 
 export ADB_VENDOR_KEYS="$HOME/.android/adbkey"
 adb start-server
 pkg=io.github.appsformac.bytween
-for f in *1.0.0*.apk *1.0.1*and-TV.apk *1.0.1*x86_64.apk; do
-  echo "$f"
-emulator @lab -no-window -no-audio -no-boot-anim -gpu swiftshader -feature -Vulkan -no-snapshot -memory 3072 -cores 2 >emulator.log 2>&1 &
+emulator @lab -no-window -no-audio -no-boot-anim -gpu "$gpu" -feature -Vulkan -no-snapshot -memory 3072 -cores 2 >emulator.log 2>&1 &
 emu=$!
 trap 'tail -16 emulator.log; timeout 8 adb logcat -b crash -d | tail -40 || true; kill "$emu" || true' EXIT
 timeout 210 bash -c 'until [[ $(adb shell getprop sys.boot_completed 2>/dev/null | tr -d "\r") == 1 ]]; do sleep 3; done'
-adb shell pm list features | grep leanback
+if [[ "$DEVICE" == tv ]]; then adb shell pm list features | grep leanback; fi
 adb shell input keyevent 82
 adb shell settings put system screen_off_timeout 1800000
 sleep 8
 
+adb install *1.0.0*.apk | grep Success
+for f in *1.0.1*and-TV.apk *1.0.1*x86_64.apk; do
+  echo "$f"
   adb install -r "$f" | grep Success
   adb shell pm grant "$pkg" android.permission.POST_NOTIFICATIONS
   adb shell am start -W -n "$pkg/.MainActivity" | grep 'Status: ok'
@@ -61,8 +70,5 @@ sleep 8
   adb shell dumpsys activity activities | grep -i resumed | grep -F "$pkg"
   adb shell am force-stop "$pkg"
   adb shell sync
-  adb emu kill
-  wait "$emu" || true
-  trap - EXIT
-  sleep 5
+  sleep 2
 done
