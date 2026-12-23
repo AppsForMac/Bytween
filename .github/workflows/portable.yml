@@ -22,6 +22,31 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $dir = Join-Path $env:RUNNER_TEMP 'Test Portable'
           Expand-Archive -Path (Get-Item '*Portable.zip').FullName -DestinationPath $dir
+          Add-Type -AssemblyName System.Windows.Forms
+          Add-Type -AssemblyName System.Drawing
+          Add-Type @'
+          using System;
+          using System.Runtime.InteropServices;
+          public class Capture {
+            [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr hWnd, IntPtr hdc, uint flags);
+          }
+          '@
+          function Save-TestFrame($app, $step) {
+            $bmp = New-Object Drawing.Bitmap 1340,960
+            $g = [Drawing.Graphics]::FromImage($bmp)
+            $hdc = $g.GetHdc()
+            [Capture]::PrintWindow($app.MainWindowHandle,$hdc,2)
+            $g.ReleaseHdc($hdc)
+            $g.Dispose()
+            $bmp.Save("$pwd/frame-$step.png",[Drawing.Imaging.ImageFormat]::Png)
+            $bmp.Dispose()
+          }
+          function Enter-TestValue($value) {
+            foreach ($ch in $value.ToCharArray()) {
+              [Windows.Forms.SendKeys]::SendWait([string]$ch)
+              Start-Sleep -Milliseconds 75
+            }
+          }
           $ws = New-Object -ComObject WScript.Shell
           $pass = [guid]::NewGuid().ToString('N')
           function Open-Bytween([string]$folder,[bool]$first) {
@@ -36,16 +61,19 @@ jobs:
               Start-Sleep 3
               if (!$ws.AppActivate($app.Id)) { throw 'Cannot focus the test window' }
               Start-Sleep 1
-              $ws.SendKeys($pass)
+              Enter-TestValue $pass
               if ($first) {
                 Start-Sleep 1
-                $ws.SendKeys('{TAB}')
+                [Windows.Forms.SendKeys]::SendWait('{TAB}')
                 Start-Sleep 1
-                $ws.SendKeys($pass)
+                Enter-TestValue $pass
               }
               Start-Sleep 1
-              $ws.SendKeys('{ENTER}')
-              for ($i=0; $i -lt 50; $i++) {
+              Save-TestFrame $app "filled-$first"
+              [Windows.Forms.SendKeys]::SendWait('{ENTER}')
+              Start-Sleep 5
+              Save-TestFrame $app "submitted-$first" 
+              for ($i=0; $i -lt 16; $i++) {
                 Start-Sleep 1
                 if ($app.HasExited) { throw 'Process exited' }
                 if (Test-Path "$folder/BytweenData/Received") { break }
@@ -67,3 +95,10 @@ jobs:
           Rename-Item "$newDir/BytweenData/Received" 'Backup'
           Open-Bytween $newDir $false
           if ((Get-FileHash "$newDir/BytweenData/device.bin").Hash -ne $original) { throw 'Device key changed' }
+
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: test-frames
+          path: frame-*.png
+          retention-days: 1
