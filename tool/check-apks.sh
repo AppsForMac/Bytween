@@ -37,6 +37,9 @@ fi
 if [[ ! -s "$HOME/.android/adbkey" ]]; then adb keygen "$HOME/.android/adbkey"; fi
 export ADB_VENDOR_KEYS="$HOME/.android/adbkey"
 adb start-server
+pkg=io.github.appsformac.bytween
+for f in *1.0.0*.apk *1.0.1*and-TV.apk *1.0.1*x86_64.apk; do
+  echo "$f"
 emulator @lab -no-window -no-audio -no-boot-anim -gpu swiftshader -feature -Vulkan -no-snapshot -memory 3072 -cores 2 >emulator.log 2>&1 &
 emu=$!
 trap 'tail -16 emulator.log; timeout 8 adb logcat -b crash -d | tail -40 || true; kill "$emu" || true' EXIT
@@ -45,9 +48,7 @@ adb shell pm list features | grep leanback
 adb shell input keyevent 82
 adb shell settings put system screen_off_timeout 1800000
 sleep 8
-pkg=io.github.appsformac.bytween
-for f in *1.0.0*.apk *1.0.1*and-TV.apk *1.0.1*x86_64.apk; do
-  echo "$f"
+
   adb install -r "$f" | grep Success
   adb shell pm grant "$pkg" android.permission.POST_NOTIFICATIONS
   adb shell am start -W -n "$pkg/.MainActivity" | grep 'Status: ok'
@@ -59,5 +60,9 @@ for f in *1.0.0*.apk *1.0.1*and-TV.apk *1.0.1*x86_64.apk; do
   adb shell pidof "$pkg"
   adb shell dumpsys activity activities | grep -i resumed | grep -F "$pkg"
   adb shell am force-stop "$pkg"
-  sleep 4
+  adb shell sync
+  adb emu kill
+  wait "$emu" || true
+  trap - EXIT
+  sleep 5
 done
