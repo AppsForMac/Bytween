@@ -13,13 +13,18 @@ bt=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
 "$bt/apksigner" verify --print-certs share.apk | grep 'certificate SHA-256 digest: c9009d01ebf9f5d0302bc71b2fe9aa9a47a432bba17308a3111b75d7b2149025'
 wait "$sdk"
 avdmanager create avd -n phone -k "$image" -d pixel_3 <<< no >/tmp/avd.log
+mkdir -p "$HOME/.android"
+if [[ ! -s "$HOME/.android/adbkey" ]]; then adb keygen "$HOME/.android/adbkey"; fi
+export ADB_VENDOR_KEYS="$HOME/.android/adbkey"
 adb start-server
-nohup "$ANDROID_HOME/emulator/emulator" -avd phone -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -cores 2 -memory 3072 -partition-size 4096 -netdelay none -netspeed full >/tmp/emu.log 2>&1 </dev/null &
-for i in {1..90}; do
+nohup "$ANDROID_HOME/emulator/emulator" -avd phone -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader -cores 2 -memory 3072 -partition-size 4096 -netdelay none -netspeed full >/tmp/emu.log 2>&1 </dev/null &
+emu=$!
+for i in {1..55}; do
+  kill -0 "$emu" || { tail -30 /tmp/emu.log | grep -vi key; exit 1; }
   if [[ "$(timeout 5 adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" == 1 ]]; then break; fi
   sleep 2
 done
-adb shell getprop ro.product.cpu.abilist || { tail -40 /tmp/emu.log; exit 1; }
+adb shell getprop ro.product.cpu.abilist || { tail -40 /tmp/emu.log | grep -vi key; exit 1; }
 adb shell input keyevent 82
 adb shell svc wifi enable
 adb shell df -h /sdcard

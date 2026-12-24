@@ -5,7 +5,18 @@ on:
 permissions:
   contents: read
 jobs:
+  probe:
+    if: contains(github.event.head_commit.message, '[probe]')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: bash tool/phone_pc/setup.sh
+      - run: python3 -u tool/phone_pc/smoke.py
   transfer:
+    if: "!contains(github.event.head_commit.message, '[probe]')"
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
@@ -41,5 +52,15 @@ jobs:
           key: ${{ steps.lab.outputs.cache-primary-key }}
       - name: Verify ShareMe and boot an isolated emulator
         run: bash tool/phone_pc/setup.sh
-      - name: Check ShareMe PC mode
-        run: python3 tool/phone_pc/share.py
+      - name: Measure and verify all transfers
+        run: python3 -u tool/phone_pc/measure.py
+      - if: failure()
+        run: timeout 10 adb logcat -d -s flutter AndroidRuntime | tail -40 || true
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: phone-pc-results
+          retention-days: 2
+          path: |
+            samples.jsonl
+            fixtures.json
