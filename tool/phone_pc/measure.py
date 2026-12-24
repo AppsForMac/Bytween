@@ -42,6 +42,11 @@ def fixtures():
 
 class Active(ftplib.FTP):
     # Emulator alias for the host loopback, same outbound route as Bytween.
+    def makepasv(self):
+        _, port = super().makepasv()
+        adb("forward", "tcp:48903", f"tcp:{port}")
+        return "127.0.0.1", 48903
+
     def makeport(self):
         s = socket.create_server(("127.0.0.1", 0))
         s.settimeout(15)
@@ -49,11 +54,14 @@ class Active(ftplib.FTP):
         return s
 
 
+passive = False
+
+
 def connect():
     f = Active(timeout=30)
     print(f.connect("127.0.0.1", 48901))
     print(f.login())
-    f.set_pasv(False)
+    f.set_pasv(passive)
     f.voidcmd("TYPE I")
     f.cwd("Download")
     return f
@@ -80,7 +88,21 @@ def send(mode, name):
 
 def measure(mode, name, rep, f=None):
     assert not list(output.iterdir())
-    r = fetch(f, name) if f else send(mode, name)
+    global passive
+    if f and rep == 0:
+        try:
+            r = fetch(f, name)
+        except ftplib.all_errors as error:
+            print("Active transfer unavailable", error)
+            f.close()
+            passive = True
+            with connect() as alt:
+                r = fetch(alt, name)
+    else:
+        r = fetch(f, name) if f else send(mode, name)
+    if f:
+        r["ftp_mode"] = "passive-adb" if passive else "active"
+
     t = now()
     files = sorted(p for p in output.rglob("*") if p.is_file())
     for p in files:
@@ -124,7 +146,7 @@ def main():
     assert server.stdout.readline().strip() == "Ready"
     for rep in range(6):
         modes = (
-            ["shareme", "tls", "plain"] if rep % 2 == 0 else ["plain", "tls", "shareme"]
+            ["shareme", "tls", "plain"] if rep % 2 == 1 else ["plain", "tls", "shareme"]
         )
         for mode in modes:
             f = None
@@ -159,7 +181,7 @@ def main():
             order = ["medium", "large", "batch"]
             for name in ["warm"] if rep == 0 else order[rep % 3 :] + order[: rep % 3]:
                 measure(mode, name, rep, f)
-            if f:
+            if f and f.sock:
                 f.quit()
     server.terminate()
     rows = [json.loads(x) for x in evidence.read_text().splitlines()]

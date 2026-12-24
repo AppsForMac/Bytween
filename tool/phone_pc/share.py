@@ -3,7 +3,7 @@ import re, subprocess, time, xml.etree.ElementTree as ET
 
 def adb(*args):
     return subprocess.check_output(
-        ["adb", *map(str, args)], timeout=30, text=True
+        ["adb", *map(str, args)], timeout=90, text=True
     ).strip()
 
 
@@ -30,12 +30,25 @@ def tap(n):
 
 
 def start():
+    selected = False
     for _ in range(7):
         nodes = screen()
         for n in nodes:
             m = re.search(r"ftp://[0-9.]+:(\d+)", n.get("text"), re.I)
             if m:
                 return int(m[1])
+        choices = {
+            n.get("resource-id").split("/")[-1]: n
+            for n in nodes
+            if n.get("package") == "com.xiaomi.midrop"
+        }
+        if "anonymous_item" in choices and not selected:
+            tap(choices["anonymous_item"])
+            selected = True
+            continue
+        if "positive_btn" in choices and selected:
+            tap(choices["positive_btn"])
+            continue
         for t in ["start", "sign in anonymously", "anonymous login", "anonymous", "ok"]:
             match = next(
                 (

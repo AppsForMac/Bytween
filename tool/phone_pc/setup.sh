@@ -36,7 +36,7 @@ adb shell getprop ro.product.cpu.abilist || { tail -40 /tmp/emu.log | grep -vi k
 adb shell input keyevent 82
 adb shell svc wifi enable
 adb shell df -h /data
-for i in {1..30}; do adb shell test -d /sdcard/Download && break; sleep 1; done
+for i in {1..30}; do adb shell test -d /storage/emulated/0 && break; sleep 1; done
 adb shell mkdir -p /sdcard/Download
 adb install -g share.apk
 adb shell appops set com.xiaomi.midrop MANAGE_EXTERNAL_STORAGE allow
