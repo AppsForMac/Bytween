@@ -12,6 +12,33 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - uses: actions/cache/restore@v4
+        id: lab
+        with:
+          path: build/lab
+          key: phone-pc-v1-${{ hashFiles('lib/**','native/lanes/**','tool/phone_pc/*.dart','tool/phone_pc/build.sh','tool/build-lanes.sh','android/**','pubspec*') }}
+      - uses: actions/setup-java@v4
+        if: steps.lab.outputs.cache-hit != 'true'
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: subosito/flutter-action@v2
+        if: steps.lab.outputs.cache-hit != 'true'
+        with:
+          flutter-version: '3.50.1'
+      - uses: actions/setup-go@v5
+        if: steps.lab.outputs.cache-hit != 'true'
+        with:
+          go-version: '1.27.5'
+          cache: false
+      - name: Compile unchanged Bytween transfer core for phone and PC
+        if: steps.lab.outputs.cache-hit != 'true'
+        run: bash tool/phone_pc/build.sh
+      - uses: actions/cache/save@v4
+        if: steps.lab.outputs.cache-hit != 'true'
+        with:
+          path: build/lab
+          key: ${{ steps.lab.outputs.cache-primary-key }}
       - name: Verify ShareMe and boot an isolated emulator
         run: bash tool/phone_pc/setup.sh
       - name: Check ShareMe PC mode
