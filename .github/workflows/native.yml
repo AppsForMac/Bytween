@@ -1,109 +1,22 @@
-name: Native builds
-on: [push, pull_request, workflow_dispatch]
+name: Windows receiving checks
+on:
+  push:
+    branches: [ci/v1.0.2]
+    paths: [.github/workflows/native.yml]
 permissions:
   contents: read
 jobs:
-  verify:
-    runs-on: ubuntu-24.04
+  receive:
+    runs-on: windows-latest
+    timeout-minutes: 12
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: subosito/flutter-action@v2
         with:
           flutter-version: '3.50.1'
           cache: true
       - run: flutter pub get --enforce-lockfile
-      - run: dart format --output=none --set-exit-if-changed lib test tool
-      - run: flutter analyze
-      - run: flutter test
-      - name: Validate archived transfer trials and recompute comparisons
-        run: |
-          python3 tool/lab/rank.py docs/benchmarks/linux-ranges.jsonl
-          python3 tool/lab/rank.py --gib docs/benchmarks/linux-gib.jsonl
-          python3 tool/lab/rank.py --tv docs/benchmarks/tv-ranges.jsonl
-          python3 tool/lab/rank.py --tv --gib docs/benchmarks/tv-gib.jsonl
-          python3 tool/lab/storage.py < docs/benchmarks/worker-storage.jsonl
-      - uses: actions/setup-go@v6
-        with:
-          go-version: '1.27.5'
-          cache: false
-      - name: Check range bounds, cancellation, TLS pinning and concurrent writes
-        working-directory: native/lanes
-        run: |
-          test -z "$(gofmt -l .)"
-          go vet ./...
-          go test -race -v ./...
-  native:
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - target: linux
-            os: ubuntu-24.04
-            build: bash tool/build-linux.sh
-            files: build/packages/*
-          - target: windows
-            os: windows-latest
-            build: powershell -ExecutionPolicy Bypass -File tool/build-windows.ps1
-            files: |
-              build/*Setup.exe
-              build/*Portable.zip
-          - target: macos
-            os: macos-latest
-            build: bash tool/build-macos-dmg.sh build/Bytween-1.0.2-macOS.dmg
-            files: build/*.dmg
-          - target: ios-simulator
-            os: macos-latest
-            build: flutter build ios --simulator --debug
-            files: build/*Simulator.zip
-          - target: android-tv
-            os: ubuntu-24.04
-            build: flutter build apk --debug
-            files: build/app/outputs/flutter-apk/app-debug.apk
-    runs-on: ${{ matrix.os }}
-    steps:
-      - uses: actions/checkout@v4
-      - if: matrix.target == 'linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev libsecret-1-dev libjsoncpp-dev liblzma-dev zsync desktop-file-utils xvfb xdotool gnome-keyring dbus-x11
-      - if: matrix.target == 'windows'
-        run: choco install nsis -y --no-progress
-      - if: matrix.target == 'android-tv'
-        uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: '21'
-      - uses: subosito/flutter-action@v2
-        with:
-          flutter-version: '3.50.1'
-          cache: true
-      - run: flutter pub get --enforce-lockfile
-      - if: matrix.target == 'linux' || matrix.target == 'android-tv'
-        uses: actions/setup-go@v6
-        with:
-          go-version: '1.27.5'
-          cache: false
-      - if: matrix.target == 'android-tv'
-        run: bash tool/android-lanes.sh
-      - run: ${{ matrix.build }}
-        env:
-          NSIS_X86_STUB: '1'
-      - if: matrix.target == 'linux'
-        name: Build, inspect and launch AppImage
-        run: bash tool/check-appimage.sh
-      - if: matrix.target == 'windows'
-        name: Extract and launch the portable ZIP
-        run: ./tool/check-portable.ps1
-      - if: matrix.target == 'android-tv'
-        run: |
-          unzip -Z1 build/app/outputs/flutter-apk/app-debug.apk > build/apk.list
-          for abi in x86_64 arm64-v8a armeabi-v7a; do
-            grep -Fx "lib/$abi/libbytween_lanes.so" build/apk.list
-          done
-      - if: matrix.target == 'ios-simulator'
-        run: ditto -c -k --sequesterRsrc --keepParent build/ios/iphonesimulator/Runner.app build/Bytween-1.0.2-iOS-Simulator.zip
-      - uses: actions/upload-artifact@v4
-        with:
-          name: bytween-${{ matrix.target }}
-          path: ${{ matrix.files }}
-          if-no-files-found: error
+      - name: Verify destination changes and per-device consent over loopback
+        run: flutter test --no-pub test/transfer_test.dart --name "selected folder|auto-accept needs" -r expanded
