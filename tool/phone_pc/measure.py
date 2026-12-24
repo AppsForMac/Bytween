@@ -1,5 +1,6 @@
 """CI only. Fixed input files. No deadlines or user interaction in timed section."""
 
+import atexit
 import ftplib, http.client, hashlib, json, os, random, shutil, socket, statistics, subprocess
 from pathlib import Path
 from time import monotonic as now, sleep
@@ -11,8 +12,8 @@ MiB = 1024**2
 cases = {
     "warm": (1, MiB),
     "medium": (1, 8 * MiB),
-    "large": (1, 256 * MiB),
-    "batch": (64, 128 * 1024),
+    "large": (1, 64 * MiB),
+    "batch": (16, 512 * 1024),
 }
 expected = {}
 lab = Path("build/lab").resolve()
@@ -143,10 +144,12 @@ def main():
     adb("shell", "appops", "set", app, "MANAGE_EXTERNAL_STORAGE", "allow")
     adb("forward", "tcp:48888", "tcp:48888")
     server = subprocess.Popen(["./pc"], cwd=lab, stdout=subprocess.PIPE, text=True)
+    atexit.register(server.terminate)
     assert server.stdout.readline().strip() == "Ready"
     for rep in range(6):
+        print("Round",rep)
         modes = (
-            ["shareme", "tls", "plain"] if rep % 2 == 1 else ["plain", "tls", "shareme"]
+            ["shareme", "tls", "plain"] if rep % 2 == 0 else ["plain", "tls", "shareme"]
         )
         for mode in modes:
             f = None

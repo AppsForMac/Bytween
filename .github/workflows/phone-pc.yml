@@ -53,7 +53,7 @@ jobs:
       - name: Verify ShareMe and boot an isolated emulator
         run: bash tool/phone_pc/setup.sh
       - name: Measure and verify all transfers
-        run: python3 -u tool/phone_pc/measure.py
+        run: timeout -k 10 420 python3 -u tool/phone_pc/measure.py
       - if: failure()
         run: timeout 10 adb logcat -d -s flutter AndroidRuntime | tail -40 || true
       - if: always()

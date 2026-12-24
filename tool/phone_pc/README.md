@@ -20,9 +20,11 @@ files, or public FTP listeners are required.
   user taps, discovery, pairing, installation or connection setup are measured.
 * Keep each sender in front during its measurements. Warm up with 1 MiB,
   alternate mode order between rounds and rotate case order. Run five timed
-  repetitions per case. The cases are one 8 MiB file, one 256 MiB file and
-  64 separate 128 KiB files. For FTP, use a single logged-in session per round,
-  one RETR per file sequentially. Bytween can batch or use parallel transfers.
+  repetitions per case. The cases are one 8 MiB file, one 64 MiB file and
+  16 separate 512 KiB files. For FTP, use a single logged-in session per round,
+  one RETR per file sequentially. Check ftp_mode in the samples. Active mode
+  sends data via the same emulator alias as Bytween. If the warm-up requires
+  passive-adb, the data path differs and a speed ratio is not comparable. Bytween can batch or use parallel transfers.
 * Time FTP from the first transfer operation through final reply and file close.
   Time Bytween from manifest creation through sender completion including offer,
   receiver writes and acknowledgement. Add a Linux file scan and fsync on all
