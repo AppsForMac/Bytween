@@ -1,0 +1,31 @@
+name: Live AppImage update
+on:
+  push:
+    branches: [ci/v1.0.2]
+    paths: [.github/workflows/update.yml]
+permissions:
+  contents: read
+jobs:
+  delta:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    steps:
+      - name: Check the live update channel and reconstruct the release from a partial copy
+        run: |
+          set -euo pipefail
+          name=Bytween-1.0.2-Linux-x86_64.AppImage
+          base=https://github.com/AppsForMac/Bytween/releases/latest/download
+          curl -fsSL --retry 3 -O "$base/$name"
+          curl -fsSL --retry 3 -O "$base/SHA256SUMS.txt"
+          grep -F "  $name" SHA256SUMS.txt | grep -v zsync | sha256sum -c -
+          curl -fsSL --retry 3 -o updater https://github.com/AppImageCommunity/AppImageUpdate/releases/download/continuous/appimageupdatetool-x86_64.AppImage
+          echo '8d17a50e2f7502edacab48216d1b491de3669935858591ea0026cc2db375967c  updater' | sha256sum -c -
+          chmod +x updater "$name"
+          ./updater --appimage-extract >/dev/null
+          ./squashfs-root/AppRun --check-for-update "$name"
+          mkdir trial
+          head -c -1048576 "$name" > "trial/$name"
+          cd trial
+          chmod +x "$name"
+          ../squashfs-root/AppRun --overwrite "$name"
+          cmp "$name" "../$name"
