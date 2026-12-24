@@ -12,7 +12,15 @@ echo '0bddb051cfa74a4b06bd9a6973425037122f8a53d40c93c86b671fd43f4fa909  share.ap
 bt=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
 "$bt/apksigner" verify --print-certs share.apk | grep 'certificate SHA-256 digest: c9009d01ebf9f5d0302bc71b2fe9aa9a47a432bba17308a3111b75d7b2149025'
 wait "$sdk"
+export ANDROID_AVD_HOME="$RUNNER_TEMP/avd"
+mkdir -p "$ANDROID_AVD_HOME"
 avdmanager create avd -n phone -k "$image" -d pixel_3 <<< no >/tmp/avd.log
+if [[ ! -s "$ANDROID_AVD_HOME/phone.ini" ]]; then
+  ini=$(find "$HOME" -name phone.ini -print -quit)
+  test -s "$ini"
+  export ANDROID_AVD_HOME="$(dirname "$ini")"
+fi
+"$ANDROID_HOME/emulator/emulator" -list-avds | grep -x phone
 mkdir -p "$HOME/.android"
 if [[ ! -s "$HOME/.android/adbkey" ]]; then adb keygen "$HOME/.android/adbkey"; fi
 export ADB_VENDOR_KEYS="$HOME/.android/adbkey"
