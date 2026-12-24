@@ -23,6 +23,17 @@ import java.util.UUID
 import java.util.concurrent.Executors
 
 class MainActivity : FlutterActivity() {
+    // Select the renderer before the first Flutter engine starts. See flutter/flutter#157113.
+    override fun getFlutterEngineFlags(): List<String> {
+        val flags = super.getFlutterEngineFlags()
+        if (!Build.MANUFACTURER.equals("NVIDIA", ignoreCase = true) ||
+            !Build.MODEL.startsWith("SHIELD", ignoreCase = true) ||
+            !PlatformChannel.isTv(this)
+        ) return flags
+
+        return flags.filterNot { it.startsWith("--enable-impeller=") } + "--enable-impeller=false"
+    }
+
     private data class Selection(
         val method: String,
         val directory: File,
@@ -152,7 +163,35 @@ class MainActivity : FlutterActivity() {
                     documentAction(result) { exportTv(source) }
                     return@setMethodCallHandler
                 }
-                if (method !in setOf("importFiles", "importFolder", "exportFolder")) {
+                if (method == "saveReceived") {
+                    val source = File(requireNotNull(call.argument<String>("source")))
+                    val target = requireNotNull(call.argument<String>("uri"))
+                    documentAction(result) {
+                        if (target == "downloads") {
+                            check(Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q)
+                            exportTv(source)
+                        } else {
+                            exportFolder(Uri.parse(target), source)
+                            source.name
+                        }
+                    }
+                    return@setMethodCallHandler
+                }
+                if (method == "releaseSaveFolder") {
+                    val tree = Uri.parse(requireNotNull(call.argument<String>("uri")))
+                    val documents = File(requireNotNull(call.argument<String>("documents")))
+                    documentAction(result) {
+                        contentResolver.releasePersistableUriPermission(tree, Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+                        releaseTree(documents, tree)
+                        null
+                    }
+                    return@setMethodCallHandler
+                }
+                if (method == "supportsDownloads") {
+                    result.success(Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q)
+                    return@setMethodCallHandler
+                }
+                if (method !in setOf("importFiles", "importFolder", "exportFolder", "chooseSaveFolder")) {
                     result.notImplemented()
                     return@setMethodCallHandler
                 }
@@ -174,6 +213,8 @@ class MainActivity : FlutterActivity() {
                     }
                 } else {
                     Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).apply {
+                        if (method == "chooseSaveFolder") addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION or
+                            Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
                         if (method == "importFolder") addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
                     }
                 }
@@ -200,12 +241,30 @@ class MainActivity : FlutterActivity() {
         val selection = pending ?: return
         if (resultCode != Activity.RESULT_OK || data == null) {
             pending = null
-            selection.result.success(if (selection.method == "exportFolder") false else emptyList<String>())
+            selection.result.success(when (selection.method) {
+                "chooseSaveFolder" -> null
+                "exportFolder" -> false
+                else -> emptyList<String>()
+            })
             return
         }
         files.execute {
             try {
                 val result = when (selection.method) {
+                    "chooseSaveFolder" -> {
+                        val tree = requireNotNull(data.data)
+                        val doc = DocumentsContract.buildDocumentUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree))
+                        val label = contentResolver.query(doc, arrayOf(Document.COLUMN_DISPLAY_NAME,
+                            Document.COLUMN_FLAGS), null, null, null)?.use {
+                            check(it.moveToFirst() && (it.getInt(1) and Document.FLAG_DIR_SUPPORTS_CREATE) != 0) {
+                                "Choose a writable folder."
+                            }
+                            it.getString(0)
+                        } ?: error("Cannot read this folder.")
+                        contentResolver.takePersistableUriPermission(tree,
+                            Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+                        mapOf("uri" to tree.toString(), "label" to label)
+                    }
                     "importFiles" -> importFiles(selectedUris(data), selection.directory, selection.documents)
                     "importFolder" -> importFolder(requireNotNull(data.data), selection.directory, documents = selection.documents)
                     else -> exportFolder(requireNotNull(data.data), selection.directory)
@@ -276,6 +335,10 @@ class MainActivity : FlutterActivity() {
     // Only direct file markers and .tree-grant represent persisted grants.
     // Nested document URIs share that single grant. Never revoke one still
     // referenced by a different draft or resumable job.
+    private fun retainedForSaving(uri: Uri) = contentResolver.persistedUriPermissions.any {
+        it.uri == uri && it.isWritePermission
+    }
+
     private fun cleanDocuments(root: File, keep: Set<String>) {
         val id = Regex("[a-zA-Z0-9_-]{32}")
         val candidates = mutableSetOf<String>()
@@ -292,7 +355,9 @@ class MainActivity : FlutterActivity() {
             }
         }
         for (value in candidates) runCatching {
-            contentResolver.releasePersistableUriPermission(Uri.parse(value), Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            if (!retainedForSaving(Uri.parse(value))) {
+                contentResolver.releasePersistableUriPermission(Uri.parse(value), Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
         }
     }
 
@@ -405,6 +470,7 @@ class MainActivity : FlutterActivity() {
     }
 
     private fun releaseTree(root: File, tree: Uri) {
+        if (retainedForSaving(tree)) return
         val groups = root.listFiles() ?: return
         if (groups.any { File(it, ".tree-grant").let { grant -> grant.isFile && grant.readText() == tree.toString() } }) return
         runCatching { contentResolver.releasePersistableUriPermission(tree, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
@@ -508,8 +574,8 @@ class MainActivity : FlutterActivity() {
         return candidate
     }
 
-    // Many TVs ship without a document picker. Publish only after an explicit
-    // export, and keep the verified original if the public copy fails.
+    // TVs may lack a document picker. Keep the inbox original even when
+    // an explicit export or an opted-in Downloads copy fails.
     private fun exportTv(source: File): String {
         val batch = "Bytween/" + UUID.randomUUID().toString().take(12)
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {

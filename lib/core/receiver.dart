@@ -95,6 +95,7 @@ class Receiver {
     required this.onUpdate,
     this.onProgress,
     required this.onOffer,
+    this.prepareCopy,
     bool Function(String)? diagnosticPeerAllowed,
   }) : jobs = {for (final job in jobs.where((j) => j.incoming)) job.id: job},
        _diagnostics = PeerDiagnosticsServer(
@@ -110,6 +111,8 @@ class Receiver {
   final void Function() onUpdate;
   final void Function()? onProgress;
   final void Function(ReceiveOffer?) onOffer;
+  // A public Android copy must never block or fail the network acknowledgement.
+  final Future<void> Function()? Function(Job)? prepareCopy;
   bool acceptTransfers = true;
 
   /// Called when an accepted offer used this device's own QR invite, so the
@@ -696,6 +699,7 @@ class Receiver {
   }) async {
     job.state = accepted ? JobState.receiving : JobState.declined;
     if (accepted) {
+      await journal.selectDestination(job);
       await _stage(job);
       if (invite != null && _invite?.token == invite) {
         _invite = null;
@@ -720,10 +724,16 @@ class Receiver {
 
   Future<void> _stage(Job job) async {
     final folder = journal.partial(job);
-    if (await folder.exists()) {
-      await folder.delete(recursive: true);
+    if (job.localBatch != null) {
+      if (await FileSystemEntity.type(folder.path, followLinks: false) !=
+          FileSystemEntityType.notFound) {
+        throw const TransferException('Save folder already exists.', 409);
+      }
+      await folder.create();
+    } else {
+      if (await folder.exists()) await folder.delete(recursive: true);
+      await folder.create(recursive: true);
     }
-    await folder.create(recursive: true);
     try {
       for (final entry in job.entries) {
         final path = safePath(folder.path, entry.path);
@@ -1269,7 +1279,9 @@ class Receiver {
     job.resetTransferMetrics();
     _plainSessions.remove(job.id);
     _deadlines.remove(job.id)?.cancel();
+    final copy = prepareCopy?.call(job);
     await journal.write(job);
+    if (copy != null) unawaited(copy());
     await journal.clearCheckpoints(job);
     onUpdate();
     return _status(job);

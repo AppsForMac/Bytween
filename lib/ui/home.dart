@@ -1977,8 +1977,42 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     ],
   );
 
+  Future<void> _chooseFolder() async {
+    if (!Platform.isAndroid) {
+      final path = await getDirectoryPath();
+      if (path != null) await app.setSaveFolder(path);
+      return;
+    }
+    try {
+      final selection = await platformFiles.invokeMapMethod<String, String>(
+        'chooseSaveFolder',
+        app.journal.received.path,
+      );
+      if (selection != null) {
+        await app.setAndroidFolder(selection['uri']!, selection['label']!);
+      }
+    } on PlatformException catch (error) {
+      throw TransferException(
+        error.code == 'picker'
+            ? 'No system folder picker on this device. Use Downloads if available.'
+            : 'Choose a writable subfolder and allow access.',
+      );
+    }
+  }
+
+  Future<void> _downloads() async {
+    if (await platformFiles.invokeMethod<bool>('supportsDownloads') != true) {
+      throw const TransferException(
+        'Choose a folder instead on Android 9 or earlier.',
+      );
+    }
+    await app.setAndroidFolder('downloads', 'Downloads/Bytween');
+  }
+
   Widget _receiveSettings() {
-    final folder = app.journal.received.path;
+    final folder = Platform.isAndroid
+        ? app.androidLabel ?? 'Bytween inbox'
+        : app.journal.saveFolder.path;
     final desktop = Platform.isMacOS || Platform.isWindows || Platform.isLinux;
     return Surface(
       child: Column(
@@ -2037,7 +2071,13 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
                     tooltip: 'Open folder',
                     icon: const Icon(Icons.open_in_new),
                     onPressed: () => action(() async {
-                      await app.journal.received.create(recursive: true);
+                      if (app.journal.selectedFolder == null) {
+                        await app.journal.received.create(recursive: true);
+                      } else if (!await app.journal.saveFolder.exists()) {
+                        throw const TransferException(
+                          'Save folder unavailable. Choose another folder.',
+                        );
+                      }
                       await Process.start(
                         Platform.isWindows
                             ? 'explorer.exe'
@@ -2049,6 +2089,8 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
                       );
                     }),
                   )
+                : Platform.isAndroid
+                ? null
                 : IconButton(
                     tooltip: 'Copy location',
                     icon: const Icon(Icons.copy_outlined),
@@ -2056,6 +2098,67 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
                         Clipboard.setData(ClipboardData(text: folder)),
                   ),
           ),
+          if (Platform.isWindows || Platform.isLinux || Platform.isAndroid) ...[
+            Text(
+              Platform.isAndroid
+                  ? 'Completed transfers stay in the inbox. Choose a folder to save an additional copy automatically. This uses extra space.'
+                  : 'New transfers use this folder. Existing files and paused transfers stay where they are.',
+            ),
+            const SizedBox(height: 10),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                OutlinedButton.icon(
+                  icon: const Icon(Icons.folder_open_outlined),
+                  onPressed: () => action(_chooseFolder),
+                  label: const Text('Choose folder'),
+                ),
+                if (Platform.isAndroid)
+                  OutlinedButton(
+                    onPressed: () => action(_downloads),
+                    child: const Text('Use Downloads'),
+                  ),
+                if (app.hasCustomFolder)
+                  TextButton(
+                    onPressed: () => action(
+                      () => Platform.isAndroid
+                          ? app.setAndroidFolder(null, null)
+                          : app.setSaveFolder(null),
+                    ),
+                    child: Text(
+                      Platform.isAndroid ? 'Inbox only' : 'Restore default',
+                    ),
+                  ),
+              ],
+            ),
+          ],
+          const Divider(),
+          const SectionTitle('Auto-accept'),
+          const SizedBox(height: 8),
+          Text(
+            app.savedDevices.isEmpty
+                ? 'Save a verified device first. All new senders need approval.'
+                : 'Allow encrypted transfers without asking for each file. Only enable this for devices you trust.',
+          ),
+          for (final peer in app.savedDevices)
+            SwitchListTile(
+              key: ValueKey('auto-${peer.pin}'),
+              contentPadding: EdgeInsets.zero,
+              title: Text(peer.name),
+              subtitle: Text(peer.code),
+              value: app.autoAccepts(peer.pin),
+              onChanged: (enabled) => action(() async {
+                if (!enabled ||
+                    await confirm(
+                      'Auto-accept from ${peer.name}?',
+                      'Check the device code ${peer.code}. While Receive is on, this device can save files without asking and use up storage.',
+                      'Allow',
+                    )) {
+                  await app.setAutoAccept(peer.pin, enabled);
+                }
+              }),
+            ),
           const Divider(),
           const ListTile(
             contentPadding: EdgeInsets.zero,

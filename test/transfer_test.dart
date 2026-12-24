@@ -1173,8 +1173,18 @@ void main() {
       );
       await app.trust(invite);
       await app.saveDevice(invite);
+      expect(app.autoAccepts(peer.pin), isFalse);
+      await app.setAutoAccept(peer.pin, true);
+      await app.setSaveFolder(destination.received.path);
 
       final restored = await AppState.load();
+      expect(restored.autoAccepts(peer.pin), isTrue);
+      if (Platform.isLinux || Platform.isWindows) {
+        expect(
+          restored.journal.saveFolder.path,
+          await destination.received.resolveSymbolicLinks(),
+        );
+      }
       expect(restored.savedDevices.single.toJson(), peer.toJson());
       expect(restored.savedDevices.single.invite, isNull);
       await receiver.stop();
@@ -1189,10 +1199,176 @@ void main() {
       expect(removed.savedDevices, isEmpty);
       expect(removed.verified, contains(peer.pin));
       await removed.saveDevice(peer);
+      expect(removed.autoAccepts(peer.pin), isFalse);
+      await removed.setAutoAccept(peer.pin, true);
       await removed.forgetDevices();
       final forgotten = await AppState.load();
       expect(forgotten.savedDevices, isEmpty);
       expect(forgotten.verified, isEmpty);
+      expect(forgotten.autoAccepts(peer.pin), isFalse);
+    },
+  );
+
+  test(
+    'selected folder sticks to each batch across changes and restart',
+    () async {
+      await startReceiver();
+      final state = AppState(destination, receiverId, [], 'TV', false);
+      final file = await content('example.txt', 1024);
+      final custom = await temporary.createTemp('My files ');
+      final sender = Sender(source, () => 'Phone', senderId, () {});
+      await state.setSaveFolder(custom.path);
+      final first = await sender.create(
+        peer,
+        await buildManifest([file.path]),
+        encrypted: true,
+      );
+      await sender.run(first);
+      expect(first.state, JobState.complete, reason: first.error);
+      await state.setSaveFolder(null);
+      final second = await sender.create(
+        peer,
+        await buildManifest([file.path]),
+        encrypted: true,
+      );
+      await sender.run(second);
+      expect(second.state, JobState.complete, reason: second.error);
+      final reloaded = Journal(destination.root, destination.received);
+      final records = await reloaded.read();
+      for (final send in [first, second]) {
+        final received = records.singleWhere((job) => job.id == send.id);
+        final path = reloaded.destination(received);
+        expect(
+          path.parent.path,
+          send == first
+              ? await custom.resolveSymbolicLinks()
+              : destination.received.path,
+        );
+        expect(
+          await File(p.join(path.path, 'example.txt')).readAsBytes(),
+          await file.readAsBytes(),
+        );
+      }
+      expect(await custom.list().length, 1);
+      await expectLater(
+        state.setSaveFolder(file.path),
+        throwsA(isA<TransferException>()),
+      );
+      expect(destination.selectedFolder, isNull);
+      state.dispose();
+    },
+  );
+
+  test('auto-accept needs an opted-in signed sender and encryption', () async {
+    final state = AppState(destination, receiverId, [], 'TV', true);
+    receiver = state.receiver;
+    await receiver.start(port: 0, host: local);
+    peer = await probePeer(local, receiver.port!, pin: receiverId.pin);
+    final known = Peer('Phone', local, defaultPort, senderId.pin);
+    await expectLater(
+      state.setAutoAccept(known.pin, true),
+      throwsA(isA<TransferException>()),
+    );
+    await state.saveVerifiedDevice(known);
+    state.addListener(() {
+      if (state.offer case final request?) {
+        if (!request.decided) {
+          offers++;
+          request.decide(true);
+        }
+      }
+    });
+    final file = await content('demo.txt', 256);
+    Future<void> send(Identity id, {bool encrypted = true}) async {
+      final sender = Sender(source, () => 'Phone', id, () {});
+      final job = await sender.create(
+        peer,
+        await buildManifest([file.path]),
+        encrypted: encrypted,
+      );
+      await sender.run(job);
+      expect(job.state, JobState.complete, reason: job.error);
+    }
+
+    await send(senderId);
+    expect(offers, 1);
+    await state.setAutoAccept(known.pin, true);
+    await send(senderId);
+    expect(offers, 1);
+    await send(Identity.generate());
+    expect(offers, 2);
+    await send(senderId, encrypted: false);
+    expect(offers, 3);
+    await state.removeSavedDevice(known.pin);
+    await send(senderId);
+    expect(offers, 4);
+    state.dispose();
+  });
+
+  test(
+    'Android saves a copy after receipt and keeps the inbox on permission loss',
+    () async {
+      final state = AppState(destination, receiverId, [], 'TV', false);
+      receiver = state.receiver;
+      await receiver.start(port: 0, host: local);
+      peer = await probePeer(local, receiver.port!, pin: receiverId.pin);
+      await state.saveVerifiedDevice(
+        Peer('Phone', local, defaultPort, senderId.pin),
+      );
+      await state.setAutoAccept(senderId.pin, true);
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      final calls = <String>[];
+      messenger.setMockMethodCallHandler(platformFiles, (call) async {
+        if (call.method == 'saveReceived') {
+          final args = call.arguments as Map;
+          calls.add(args['uri'] as String);
+          if (!await Directory(args['source'] as String).exists()) {
+            throw StateError('Missing batch');
+          }
+          if (calls.length > 1) throw PlatformException(code: 'denied');
+          return 'Download/Bytween/transfer';
+        }
+        return null;
+      });
+      addTearDown(
+        () => messenger.setMockMethodCallHandler(platformFiles, null),
+      );
+      final file = await content('x.txt', 42);
+      final sender = Sender(source, () => 'Phone', senderId, () {});
+      for (final target in ['downloads', 'content://provider/tree/abc', null]) {
+        await state.setAndroidFolder(target, target == null ? null : 'folder');
+        final job = await sender.create(
+          peer,
+          await buildManifest([file.path]),
+          encrypted: true,
+        );
+        await sender.run(job);
+        expect(job.state, JobState.complete, reason: job.error);
+        final incoming = receiver.jobs[job.id]!;
+        for (
+          var i = 0;
+          i < 50 && incoming.copyStatus == 'Saving a copy…';
+          i++
+        ) {
+          await Future<void>.delayed(const Duration(milliseconds: 10));
+        }
+        expect(
+          incoming.copyStatus,
+          target == null
+              ? isNull
+              : target == 'downloads'
+              ? contains('Copy saved')
+              : contains('Could not copy'),
+        );
+        expect(
+          await File(p.join(destination.destination(incoming).path, 'x.txt'))
+              .readAsBytes(),
+          await file.readAsBytes(),
+        );
+      }
+      expect(calls, ['downloads', 'content://provider/tree/abc']);
+      state.dispose();
     },
   );
 

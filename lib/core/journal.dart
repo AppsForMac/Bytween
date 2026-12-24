@@ -19,6 +19,13 @@ Job _decodeRecord(Uint8List bytes) {
   if (!isId(job.id) || job.offsets.length != job.entries.length) {
     throw const FormatException('Invalid checkpoint');
   }
+  if (job.receiveRoot != null || job.localBatch != null) {
+    if (!job.incoming ||
+        !p.isAbsolute(job.receiveRoot ?? '') ||
+        !isId(job.localBatch ?? '')) {
+      throw const FormatException('Invalid receive location');
+    }
+  }
   Entry.validate(job.entries);
   for (var i = 0; i < job.offsets.length; i++) {
     if (job.offsets[i] < 0 || job.offsets[i] > job.entries[i].size) {
@@ -43,18 +50,41 @@ class Journal {
 
   final Directory root;
   final Directory received;
+  Directory? selectedFolder;
+  Directory get saveFolder => selectedFolder ?? received;
+  String _root(Job job) => job.receiveRoot ?? received.path;
+
+  // Keep both the staging folder and the final batch on the selected volume.
+  // A sender must never choose the name of a directory we may remove.
+  Future<void> selectDestination(Job job) async {
+    final folder = selectedFolder;
+    if (folder == null) return;
+    if (!await folder.exists()) {
+      throw FileSystemException('Save folder unavailable.', folder.path);
+    }
+    job.receiveRoot = folder.path;
+    job.localBatch = secret();
+  }
+
   final _checkpointWrites =
       <String, List<({int index, int offset, Completer<void> result})>>{};
 
   Directory get _records => Directory(p.join(root.path, 'transfers'));
   Directory get imports => Directory(p.join(root.path, 'imports'));
   Directory get documents => Directory(p.join(root.path, 'document-sources'));
-  Directory partial(Job job) =>
-      Directory(p.join(received.path, '.incoming', job.id));
+  Directory partial(Job job) => job.localBatch == null
+      ? Directory(p.join(received.path, '.incoming', job.id))
+      : Directory(p.join(_root(job), '.bytween-${job.localBatch}'));
   Directory completedPartial(Job job) =>
-      Directory(p.join(received.path, 'Recovered [${job.id}]'));
-  Directory _stagedRecovery(Job job) =>
-      Directory(p.join(p.dirname(partial(job).path), 'recovery-${job.id}'));
+      Directory(p.join(_root(job), 'Recovered [${job.localBatch ?? job.id}]'));
+  Directory _stagedRecovery(Job job) => Directory(
+    p.join(
+      p.dirname(partial(job).path),
+      job.localBatch == null
+          ? 'recovery-${job.id}'
+          : '.bytween-recovery-${job.localBatch}',
+    ),
+  );
 
   Future<Directory?> copyCompletedFiles(
     Job job, {
@@ -72,7 +102,7 @@ class Journal {
         ? _stagedRecovery(job)
         : Directory(
             p.join(
-              received.path,
+              _root(job),
               '${cleanName(job.title)} (completed) [${secret(6)}]',
             ),
           );
@@ -111,7 +141,7 @@ class Journal {
     final target = completedPartial(job);
     // An earlier version may have published a snapshot before saving the job.
     final updated = Directory(
-      p.join(received.path, 'Recovered (updated) [${job.id}]'),
+      p.join(_root(job), 'Recovered (updated) [${job.localBatch ?? job.id}]'),
     );
     if (!await stage.exists()) return await updated.exists() ? updated : target;
     return stage.rename(await target.exists() ? updated.path : target.path);
@@ -134,8 +164,9 @@ class Journal {
     if (await stage.exists()) await stage.delete(recursive: true);
   }
 
-  Directory destination(Job job) =>
-      Directory(p.join(received.path, '${cleanName(job.title)} [${job.id}]'));
+  Directory destination(Job job) => Directory(
+    p.join(_root(job), '${cleanName(job.title)} [${job.localBatch ?? job.id}]'),
+  );
 
   Future<void> initialize() async {
     await _records.create(recursive: true);

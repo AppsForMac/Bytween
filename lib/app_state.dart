@@ -45,6 +45,7 @@ class AppState extends ChangeNotifier {
       },
       onProgress: _reportProgress,
       onOffer: _shellOffer,
+      prepareCopy: _prepareCopy,
     );
     sender = Sender(
       journal,
@@ -120,6 +121,111 @@ class AppState extends ChangeNotifier {
   Timer? _qrTimer;
   Future<void> _settingsWrite = Future<void>.value();
   final verified = <String>{};
+  final _automatic = <String>{};
+  String? _androidTarget;
+  String? _androidLabel;
+  String? get androidLabel => _androidLabel;
+  bool get hasCustomFolder =>
+      journal.selectedFolder != null || _androidTarget != null;
+
+  bool autoAccepts(String pin) =>
+      verified.contains(pin) && isDeviceSaved(pin) && _automatic.contains(pin);
+
+  Future<void> setAutoAccept(String pin, bool enabled) async {
+    if (enabled) {
+      if (!verified.contains(pin) ||
+          !isDeviceSaved(pin) ||
+          pin == identity.pin) {
+        throw const TransferException('Save and verify this device first.');
+      }
+      _automatic.add(pin);
+    } else {
+      _automatic.remove(pin);
+    }
+    try {
+      await _saveSettings();
+    } catch (_) {
+      _automatic.remove(pin);
+      rethrow;
+    } finally {
+      notifyListeners();
+    }
+  }
+
+  Future<void> setSaveFolder(String? path) async {
+    final previous = journal.selectedFolder;
+    Directory? selected;
+    if (path != null) {
+      if (!p.isAbsolute(path) || !await Directory(path).exists()) {
+        throw const TransferException('Choose an existing folder.');
+      }
+      selected = Directory(await Directory(path).resolveSymbolicLinks());
+      final probe = await selected.createTemp('.bytween-check-');
+      await probe.delete();
+      if (p.equals(selected.path, journal.received.path)) selected = null;
+    }
+    journal.selectedFolder = selected;
+    try {
+      await _saveSettings();
+    } catch (_) {
+      journal.selectedFolder = previous;
+      rethrow;
+    }
+    notifyListeners();
+  }
+
+  Future<void> setAndroidFolder(String? target, String? label) async {
+    final previous = _androidTarget;
+    final previousLabel = _androidLabel;
+    _androidTarget = target;
+    _androidLabel = label;
+    try {
+      await _saveSettings();
+    } catch (_) {
+      _androidTarget = previous;
+      _androidLabel = previousLabel;
+      rethrow;
+    }
+    notifyListeners();
+    if (previous != target && previous != null && previous != 'downloads') {
+      try {
+        await platformFiles.invokeMethod<void>('releaseSaveFolder', {
+          'uri': previous,
+          'documents': journal.documents.path,
+        });
+      } on PlatformException {
+        // Android may already have revoked access.
+      }
+    }
+  }
+
+  Future<void> Function()? _prepareCopy(Job job) {
+    final target = _androidTarget;
+    final label = _androidLabel;
+    if (target == null || label == null) return null;
+    job.copyStatus = 'Saving a copy…';
+    return () async {
+      try {
+        final saved = await platformFiles.invokeMethod<String>('saveReceived', {
+          'source': journal.destination(job).path,
+          'uri': target,
+        });
+        if (saved == null) throw const FileSystemException();
+        job.copyStatus =
+            'Copy saved in ${target == 'downloads' ? saved : label}';
+      } catch (_) {
+        job.copyStatus =
+            'Could not copy to $label. Files are in the inbox. Use Export files to retry.';
+      }
+      if (!_disposed) notifyListeners();
+      try {
+        await journal.write(job);
+      } on FileSystemException {
+        // The original transfer was already committed to the private inbox.
+      }
+    };
+  }
+
   final _savedDevices = <String, Peer>{};
 
   List<Peer> get savedDevices =>
@@ -331,6 +437,27 @@ class AppState extends ChangeNotifier {
         }
       }
     }
+    final automatic = config['autoAccept'];
+    if (automatic is List) {
+      state._automatic.addAll(
+        automatic.whereType<String>().where(state.isDeviceSaved),
+      );
+    }
+    if (Platform.isAndroid) {
+      final target = config['androidTarget'];
+      final label = config['androidLabel'];
+      if (target is String &&
+          label is String &&
+          (target == 'downloads' || target.startsWith('content://'))) {
+        state._androidTarget = target;
+        state._androidLabel = label;
+      }
+    } else if (Platform.isWindows || Platform.isLinux) {
+      final folder = config['saveFolder'];
+      if (folder is String && p.isAbsolute(folder)) {
+        journal.selectedFolder = Directory(folder);
+      }
+    }
     state._scheduleReconnect();
     return state;
   }
@@ -366,6 +493,11 @@ class AppState extends ChangeNotifier {
       'collection': collection.value.name,
       ..._shellSettings(),
       'verified': verified.toList(),
+      'autoAccept': _automatic.toList(),
+      if (journal.selectedFolder != null)
+        'saveFolder': journal.selectedFolder!.path,
+      if (_androidTarget != null) 'androidTarget': _androidTarget,
+      if (_androidLabel != null) 'androidLabel': _androidLabel,
       'savedDevices': savedDevices.map((peer) => peer.toJson()).toList(),
     };
     final previous = _settingsWrite;
@@ -410,12 +542,14 @@ class AppState extends ChangeNotifier {
   }
 
   Future<void> removeSavedDevice(String pin) async {
+    _automatic.remove(pin);
     _savedDevices.remove(pin);
     await _saveSettings();
     notifyListeners();
   }
 
   Future<void> forgetDevices() async {
+    _automatic.clear();
     verified.clear();
     _savedDevices.clear();
     await _saveSettings();
@@ -1130,6 +1264,14 @@ class AppState extends ChangeNotifier {
 
   void _shellOffer(ReceiveOffer? value) {
     if (value != null && _offerOnCooldown(value)) return;
+    // Receiver has already checked the signature, peer fingerprint and manifest.
+    if (value != null &&
+        listening &&
+        value.job.encrypted &&
+        autoAccepts(value.job.peer.pin)) {
+      value.decide(true);
+      return;
+    }
     pendingOffers.removeWhere((pending) => pending.isSettled);
     if (value != null && !pendingOffers.contains(value)) {
       pendingOffers.add(value);

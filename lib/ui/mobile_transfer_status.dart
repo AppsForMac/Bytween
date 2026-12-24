@@ -26,7 +26,9 @@ class MobileTransferStatus {
             (job.state == JobState.waiting || job.state == JobState.sending),
       ),
       ...app.receiver.jobs.values.where(
-        (job) => job.state == JobState.receiving,
+        (job) =>
+            job.state == JobState.receiving ||
+            job.copyStatus == 'Saving a copy…',
       ),
     };
 

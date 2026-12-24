@@ -49,7 +49,7 @@ jobs:
               build/*Portable.zip
           - target: macos
             os: macos-latest
-            build: bash tool/build-macos-dmg.sh build/Bytween-1.0.1-macOS.dmg
+            build: bash tool/build-macos-dmg.sh build/Bytween-1.0.2-macOS.dmg
             files: build/*.dmg
           - target: ios-simulator
             os: macos-latest
@@ -101,7 +101,7 @@ jobs:
             grep -Fx "lib/$abi/libbytween_lanes.so" build/apk.list
           done
       - if: matrix.target == 'ios-simulator'
-        run: ditto -c -k --sequesterRsrc --keepParent build/ios/iphonesimulator/Runner.app build/Bytween-1.0.1-iOS-Simulator.zip
+        run: ditto -c -k --sequesterRsrc --keepParent build/ios/iphonesimulator/Runner.app build/Bytween-1.0.2-iOS-Simulator.zip
       - uses: actions/upload-artifact@v4
         with:
           name: bytween-${{ matrix.target }}

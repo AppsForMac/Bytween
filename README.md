@@ -118,7 +118,8 @@ Use the [installation guide](docs/INSTALL.md) for per-platform steps, signatures
 ## Practical details
 
 - When cancelling a transfer, choose whether to keep completed files.
-- Pair by local discovery, QR or address. Saved devices still need to accept transfers.
+- Pair by local discovery, QR or address. By default, each transfer needs approval. Under **Settings → Receiving files → Auto-accept**, enable individual saved devices after comparing their codes. Removing a saved device also revokes its auto-accept setting.
+- In **Settings → Receiving files**, choose a save folder on Windows or Linux. Android can automatically copy finished batches to a folder you grant access to, or to Downloads on Android 10 and later. Android keeps its inbox copy too. Select **Inbox only** to stop extra copies. Some TVs have no folder picker.
 - Personalize **Settings → Color theme** with Ink & Ember (default), Glacier Blue, Cherry Cola, Lavender, Tropical Aqua, Desert Sand, Peach Sorbet, Olive Luxe, Electric Cyan or Pistachio. Appearance follows the system or stays light or dark.
 - Keep both apps open. Each batch supports up to 10,000 entries, including directories, within an 8 MiB control message. Device storage and filesystem limits apply.
 - TV file pickers vary by manufacturer. You can receive without a picker and send a previously received batch from the inbox.

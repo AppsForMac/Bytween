@@ -9,7 +9,7 @@ sequenceDiagram
     S->>R: Discover locally or connect by address
     S->>R: Verify peer identity or a fresh QR
     S->>R: Offer a signed list of relative paths and sizes
-    R->>R: Ask the user to accept
+    R->>R: Check per-device consent or ask the user
     R-->>S: Return approval and saved offsets
     S->>R: Send encrypted file bytes
     R->>R: Check and checkpoint received ranges
@@ -26,7 +26,7 @@ A phone can also scan a computer's temporary receive code. In that path the comp
 
 ## Transfer and recovery
 
-The sender enumerates a selection into a manifest containing relative paths and sizes. A batch has a limit of 10,000 entries and 8 MiB of control data. The receiver validates the offer and requires explicit acceptance. Up to four offers can wait for a decision, each for 90 seconds. A declined or expired request does not authorize a new transfer.
+The sender enumerates a selection into a manifest containing relative paths and sizes. A batch has a limit of 10,000 entries and 8 MiB of control data. The receiver validates the offer and asks for approval by default. A user can separately authorize automatic acceptance for encrypted offers from an individually saved and verified device. This requires Receive to be on and the verified signing certificate fingerprint to match. Device names and network addresses never grant permission. Up to four offers can wait for a decision, each for 90 seconds. A declined or expired request does not authorize a new transfer.
 
 The normal app requires encrypted transfers. Some low-level benchmarks and compatibility tests also exercise a plaintext code path. The app starts with plaintext disabled. Large files may use parallel ranges or a continuous upload. The upload route named `/v1/stream` accepts bytes for a transfer. It does not provide media playback, a file browser or persistent remote access.
 

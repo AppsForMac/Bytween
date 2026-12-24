@@ -550,6 +550,10 @@ class _TransfersPageState extends State<TransfersPage> {
                   ),
               ],
             ),
+            if (job.copyStatus case final status?) ...[
+              const SizedBox(height: 8),
+              Text(status),
+            ],
             if (job.error != null) ...[
               const SizedBox(height: 8),
               Text(

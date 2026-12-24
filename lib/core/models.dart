@@ -331,6 +331,9 @@ class Job {
     required this.created,
     List<int>? offsets,
     this.error,
+    this.receiveRoot,
+    this.localBatch,
+    this.copyStatus,
     this.autoResume = false,
     this.cancelNoticePending = false,
     this.fileChoicePending = false,
@@ -350,6 +353,10 @@ class Job {
   // independently, so a crash never turns a hole in the file into progress.
   final completedChunks = <int, Set<int>>{};
   String? error;
+  // Local-only destinations are never read from a sender's manifest.
+  String? receiveRoot;
+  String? localBatch;
+  String? copyStatus;
   bool autoResume;
   // Both flags refer to terminal jobs. Neither ever authorizes a data retry.
   bool cancelNoticePending;
@@ -566,6 +573,9 @@ class Job {
     'entries': entries.map((entry) => entry.toJson(local: true)).toList(),
     'offsets': offsets,
     'error': error,
+    if (receiveRoot != null) 'receiveRoot': receiveRoot,
+    if (localBatch != null) 'localBatch': localBatch,
+    if (copyStatus != null) 'copyStatus': copyStatus,
   };
 
   static Job fromJson(Map<String, dynamic> json) => Job(
@@ -584,6 +594,11 @@ class Job {
     created: DateTime.parse(json['created'] as String),
     offsets: List<int>.from(json['offsets'] as List),
     error: json['error'] as String?,
+    receiveRoot: json['receiveRoot'] as String?,
+    localBatch: json['localBatch'] as String?,
+    copyStatus: json['copyStatus'] == 'Saving a copy…'
+        ? 'Copy interrupted. Export the files from the inbox.'
+        : json['copyStatus'] as String?,
     autoResume:
         json['autoResume'] == true &&
         !JobState.values.byName(json['state'] as String).terminal,

@@ -1,5 +1,11 @@
 # Release history
 
+## 1.0.2
+
+- Use a compatibility renderer on NVIDIA Shield TV to address reported pixelation and distorted colours. Physical Shield confirmation is pending.
+- Choose a destination for new transfers on Windows and Linux. Android can automatically copy completed batches to a selected folder or to Downloads on Android 10 and later. Original Android inbox files stay available (#4).
+- Allow automatic acceptance of encrypted transfers from specific saved and verified devices. This is off by default and revoked when you remove or forget a device (#4).
+
 ## 1.0.1
 
 - Add a portable Windows x64 ZIP with folder-local settings, history, received files and a passphrase-protected device key (#1).

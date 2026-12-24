@@ -2,6 +2,14 @@
 
 Start at [Releases](https://github.com/AppsForMac/Bytween/releases/latest). Download the package for each device and the matching `SHA256SUMS.txt`. Source archives are for building the app. Use the same release on both devices.
 
+## Receiving files in 1.0.2
+
+In Settings → Receiving files, select **Choose folder** on Windows, Linux or Android. Existing files stay where they are. A paused desktop transfer resumes in its original folder, so reconnect that drive before resuming. A custom folder outside the portable Windows app stays on its original drive.
+
+On Android, choose a writable subfolder and grant access, or select **Use Downloads** on Android 10 or later. TVs without a system folder picker can use the Downloads option. The app keeps its private inbox original and copies future completed batches, which requires space for both. Check Transfers for the copy result. If access is lost, export the original manually and choose the folder again. **Inbox only** stops new copies.
+
+Under **Auto-accept**, compare the saved device code with the other screen and switch on only your own trusted devices. This allows encrypted incoming files without prompting, and could fill storage. Switch it off or remove the saved device to revoke access. No existing device is opted in on upgrade.
+
 ## New package options for 1.0.1
 
 - Android and TV users can choose arm64-v8a for a 64-bit ARM OS, armeabi-v7a for a 32-bit ARM OS or x86_64 for Intel/AMD Android. Choose Android-and-TV if unsure. Install one APK. Android extracts compressed libraries during installation, so allow more free space than the download size.
@@ -14,13 +22,13 @@ Run the appropriate command in the download directory and compare the full resul
 
 ```sh
 # macOS
-shasum -a 256 Bytween-1.0.1-macOS.dmg
+shasum -a 256 Bytween-1.0.2-macOS.dmg
 # Linux
-sha256sum Bytween-1.0.1-Linux-amd64.deb
+sha256sum Bytween-1.0.2-Linux-amd64.deb
 ```
 
 ```powershell
-Get-FileHash .\Bytween-1.0.1-Windows-x64-Setup.exe -Algorithm SHA256
+Get-FileHash .\Bytween-1.0.2-Windows-x64-Setup.exe -Algorithm SHA256
 ```
 
 A matching hash detects a changed download. It cannot authenticate the publisher if someone has replaced both files. This community release lacks Apple notarization and a Windows publisher signature. Follow your organization's software policy. Stop if the checksum differs or a security product reports a threat.
@@ -57,14 +65,14 @@ Close running copies. Open **Windows-x64-Setup.exe** on Windows 10 or 11 x64. Se
 Use an x86-64 graphical desktop with a running Secret Service keyring. The package is built on Ubuntu 24.04. On a compatible Debian-based desktop, run:
 
 ```sh
-sudo apt install ./Bytween-1.0.1-Linux-amd64.deb
+sudo apt install ./Bytween-1.0.2-Linux-amd64.deb
 bytween
 ```
 
 For the portable build, keep the extracted directory together. Start it as your regular desktop user.
 
 ```sh
-tar -xzf Bytween-1.0.1-Linux-x86_64.tar.gz
+tar -xzf Bytween-1.0.2-Linux-x86_64.tar.gz
 ./Bytween/Bytween
 ```
 

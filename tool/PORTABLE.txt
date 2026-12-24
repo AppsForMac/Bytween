@@ -4,6 +4,8 @@ Extract the entire ZIP to a private, writable folder. Run bytween.exe.
 Keep portable.flag beside it. Create a passphrase to protect your device key.
 There is no password recovery. Back up the entire folder while the app is closed.
 Files, history and settings in BytweenData are readable by anyone with folder access.
+If you chose a custom save location, those files stay outside BytweenData.
+Restore the default before moving to another PC or choose a new folder there.
 Move the whole folder together. Do not run two copies of one device identity.
 Finish transfers before moving. External source paths may change on another PC.
 For updates, close Bytween and extract the new portable ZIP into a fresh folder.
