@@ -35,7 +35,9 @@ done
 adb shell getprop ro.product.cpu.abilist || { tail -40 /tmp/emu.log | grep -vi key; exit 1; }
 adb shell input keyevent 82
 adb shell svc wifi enable
-adb shell df -h /sdcard
+adb shell df -h /data
+for i in {1..30}; do adb shell test -d /sdcard/Download && break; sleep 1; done
+adb shell mkdir -p /sdcard/Download
 adb install -g share.apk
 adb shell appops set com.xiaomi.midrop MANAGE_EXTERNAL_STORAGE allow
 adb shell am start -W -a com.xiaomi.midrop.action.FTP -p com.xiaomi.midrop
