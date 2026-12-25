@@ -24,7 +24,7 @@ const maxBundleFiles = 32;
 const maxBundleFilesAdvertised = 256;
 
 /// Bundle file handles that may wait for their flush at the same time.
-const _bundleFlushWindow = 16;
+int get _bundleFlushWindow => Platform.isLinux ? 32 : 16;
 
 /// Requests in flight that read a body before the caller is authenticated
 /// (offers): at most this many per
@@ -766,6 +766,15 @@ class Receiver {
     }
   }
 
+  int _uploadLimit(Job job) =>
+      Platform.isLinux &&
+          hasRangeWorkers &&
+          job.encrypted &&
+          job.entries.length == 1 &&
+          job.total >= parallelFileMinimum
+      ? wideParallelUploads
+      : maxParallelUploads;
+
   Map<String, Object?> _status(Job job) => {
     'state': _cancelling.contains(job.id) || job.state == JobState.cancelledKept
         ? JobState.cancelled.name
@@ -781,7 +790,8 @@ class Receiver {
     'bundleFiles': maxBundleFilesAdvertised,
     'plainBundles': true,
     'plainRanges': true,
-    'parallelUploads': maxParallelUploads,
+    'parallelUploads': _uploadLimit(job),
+    if (job.encrypted && hasRangeWorkers) 'splitWorkerTls': 1,
     'mediumParallelTls': true,
     if (job.encrypted) 'dualRangeTls': true,
     if (job.encrypted && hasRangeWorkers) 'smallWorkerTls': true,
@@ -830,7 +840,7 @@ class Receiver {
     final current = _uploads[job.id];
     if (_busy.contains(job.id) ||
         (current != null &&
-            (current.length >= maxParallelUploads ||
+            (current.length >= _uploadLimit(job) ||
                 current.containsKey(key) ||
                 current.entries.any(
                   (active) =>
@@ -911,12 +921,13 @@ class Receiver {
         }
         if (batch.isEmpty) return;
         // Avoid opening and syncing the journal for each tiny file. Bound
-        // the checkpoint lag to 8 files, 512 KiB or the end of this batch.
-        final goal = min(8, max(1, order.length ~/ 2));
+        // the checkpoint lag by both file count and bytes. Larger desktop
+        // groups can share a journal sync across a full MiB of file data.
+        final goal = min(Platform.isLinux ? 16 : 8, max(1, order.length ~/ 2));
         if (batch.length < goal &&
             acked + batch.length < order.length &&
             batch.fold<int>(0, (sum, i) => sum + job.entries[i].size) <
-                512 * 1024) {
+                (Platform.isLinux ? 1024 : 512) * 1024) {
           return;
         }
         acking =
@@ -1144,7 +1155,8 @@ class Receiver {
     );
     final handle = await file.open(mode: FileMode.append);
     var inFlight = 0;
-    final writeback = job.encrypted && length >= compactChunkSize
+    final writeback =
+        workerHost == null && job.encrypted && length >= compactChunkSize
         ? Writeback.start(file, offset)
         : null;
     var durable = offset;
@@ -1185,28 +1197,37 @@ class Receiver {
       }
       await handle.setPosition(offset);
       if (workerHost != null) {
-        final ticket = secret();
-        final worker = RangeWorker.open(
+        final requested = request.headers.value('x-bytween-parts');
+        final parts = requested == null ? 1 : int.tryParse(requested);
+        if (parts == null ||
+            (parts != 1 &&
+                parts != rangeParts(job, length, parallel: parallel))) {
+          throw const TransferException('Invalid worker count');
+        }
+        final worker = await RangeGroup.open(
           file: file,
           host: workerHost,
-          ticket: ticket,
           offset: offset,
           length: length,
           encrypted: job.encrypted,
           receiver: identity,
+          parts: parts,
         );
         if (worker == null) return {'unavailable': true};
         final response = request.response;
         var abort = false;
         final task = worker.finish(() => abort || upload.interrupted, (n) {
           inFlight += n;
-          writeback?.submitted(offset + inFlight);
           if (job.addTransferBytes(index, n)) _progress();
         });
         try {
           response.headers.contentType = ContentType.json;
-          response.headers.set('x-bytween-lane', worker.port);
-          response.headers.set('x-bytween-ticket', ticket);
+          for (var i = 0; i < parts; i++) {
+            final suffix = i == 0 ? '' : '-$i';
+            final lane = worker.endpoints[i];
+            response.headers.set('x-bytween-lane$suffix', lane.port);
+            response.headers.set('x-bytween-ticket$suffix', lane.ticket);
+          }
           response.write(' ');
           await response.flush();
           if (!await task) return {'unavailable': true};

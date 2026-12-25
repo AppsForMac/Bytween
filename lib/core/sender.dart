@@ -395,12 +395,21 @@ class Sender {
           connectedSocket == null &&
           advertisedParallel is int &&
           advertisedParallel >= 2;
+      final limit =
+          Platform.isLinux &&
+              hasRangeWorkers &&
+              offer['rangeWorker'] == 1 &&
+              job.encrypted &&
+              job.entries.length == 1 &&
+              job.total >= parallelFileMinimum
+          ? wideParallelUploads
+          : maxParallelUploads;
       final concurrency = min(
-        parallelism ?? maxParallelUploads,
+        parallelism ?? limit,
         connectedSocket != null
             ? 1
             : canStripe
-            ? advertisedParallel.clamp(2, maxParallelUploads)
+            ? advertisedParallel.clamp(2, limit)
             : offer['parallelFiles'] == true
             ? 2
             : 1,
@@ -416,8 +425,8 @@ class Sender {
           ),
         );
       }
-      // Keep compact batches on the pinned offer connection. A single
-      // file at the native threshold needs only one data lane.
+      // Compact batches use HTTPS bundles. A single file can divide one
+      // checkpoint across independent authenticated sockets.
       final compactAndroid =
           Platform.isAndroid && job.encrypted && job.total <= compactChunkSize;
       var workers =
@@ -455,10 +464,9 @@ class Sender {
           // A small selection that fits one buffered upload can use the
           // established connection without negotiating more TLS sessions.
           final oneBundle =
-              (compactAndroid ||
-                  (reuse &&
-                      job.encrypted &&
-                      job.total <= maxBundleFileBytes)) &&
+              ((compactAndroid || reuse) &&
+                  job.encrypted &&
+                  job.total <= maxBundleFileBytes) &&
               small.length == remainingFiles.length &&
               small.length <= bundleLimit;
           final fileLimit = min(
@@ -555,28 +563,29 @@ class Sender {
                   (job.entries[index].size >= workerMinimum &&
                       !stream &&
                       length <= maxTransferRange))) {
+            final parts = offer['splitWorkerTls'] == 1 && concurrency >= 4
+                ? rangeParts(job, length, parallel: parallel)
+                : 1;
             final reply = await channels.request(
               '/v1/worker',
               headers: {
                 ..._credentials(job),
                 ...rangeHeaders,
                 'x-striped': parallel ? '1' : '0',
+                if (parts > 1) 'x-bytween-parts': '$parts',
               },
               worker: (response) async {
-                final port = int.tryParse(
-                  response.headers.value('x-bytween-lane') ?? '',
-                );
-                final ticket = response.headers.value('x-bytween-ticket');
-                if (port == null || ticket == null) return true;
-                final worker = RangeWorker.open(
+                final lanes = readLanes(response.headers, parts);
+                if (lanes == null || channels.stopping) return false;
+                final worker = await RangeGroup.open(
                   file: source,
                   host: job.peer.host,
-                  ticket: ticket,
                   offset: offset,
                   length: length,
                   encrypted: job.encrypted,
                   peer: job.peer,
-                  port: port,
+                  parts: parts,
+                  targets: lanes,
                 );
                 if (worker == null) return false;
                 return worker.finish(() => channels.stopping, (n) {
@@ -1074,7 +1083,7 @@ class Sender {
           connectedSocket == null &&
           transportPeer.invite == null &&
           job.peer.invite == null) {
-        _retain(transportPeer, channels._tls, const Duration(seconds: 12));
+        _retain(transportPeer, channels._tls, const Duration(seconds: 18));
       } else {
         channels.close();
       }

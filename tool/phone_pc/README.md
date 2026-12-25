@@ -26,3 +26,8 @@ manifest construction, job creation and readiness to send after approval.
 journal_us is a separate sum of calls to Journal.write and can overlap other
 timings. data_done_us is optional because combined completion need not emit
 an intermediate update.
+
+The compact group requires four successful native slices on the 8 MiB
+single file and zero native slices on the HTTPS batches. The worker count
+refers to data sockets, not acknowledgements. Timing includes setup and
+completion of every socket. The connect_us pairs cover HTTPS only.

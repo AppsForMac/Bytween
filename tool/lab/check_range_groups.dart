@@ -1,0 +1,128 @@
+// Loopback-only correctness test with the actual native transport loaded.
+import 'dart:io';
+import 'dart:math';
+import 'dart:typed_data';
+
+import 'package:crypto/crypto.dart';
+import 'package:bytween/core/identity.dart';
+import 'package:bytween/core/models.dart';
+import 'package:bytween/core/journal.dart';
+import 'package:bytween/core/sender.dart';
+import 'package:bytween/core/receiver.dart';
+import 'package:bytween/core/range_worker.dart';
+
+Future<void> main() async {
+  if (!hasRangeWorkers) throw StateError('Missing native transport');
+  const host = '127.0.0.1';
+  final root = await Directory.systemTemp.createTemp('bytween-check-');
+  final id = Identity.generate();
+  final source = Journal(
+    Directory('${root.path}/send'),
+    Directory('${root.path}/unused'),
+  );
+  final destination = Journal(
+    Directory('${root.path}/receive'),
+    Directory('${root.path}/out'),
+  );
+  final receiver = Receiver(
+    identity: id,
+    journal: destination,
+    jobs: [],
+    deviceName: () => 'Loopback',
+    allowPlain: () => false,
+    onUpdate: () {},
+    onOffer: (offer) => offer?.decide(true),
+  );
+  try {
+    await source.initialize();
+    await destination.initialize();
+    await receiver.start(host: host, port: 0);
+    final peer = await probePeer(host, receiver.port!, pin: id.pin);
+    final sender = Sender(
+      source,
+      () => 'Loopback sender',
+      Identity.generate(),
+      () {},
+    );
+    final random = Random(2512);
+    final file = File('${root.path}/input.bin');
+    final buffer = Uint8List(1 << 20);
+    for (final (mib, tail, workers) in [(8, 3, 4), (32, 0, 8), (64, 0, 4)]) {
+      final w = await file.open(mode: FileMode.write);
+      try {
+        for (var i = 0; i < mib; i++) {
+          for (var j = 0; j < buffer.length; j += 4096) {
+            buffer[j] = random.nextInt(256);
+          }
+          await w.writeFrom(buffer);
+        }
+        await w.writeFrom(buffer, 0, tail);
+      } finally {
+        await w.close();
+      }
+      final job = await sender.create(
+        peer,
+        await buildManifest([file.path]),
+        encrypted: true,
+      );
+      final before = completedWorkerRanges;
+      await sender.run(job);
+      final incoming = receiver.jobs[job.id]!;
+      final copy = File('${destination.destination(incoming).path}/input.bin');
+      if (job.state != JobState.complete ||
+          incoming.state != JobState.complete ||
+          completedWorkerRanges - before != workers * 2 ||
+          incoming.done != await file.length() ||
+          await sha256.bind(copy.openRead()).single !=
+              await sha256.bind(file.openRead()).single) {
+        throw StateError(
+          'Failed $mib MiB: ${job.error}, completed ${completedWorkerRanges - before} endpoints',
+        );
+      }
+      stdout.writeln('Verified $mib MiB + $tail bytes over $workers sockets');
+    }
+    final dest = await File('${root.path}/partial.bin').create();
+    final group = (await RangeGroup.open(
+      file: dest,
+      host: host,
+      offset: 0,
+      length: smallWorkerMinimum,
+      encrypted: true,
+      parts: 4,
+      receiver: id,
+    ))!;
+    final targets = group.endpoints.toList();
+    targets[1] = (port: targets[1].port, ticket: secret());
+    final result = group.finish(() => false, (_) {});
+    final send = (await RangeGroup.open(
+      file: file,
+      host: host,
+      offset: 0,
+      length: smallWorkerMinimum,
+      encrypted: true,
+      parts: 4,
+      peer: peer,
+      targets: targets,
+    ))!;
+    await send.finish(() => false, (_) {});
+    if (await result) throw StateError('Accepted failed slice');
+    final waiting = (await RangeGroup.open(
+      file: dest,
+      host: host,
+      offset: 0,
+      length: smallWorkerMinimum,
+      encrypted: true,
+      parts: 4,
+      receiver: id,
+    ))!;
+    if (await waiting
+        .finish(() => true, (_) {})
+        .timeout(const Duration(seconds: 2))) {
+      throw StateError('Accepted cancelled group');
+    }
+    stdout.writeln('Rejected invalid ticket and cancelled group');
+  } finally {
+    await receiver.stop();
+    await root.delete(recursive: true);
+  }
+}

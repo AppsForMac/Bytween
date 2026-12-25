@@ -125,8 +125,8 @@ def measure(mode, name, rep, f=None):
     r = fetch(f, name) if mode == "shareme" else send(mode, name)
     if group == "compact" and mode == "tls":
         # Compact batches stay on HTTPS. The 8 MiB single file now runs
-        # on one authenticated native data connection.
-        assert r["workers"] == (1 if name == "medium" else 0), (name, r["workers"])
+        # as four authenticated slices with a single checkpoint.
+        assert r["workers"] == (4 if name == "medium" else 0), (name, r["workers"])
     t = now()
     files = sorted(p for p in output.rglob("*") if p.is_file())
     for p in files:

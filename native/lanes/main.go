@@ -16,6 +16,7 @@ import (
 	"io"
 	"net"
 	"os"
+	"runtime"
 	"strconv"
 	"sync"
 	"sync/atomic"
@@ -128,6 +129,11 @@ func (op *operation) transfer(s spec, ln *net.TCPListener, done <-chan struct{})
 			return err
 		}
 	}
+	// Queue several encrypted blocks when an Android sender is sharing
+	// the CPU with the application. Leave desktop TCP autotuning intact.
+	if runtime.GOOS == "android" && !receiving {
+		_ = conn.(*net.TCPConn).SetWriteBuffer(4 << 20)
+	}
 	raw := conn
 	defer raw.Close()
 	go func() {
@@ -199,6 +205,7 @@ func (op *operation) transfer(s spec, ln *net.TCPListener, done <-chan struct{})
 	if receiving {
 		buf := blocks.Get().(*payloadBlock)
 		defer releaseBlock(buf)
+		var submitted int64
 		for pos := int64(0); pos < s.Length; {
 			raw.SetDeadline(time.Now().Add(20 * time.Second))
 			block := buf[:min(int64(len(buf)), s.Length-pos)]
@@ -213,6 +220,10 @@ func (op *operation) transfer(s spec, ln *net.TCPListener, done <-chan struct{})
 			}
 			pos += int64(len(block))
 			op.bytes.Store(pos)
+			if !s.Plain && s.Length >= 2<<20 && (pos-submitted >= 2<<20 || pos == s.Length) {
+				submitPages(f, s.Offset+submitted, pos-submitted)
+				submitted = pos
+			}
 		}
 	} else if err = op.sendRange(f, s.Offset, s.Length, func(block []byte) error {
 		raw.SetDeadline(time.Now().Add(20 * time.Second))

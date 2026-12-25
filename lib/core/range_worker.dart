@@ -124,3 +124,126 @@ class RangeWorker {
     }
   }
 }
+
+// One logical range still has exactly one durable acknowledgement. Helpers
+// own disjoint slices of it and never create independent resume records.
+int rangeParts(Job job, int length, {required bool parallel}) {
+  if (!job.encrypted ||
+      job.entries.length != 1 ||
+      length < smallWorkerMinimum) {
+    return 1;
+  }
+  if (!parallel) return job.total < compactParallelMinimum ? 4 : 1;
+  if (job.compactRanges || job.total < mediumParallelMinimum) return 2;
+  return 1;
+}
+
+({int offset, int length}) rangeSlice(
+  int offset,
+  int length,
+  int i,
+  int parts,
+) {
+  if ((parts != 1 && parts != 2 && parts != 4) ||
+      i < 0 ||
+      i >= parts ||
+      length < parts ||
+      offset < 0 ||
+      length > maxTransferRange) {
+    throw ArgumentError('Invalid worker slice');
+  }
+  final start = length * i ~/ parts;
+  return (offset: offset + start, length: length * (i + 1) ~/ parts - start);
+}
+
+typedef LaneEndpoint = ({int port, String ticket});
+
+List<LaneEndpoint>? readLanes(HttpHeaders headers, int parts) {
+  final result = <LaneEndpoint>[];
+  final used = <String>{};
+  for (var i = 0; i < parts; i++) {
+    final suffix = i == 0 ? '' : '-$i';
+    final port = int.tryParse(headers.value('x-bytween-lane$suffix') ?? '');
+    final ticket = headers.value('x-bytween-ticket$suffix');
+    if (port == null ||
+        port < 1024 ||
+        port > 65535 ||
+        ticket == null ||
+        !isId(ticket) ||
+        !used.add(ticket)) {
+      return null;
+    }
+    result.add((port: port, ticket: ticket));
+  }
+  return result;
+}
+
+// All workers must have exited before fallback, retry or checkpoint. On
+// partial allocation failure cancel already-open listeners before returning.
+class RangeGroup {
+  final _workers = <RangeWorker>[];
+  final endpoints = <LaneEndpoint>[];
+  static Future<RangeGroup?> open({
+    required File file,
+    required String host,
+    required int offset,
+    required int length,
+    required bool encrypted,
+    required int parts,
+    Identity? receiver,
+    Peer? peer,
+    List<LaneEndpoint>? targets,
+  }) async {
+    if ((parts != 1 && parts != 2 && parts != 4) ||
+        (!encrypted && parts != 1) ||
+        (receiver == null) == (peer == null) ||
+        (receiver != null && targets != null) ||
+        (peer != null && targets?.length != parts)) {
+      return null;
+    }
+    final group = RangeGroup();
+    var complete = false;
+    try {
+      for (var i = 0; i < parts; i++) {
+        final slice = rangeSlice(offset, length, i, parts);
+        final ticket = targets == null ? secret() : targets[i].ticket;
+        final worker = RangeWorker.open(
+          file: file,
+          host: host,
+          ticket: ticket,
+          offset: slice.offset,
+          length: slice.length,
+          encrypted: encrypted,
+          receiver: receiver,
+          peer: peer,
+          port: targets?[i].port ?? 0,
+        );
+        if (worker == null) return null;
+        group._workers.add(worker);
+        group.endpoints.add((port: worker.port, ticket: ticket));
+      }
+      complete = true;
+      return group;
+    } finally {
+      if (!complete) await group.finish(() => true, (_) {});
+    }
+  }
+
+  Future<bool> finish(
+    bool Function() stopped,
+    void Function(int) progress,
+  ) async {
+    var failed = false;
+    Future<void> run(RangeWorker w) async {
+      var ok = false;
+      try {
+        ok = await w.finish(() => failed || stopped(), progress);
+      } finally {
+        if (!ok) failed = true;
+      }
+    }
+
+    await Future.wait(_workers.map(run));
+    return !failed;
+  }
+}

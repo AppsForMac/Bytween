@@ -26,6 +26,7 @@ const smallWorkerMinimum = 8 * 1024 * 1024;
 const mediumParallelMinimum = 3 * parallelChunkSize;
 const parallelFileMinimum = 256 * 1024 * 1024;
 const maxParallelUploads = 4;
+const wideParallelUploads = 8;
 const parallelChunkWindow = 16;
 const maxEntries = 10000;
 const maxControlBytes = 8 * 1024 * 1024;

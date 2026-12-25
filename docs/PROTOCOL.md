@@ -46,7 +46,7 @@ For small files, each receiving connection can overlap up to 16 file writes with
 
 The design follows [croc’s concurrent writes at explicit offsets](https://github.com/schollz/croc/blob/v11.7.2/src/croc/croc.go#L3889-L3891). Bytween uses its own [worker implementation](../native/lanes/main.go) and protocol. It does not depend on a croc relay or interoperate with croc.
 
-1. Updated Linux and Android builds with a loaded worker library advertise `rangeWorker: 1`. The sender must already have approval. Direct peers use up to four lanes. A single file can be split into ranges and different files can be written concurrently. Reverse connections and peers missing the extension stay on the existing transport.
+1. Updated Linux and Android builds with a loaded worker library advertise `rangeWorker: 1`. The sender must already have approval. Direct peers normally use up to four lanes. See below for optional split ranges and wider desktop transfers. A single file can be split into ranges and different files can be written concurrently. Reverse connections and peers missing the extension stay on the existing transport.
 2. The pinned HTTPS request to `/v1/worker` carries the existing job credentials, file index, range and ordering mode. The receiver validates the request under its normal file lock. It chooses the file from the accepted manifest. A remote peer cannot name an arbitrary destination.
 3. The receiver returns a temporary TCP port and a fresh random ticket inside the existing HTTPS response headers. The listener accepts a single connection from the same IPv4 address with a five-second connection deadline. Encrypted jobs require TLS 1.3 and the exact device certificate fingerprint before sending the ticket or file data. The receiver checks the ticket before writing. If the separate connection is unavailable, the sender can retry the range over the normal encrypted upload path.
 4. Each worker transfers a bounded byte range in blocks of up to 256 KiB. The receiver waits for its file flush and journal update before returning a final offset in the HTTPS response body. A header alone never confirms delivery. A reconnect checks whether old writes are still finishing before fetching the latest offsets. An incomplete range is retried from the saved position.
@@ -98,7 +98,7 @@ processing only. They cannot predict end-to-end transfer speed.
   files, records offsets and confirms completion in the normal order.
 
 An immediate subsequent encrypted Android send to the identical peer object
-can use the completed direct job's pinned HTTPS client for at most 12 seconds.
+can use the completed direct job's pinned HTTPS client for at most 18 seconds.
 The new job still requires a signed offer, a fresh token and receiver approval.
 Invites, reverse connections, cancellations and failed jobs are excluded.
 
@@ -107,6 +107,30 @@ bundle remaining may ask for completion with `x-finish-bundle: 1`. The
 receiver commits file offsets first and reacquires the ordinary exclusive
 finish lock. A missing completion state still requires the normal finish
 request. Earlier senders and receivers retain two requests. Short writes
-are grouped for journal sync, normally at eight contiguous files or 512 KiB,
+are grouped for journal sync, normally at eight contiguous files or 512 KiB (16 files or 1 MiB on Linux),
 with smaller groups at the halfway point or end of a short bundle. Only
 durable offsets count towards resume.
+
+### Optional split workers
+
+For an approved encrypted, single-entry job, a receiver can advertise
+`splitWorkerTls: 1`. A sender may include `x-bytween-parts` on a worker
+request. The default is one. Both sides compute the same permitted count
+from the manifest, range and ordering mode. An unstriped file below 24 MiB
+can use four sockets for a range of at least 8 MiB. Parallel ranges of
+at least 8 MiB in jobs below 96 MiB can use two sockets each. This allows
+more streams without changing the resume record format or checkpoint size.
+
+The first port and ticket use the existing headers. Extra pairs add
+`-1`, `-2`, `-3` as applicable. Each socket has a distinct one-use ticket
+and the same TLS and pin checks as a single worker. For N sockets the
+relative boundaries are floor(length × i / N) for i from 0 through N.
+All sockets must finish successfully before the receiver flushes the file,
+persists the checkpoint and returns its offset. On a failure the group
+drains before any regular HTTPS retry. A partial group has no checkpoint.
+
+Linux native peers can negotiate up to eight concurrent 32 MiB ranges
+on encrypted single files of at least 256 MiB. The receiver's overall
+request cap and the 16-range checkpoint window remain in effect. Native
+Linux x86-64 writers submit completed pages for background writeback from
+the writing thread. The file sync and checkpoint sync remain mandatory.
