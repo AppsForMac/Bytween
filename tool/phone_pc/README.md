@@ -7,3 +7,5 @@ Disposable GitHub-hosted Linux runners only. Never ship these control endpoints 
 - ShareMe uses the verified Android APK and a logged-in active FTP client requesting one file at a time. Its payload is unencrypted. No app startup or FTP login time is counted. A passive fallback invalidates the comparison.
 
 All payloads use the emulator host alias. Time from manifest construction or first FTP request through completion, then add file enumeration and fsync. Verify SHA-256 and counts separately. Use the median of synced_s for each workload. These are virtual results, not physical Wi-Fi measurements. See the separate Linux job for croc and the prior release.
+
+The second CI series splits the 256 MiB workload into its own job to keep both emulators within the time budget. Compare tools within a workload only. Each job starts a fresh emulator, runs all three engines, and checks the same number of trials per engine.

@@ -40,6 +40,8 @@ jobs:
           (cd build/stable && flutter pub get --enforce-lockfile && bash tool/build-lanes.sh linux ../lab/stable/lib && dart compile exe tool/lab/worker_peer.dart -o ../lab/stable/peer)
           bash tool/build-lanes.sh linux build/lab/lib
           dart compile exe tool/lab/worker_peer.dart -o build/lab/peer
+          dart compile exe tool/lab/profile_offers.dart -o build/lab/check-offers
+          build/lab/check-offers --native
           sudo apt-get update -qq
           sudo apt-get install -y iproute2 ethtool
           wait "$rust"
@@ -59,6 +61,12 @@ jobs:
           path: build/linux.jsonl
           retention-days: 7
   phone:
+    strategy:
+      fail-fast: false
+      matrix:
+        group: [regular, large]
+    env:
+      PHONE_GROUP: ${{ matrix.group }}
     runs-on: ubuntu-24.04
     timeout-minutes: 38
     steps:
@@ -97,6 +105,6 @@ jobs:
       - if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: android
+          name: android-${{ matrix.group }}
           path: samples.jsonl
           retention-days: 7

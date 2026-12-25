@@ -20,6 +20,10 @@ cases = {
     "photos": (32, 2 * MiB),
     "big": (1, 256 * MiB),
 }
+group = os.environ.get("PHONE_GROUP", "all")
+assert group in ("regular", "large", "all")
+order = [name for name in cases if name != "warm" and
+         (group == "all" or (name == "big") == (group == "large"))]
 expected = {}
 lab = Path("build/lab").resolve()
 output = lab / "inbox"
@@ -35,6 +39,8 @@ def digest(p):
 def fixtures():
     rng = random.Random(102)
     for name, (count, size) in cases.items():
+        if name != "warm" and name not in order:
+            continue
         d = lab / "src" / name
         d.mkdir(parents=True)
         for i in range(count):
@@ -208,20 +214,20 @@ def main():
                 else:
                     raise RuntimeError("No phone response")
             sleep(0.5)
-            order = ["medium", "large", "batch", "batch64", "docs", "photos", "big"]
-            for name in ["warm"] if rep == 0 else order[rep % 7 :] + order[: rep % 7]:
+            pivot = rep % len(order)
+            for name in ["warm"] if rep == 0 else order[pivot :] + order[: pivot]:
                 measure(mode, name, rep, f)
             if f and f.sock:
                 f.quit()
     server.terminate()
     rows = [json.loads(x) for x in evidence.read_text().splitlines()]
-    assert len(rows) == 108 and not passive
+    assert len(rows) == 3 + 15 * len(order) and not passive
     with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
         print(
             "Android 11 emulator to Linux, warm runs only. See source for timing and caveats.\n\n|Case|Mode|Median MiB/s after file sync|Median seconds|\n|---|---|---|---|",
             file=summary,
         )
-        for case in ["medium", "large", "batch", "batch64", "docs", "photos", "big"]:
+        for case in order:
             for mode in ["shareme", "tls", "wireferry"]:
                 data = [r for r in rows if r["case"] == case and r["mode"] == mode]
                 assert len(data) == 5
