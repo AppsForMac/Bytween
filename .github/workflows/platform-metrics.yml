@@ -1,0 +1,93 @@
+name: Additional platform measurements
+on:
+  push:
+    branches: [perf/stream-v1]
+permissions:
+  contents: read
+jobs:
+  desktop:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.50.1'
+          cache: true
+      - uses: actions/setup-go@v6
+        with:
+          go-version: '1.27.5'
+          cache: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - uses: actions/checkout@v6
+        with:
+          repository: d-ranjan/wireferry
+          ref: e8d82f1a3585831473b04fb34c143a495b8775d7
+          path: build/wireferry
+          persist-credentials: false
+      - uses: actions/checkout@v6
+        with:
+          repository: schollz/croc
+          ref: b58e88b7ef34d6cc4549fa431653212916c54988
+          path: build/croc
+          persist-credentials: false
+      - name: Compile four encrypted senders for the same loopback interface
+        shell: bash
+        run: |
+          set -euo pipefail
+          ext=""
+          if [[ $RUNNER_OS == Windows ]]; then ext=".exe"; fi
+          mkdir -p build/platform build/stable
+          git archive d81d4b967b7259db728a39bf8ff2385c30cc2976 | tar -x -C build/stable
+          for version in Bytween stable; do
+            (
+              out="build/platform"
+              if [[ $version == stable ]]; then cd build/stable; out="../platform"; fi
+              flutter pub get --enforce-lockfile
+              python -c 'from pathlib import Path; p=Path("tool/lab/peer.dart"); s=p.read_text(); assert s.count("10.71.0.2")==1; p.write_text(s.replace("10.71.0.2","127.0.0.1"))'
+              dart compile exe tool/lab/peer.dart -o "$out/$version$ext"
+            )
+          done
+          (cd build/croc && go build -mod=readonly -o "../platform/croc$ext" .)
+          (cd build/wireferry && cargo build --locked --release -p wireferry --example bench_peer)
+          cp "build/wireferry/target/release/examples/bench_peer$ext" "build/platform/WireFerry$ext"
+      - run: python -m pip install --only-binary=":all:" psutil==7.0.0
+      - name: Rotate senders and verify file trees
+        run: python tool/platform_lab/desktop.py
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: metrics-${{ runner.os }}
+          path: desktop.jsonl
+          if-no-files-found: error
+          retention-days: 7
+  ios:
+    runs-on: macos-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.50.1'
+          cache: true
+      - name: Measure encrypted transfers inside a disposable iPhone simulator
+        run: bash tool/platform_lab/ios.sh
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: metrics-iOS
+          path: ios-*.jsonl
+          if-no-files-found: error
+          retention-days: 7

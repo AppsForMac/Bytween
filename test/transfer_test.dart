@@ -187,6 +187,30 @@ void main() {
   });
 
   test(
+    'concurrent file scan cannot bypass a changed receiver identity',
+    () async {
+      await startReceiver();
+      final sender = Sender(source, () => 'test', senderId, () {});
+      final file = await content('pin.bin', 32768);
+      final wrong = Peer('Receiver', peer.host, peer.port, senderId.pin);
+      await expectLater(
+        sender.createVerified(wrong, [file.path], encrypted: true),
+        throwsA(
+          isA<TransferException>().having((e) => e.status, 'status', 403),
+        ),
+      );
+      expect(await source.read(), isEmpty);
+      expect(offers, 0);
+      final job = await sender.createVerified(peer, [
+        file.path,
+      ], encrypted: true);
+      await sender.run(job);
+      expect(job.state, JobState.complete);
+      expect(offers, 1);
+    },
+  );
+
+  test(
     'queued sends survive restart and can be cancelled while offline',
     () async {
       await startReceiver();

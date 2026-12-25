@@ -1,0 +1,28 @@
+set -euo pipefail
+[[ "$GITHUB_ACTIONS" == true && "$RUNNER_ENVIRONMENT" == github-hosted ]]
+id=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; print(next(d["udid"] for k,v in json.load(sys.stdin)["devices"].items() if ".iOS-" in k for d in v if d["name"].startswith("iPhone")))')
+xcrun simctl bootstatus "$id" -b
+trap 'xcrun simctl shutdown "$id" || true' EXIT
+bundle=io.github.appsformac.bytween
+root=$PWD
+mkdir -p build/stable/tool/platform_lab
+git archive d81d4b967b7259db728a39bf8ff2385c30cc2976 | tar -x -C build/stable
+cp tool/platform_lab/mobile.dart build/stable/tool/platform_lab/
+for variant in candidate stable; do
+  cd "$root"
+  if [[ $variant == stable ]]; then cd build/stable; fi
+  flutter pub get --enforce-lockfile
+  flutter build ios --simulator --debug -t tool/platform_lab/mobile.dart --dart-define=PLATFORM_LAB=true
+  xcrun simctl install "$id" build/ios/iphonesimulator/Runner.app
+  xcrun simctl launch "$id" "$bundle"
+  data=$(xcrun simctl get_app_container "$id" "$bundle" data)
+  for ((n=0;n<240;n++)); do
+    if [[ -f "$data/tmp/metrics.error" ]]; then cat "$data/tmp/metrics.error"; exit 1; fi
+    if [[ -f "$data/tmp/metrics.done" ]]; then break; fi
+    sleep 2
+  done
+  test -f "$data/tmp/metrics.done"
+  cp "$data/tmp/metrics.jsonl" "$root/ios-$variant.jsonl"
+  test "$(wc -l < "$root/ios-$variant.jsonl")" -eq 24
+  xcrun simctl uninstall "$id" "$bundle"
+done

@@ -1,0 +1,75 @@
+import 'dart:async';
+
+import 'package:bytween/core/chunk_queue.dart';
+import 'package:bytween/core/models.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+void main() {
+  const chunk = parallelChunkSize;
+  Job fresh() => Job(
+    id: secret(),
+    token: secret(),
+    peer: Peer('peer', '127.0.0.1', defaultPort, 'a' * 64),
+    entries: [const Entry('file', 36 * chunk + 13)],
+    encrypted: true,
+    incoming: false,
+    state: JobState.sending,
+    created: DateTime.now(),
+  );
+  test('sliding window refills before a slower range finishes and skips durable ranges', () async {
+    final job = fresh();
+    job.offsets[0] = 32;
+    job.recordChunk(0, chunk * 5);
+    final seen = <int>{};
+    final unblock = Completer<void>();
+    final queue = ChunkQueue(job, 0);
+    await queue.drain(4, () => false, (start, end) async {
+      expect(seen.add(start), isTrue);
+      expect(start, lessThan(job.offsets[0] + parallelChunkWindow * chunk));
+      if (start == 3 * chunk) {
+        await unblock.future.timeout(const Duration(seconds: 2));
+      }
+      if (start == 16 * chunk) unblock.complete();
+      job.recordChunk(0, end);
+    });
+    expect(seen, contains(32));
+    expect(seen, isNot(contains(4 * chunk)));
+    expect(seen.length, 36);
+    expect(job.offsets[0], job.total);
+  });
+  test(
+    'failed range wakes blocked workers and drains in-flight writes',
+    () async {
+      final job = fresh();
+      var active = 0;
+      final full = Completer<void>();
+      await expectLater(
+        ChunkQueue(job, 0).drain(4, () => false, (start, end) async {
+          active++;
+          try {
+            if (start == 0) {
+              await full.future.timeout(const Duration(seconds: 2));
+              throw StateError('disk');
+            }
+            if (end == parallelChunkWindow * chunk) full.complete();
+            job.recordChunk(0, end);
+          } finally {
+            active--;
+          }
+        }),
+        throwsStateError,
+      );
+      expect(active, 0);
+      expect(job.offsets[0], 0);
+    },
+  );
+  test('pause does not claim more work', () async {
+    var count = 0;
+    final job = fresh();
+    await ChunkQueue(job, 0).drain(4, () => count >= 2, (start, end) async {
+      count++;
+      job.recordChunk(0, end);
+    });
+    expect(count, 2);
+  });
+}

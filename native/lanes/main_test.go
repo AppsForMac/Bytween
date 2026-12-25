@@ -203,3 +203,38 @@ func TestOffer(t *testing.T) {
 		t.Fatal("invalid key accepted")
 	}
 }
+
+func TestDocumentRangeLease(t *testing.T) {
+	s, d := pair(t)
+	f, err := os.Open(s.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	want, err := os.ReadFile(s.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.FD = int(f.Fd())
+	s.Path = ""
+	if a, b := runPair(t, s, d); a != nil || b != nil {
+		t.Fatal(a, b)
+	}
+	got, err := os.ReadFile(d.Path)
+	if err != nil || !bytes.Equal(got[s.Offset:s.Offset+s.Length], want[s.Offset:s.Offset+s.Length]) {
+		t.Fatal("bad range", err)
+	}
+	if pos, err := f.Seek(0, 1); err != nil || pos != 0 {
+		t.Fatal("changed or closed lease", pos, err)
+	}
+	for _, bad := range []spec{{FD: 2}, {FD: s.FD, Plain: true}, {FD: s.FD, Cert: "receiver"}, {FD: s.FD, Path: d.Path}} {
+		bad.Host = s.Host
+		bad.Length = s.Length
+		bad.Port = 65001
+		bad.Ticket = s.Ticket
+		bad.Pin = s.Pin
+		if _, err := start(bad); err == nil {
+			t.Fatal("accepted ambiguous or unauthorized descriptor")
+		}
+	}
+}

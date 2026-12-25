@@ -7,6 +7,7 @@ import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart' as crypto;
 
+import 'chunk_queue.dart';
 import 'identity.dart';
 import 'tls_transport.dart';
 import 'range_worker.dart';
@@ -227,6 +228,17 @@ int encryptedWorkerMinimum(
       : compactParallelMinimum;
 }
 
+int? _documentFd(SourceLease lease) {
+  const prefix = '/proc/self/fd/';
+  if (!Platform.isAndroid ||
+      lease.close == null ||
+      !lease.file.path.startsWith(prefix)) {
+    return null;
+  }
+  final n = int.tryParse(lease.file.path.substring(prefix.length));
+  return n != null && n >= 3 ? n : null;
+}
+
 class Sender {
   Sender(
     this.journal,
@@ -252,6 +264,24 @@ class Sender {
   /// Byte progress is reported at most about ten times a second; state
   /// changes still call [onUpdate] directly.
   late final _progress = UpdateThrottle(onProgress ?? onUpdate);
+
+  // A known device still has to prove its pin. Only local metadata is
+  // prepared concurrently. No offer can be made until both checks pass.
+  Future<Job> createVerified(
+    Peer target,
+    List<String> paths, {
+    required bool encrypted,
+    Future<FileStat> Function(String)? statSource,
+  }) async {
+    if (target.invite != null) {
+      throw const TransferException('Use pairing for invitations.');
+    }
+    final proof = probePeer(target.host, target.port, pin: target.pin);
+    // Observe early failures even if the local scan fails first.
+    proof.ignore();
+    final entries = await buildManifest(paths, statSource: statSource);
+    return create(await proof, entries, encrypted: encrypted);
+  }
 
   Future<Job> create(
     Peer peer,
@@ -329,14 +359,26 @@ class Sender {
     try {
       job.state = JobState.waiting;
       job.error = null;
-      await journal.write(job);
+      // Prepare the signed offer while the local durable state write is in
+      // flight. Never send it before that write succeeds.
+      final saved = journal.write(job);
+      final Uint8List? envelope;
+      try {
+        envelope = reconnect ? null : _signedOffer(job, connectedInvite);
+      } finally {
+        await saved;
+      }
       onUpdate();
       if (channels.paused) return;
       ({int port, String ticket, String key})? plainBatch;
       var offer = reconnect
           // A missing checkpoint must not create a new offer automatically.
           ? await channels.request('/v1/status', headers: _credentials(job))
-          : await _offer(job, channels, connectedInvite);
+          : await channels.request(
+              '/v1/offer',
+              body: envelope!,
+              timeout: const Duration(seconds: 115),
+            );
       // A restarted sender can arrive before the previous TCP streams
       // have drained. Re-read the durable offsets after their owners exit.
       for (var attempt = 0; offer['activeRanges'] == true; attempt++) {
@@ -397,7 +439,8 @@ class Sender {
           advertisedParallel is int &&
           advertisedParallel >= 2;
       final limit =
-          Platform.isLinux &&
+          (Platform.isLinux ||
+                  (Platform.isAndroid && Platform.numberOfProcessors >= 2)) &&
               hasRangeWorkers &&
               offer['rangeWorker'] == 1 &&
               job.encrypted &&
@@ -542,6 +585,7 @@ class Sender {
         File source,
         int offset,
         int end, {
+        int? documentFd,
         bool stream = false,
         bool parallel = false,
         String? hash,
@@ -569,7 +613,10 @@ class Sender {
         final Map<String, dynamic> result;
         try {
           if (workers &&
-              !(job.encrypted && source.path.startsWith('/proc/self/fd/')) &&
+              (!source.path.startsWith('/proc/') ||
+                  (job.encrypted &&
+                      documentFd != null &&
+                      hasDocumentWorkers)) &&
               (parallel ||
                   (job.entries[index].size >= workerMinimum &&
                       !stream &&
@@ -590,6 +637,7 @@ class Sender {
                 if (lanes == null || channels.stopping) return false;
                 final worker = await RangeGroup.open(
                   file: source,
+                  documentFd: documentFd,
                   host: job.peer.host,
                   offset: offset,
                   length: length,
@@ -948,6 +996,7 @@ class Sender {
                     offset,
                     end,
                     stream: stream,
+                    documentFd: _documentFd(lease),
                     hash: hash,
                     bytes: bytes,
                   );
@@ -1051,52 +1100,36 @@ class Sender {
             }
             job.recordChunk(stripe, value);
           }
-          // Keep the amount of data ahead of the contiguous checkpoint bounded
-          // even when a single chunk stalls while other connections are fast.
-          while (!channels.stopping && job.offsets[stripe] < entry.size) {
-            var next = job.offsets[stripe];
-            final windowEnd =
-                next + parallelChunkWindow * job.parallelChunkBytes;
-            Future<void> sendChunks() async {
+          await ChunkQueue(job, stripe).drain(
+            concurrency,
+            () => channels.stopping,
+            (start, end) async {
               try {
-                while (!channels.stopping &&
-                    next < entry.size &&
-                    next < windowEnd) {
-                  final start = next;
-                  final end = job.nextParallelChunkEnd(stripe, start);
-                  next = end;
-                  if (job.completedChunks[stripe]?.contains(end) == true) {
-                    continue;
-                  }
-                  final prepared = job.encrypted || workers
-                      ? null
-                      : await _readVerifiedChunk(source.path, start, end);
-                  if (channels.stopping) return;
-                  await sendRange(
-                    stripe,
-                    source,
-                    start,
-                    end,
-                    parallel: true,
-                    hash:
-                        prepared?.hash ??
-                        (!job.encrypted && !workers
-                            ? await _hashRange(source.path, start, end)
-                            : null),
-                    bytes: prepared?.bytes,
-                  );
-                }
+                final prepared = job.encrypted || workers
+                    ? null
+                    : await _readVerifiedChunk(source.path, start, end);
+                if (channels.stopping) return;
+                await sendRange(
+                  stripe,
+                  source,
+                  start,
+                  end,
+                  parallel: true,
+                  documentFd: _documentFd(lease),
+                  hash:
+                      prepared?.hash ??
+                      (!job.encrypted && !workers
+                          ? await _hashRange(source.path, start, end)
+                          : null),
+                  bytes: prepared?.bytes,
+                );
               } catch (_) {
                 channels.failed = true;
                 channels.abortUploads();
                 rethrow;
               }
-            }
-
-            await Future.wait([
-              for (var i = 0; i < concurrency; i++) sendChunks(),
-            ]);
-          }
+            },
+          );
           if (!channels.stopping) await _validateSource(entry, source);
         } finally {
           await lease.close?.call();
@@ -1209,11 +1242,7 @@ class Sender {
     }
   }
 
-  Future<Map<String, dynamic>> _offer(
-    Job job,
-    _Channels channels,
-    String? connectedInvite,
-  ) {
+  Uint8List _signedOffer(Job job, String? connectedInvite) {
     final body = <String, dynamic>{
       'id': job.id,
       'token': job.token,
@@ -1223,16 +1252,12 @@ class Sender {
       'invite': ?(connectedInvite ?? job.peer.invite),
       'entries': job.entries.map((entry) => entry.toJson()).toList(),
     };
-    return channels.request(
-      '/v1/offer',
-      body: utf8.encode(
-        jsonEncode({
-          'offer': body,
-          'certificate': identity.certificate,
-          'signature': identity.sign(job.peer.pin, body),
-        }),
-      ),
-      timeout: const Duration(seconds: 115),
+    return utf8.encode(
+      jsonEncode({
+        'offer': body,
+        'certificate': identity.certificate,
+        'signature': identity.sign(job.peer.pin, body),
+      }),
     );
   }
 
@@ -1422,14 +1447,19 @@ const uploadBlockSize = fileBlockSize;
 /// calling isolate instead of being read twice through a short-lived worker.
 const _inlineHashBytes = 256 * 1024;
 
-Stream<Uint8List> _fileBlocks(File source, int start, int end) =>
-    readFileBlocks(
-      source,
-      start,
-      end,
-      changed: () =>
-          const TransferException('The source file changed during transfer.'),
-    );
+Stream<Uint8List> _fileBlocks(
+  File source,
+  int start,
+  int end,
+) => readFileBlocks(
+  source,
+  start,
+  end,
+  // Start feeding TLS before a full MiB has crossed Android's storage bridge.
+  blockSize: Platform.isAndroid ? 256 * 1024 : fileBlockSize,
+  changed: () =>
+      const TransferException('The source file changed during transfer.'),
+);
 
 /// Reads a whole small source file for a bundle and checks that it is still
 /// the file that was offered.

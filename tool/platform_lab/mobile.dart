@@ -1,0 +1,161 @@
+// Test-only simulator entry point. Never bind the auto-accept receiver to LAN.
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+import 'dart:math';
+import 'dart:typed_data';
+
+import 'package:bytween/core/identity.dart';
+import 'package:bytween/core/journal.dart';
+import 'package:bytween/core/models.dart';
+import 'package:bytween/core/receiver.dart';
+import 'package:bytween/core/sender.dart';
+import 'package:crypto/crypto.dart';
+import 'package:flutter/widgets.dart';
+
+Future<void> main() async {
+  if (!const bool.fromEnvironment('PLATFORM_LAB')) throw StateError('Lab only');
+  WidgetsFlutterBinding.ensureInitialized();
+  runApp(const SizedBox.shrink());
+  final path = '${Directory.systemTemp.path}/metrics';
+  try {
+    await measure(File('$path.jsonl'));
+    await File('$path.done').writeAsString('OK');
+  } catch (error, stack) {
+    await File('$path.error').writeAsString('$error\n$stack');
+    rethrow;
+  }
+}
+
+Future<void> measure(File results) async {
+  final root = await Directory.systemTemp.createTemp('isolated');
+  final id = Identity.generate();
+  final inbox = Journal(
+    Directory('${root.path}/rx'),
+    Directory('${root.path}/output'),
+  );
+  final outbox = Journal(
+    Directory('${root.path}/tx'),
+    Directory('${root.path}/unused'),
+  );
+  var watch = Stopwatch();
+  var approval = 0;
+  final server = Receiver(
+    identity: id,
+    journal: inbox,
+    jobs: [],
+    deviceName: () => 'Simulator',
+    allowPlain: () => false,
+    onUpdate: () {},
+    onOffer: (offer) {
+      if (offer == null) return;
+      approval = watch.elapsedMicroseconds;
+      offer.decide(true);
+    },
+  );
+  const host = '127.0.0.1';
+  try {
+    await inbox.initialize();
+    await outbox.initialize();
+    await server.start(host: host, port: 0);
+    final sender = Sender(outbox, () => 'Lab', Identity.generate(), () {});
+    final rng = Random(129);
+    final block = Uint8List(1 << 20);
+    for (final (count, size) in [
+      (1, 8 << 20),
+      (1, 64 << 20),
+      (32, 2 << 20),
+      (128, 64 << 10),
+    ]) {
+      final inputs = <String>[];
+      final checks = <String, Digest>{};
+      for (var i = 0; i < count; i++) {
+        final name = 'part-$i.bin';
+        final f = File('${root.path}/$name');
+        final sink = f.openWrite();
+        for (var pos = 0; pos < size; pos += block.length) {
+          for (var j = 0; j < block.length; j += 4096) {
+            block[j] = rng.nextInt(256);
+          }
+          sink.add(block.sublist(0, min(size - pos, block.length)));
+        }
+        await sink.close();
+        inputs.add(f.path);
+        checks[name] = await sha256.bind(f.openRead()).single;
+      }
+      for (var trial = 0; trial <= 5; trial++) {
+        approval = 0;
+        final before = ProcessInfo.currentRss;
+        var high = before;
+        final sample = Timer.periodic(const Duration(milliseconds: 50), (_) {
+          high = max(high, ProcessInfo.currentRss);
+        });
+        watch = Stopwatch()..start();
+        final peer = await probePeer(host, server.port!, pin: id.pin);
+        final probe = watch.elapsedMicroseconds;
+        final job = await sender.create(
+          peer,
+          await buildManifest(inputs),
+          encrypted: true,
+        );
+        await sender.run(job);
+        watch.stop();
+        sample.cancel();
+        high = max(high, ProcessInfo.currentRss);
+        final incoming = server.jobs[job.id]!;
+        if (approval <= 0 ||
+            job.state != JobState.complete ||
+            incoming.state != JobState.complete ||
+            job.done != size * count ||
+            incoming.done != job.done) {
+          throw StateError('Incomplete transfer: ${job.error}');
+        }
+        final folder = inbox.destination(incoming);
+        final files = await folder
+            .list(recursive: true)
+            .where((x) => x is File)
+            .cast<File>()
+            .toList();
+        final flush = Stopwatch()..start();
+        for (final f in files) {
+          final handle = await f.open(mode: FileMode.append);
+          try {
+            await handle.flush();
+          } finally {
+            await handle.close();
+          }
+        }
+        flush.stop();
+        final outstanding = Map.of(checks);
+        for (final f in files) {
+          if (outstanding.remove(f.uri.pathSegments.last) !=
+              await sha256.bind(f.openRead()).single) {
+            throw StateError('Invalid output');
+          }
+        }
+        if (outstanding.isNotEmpty) throw StateError('Missing files');
+        final row = {
+          'files': count,
+          'size': size,
+          'trial': trial,
+          'approved_us': approval,
+          'probe_us': probe,
+          'reported_us': watch.elapsedMicroseconds,
+          'extra_sync_us': flush.elapsedMicroseconds,
+          'sampled_rss_bytes': high,
+          'initial_rss_bytes': before,
+          'checked': files.length,
+        };
+        await results.writeAsString(
+          '${jsonEncode(row)}\n',
+          mode: FileMode.append,
+          flush: true,
+        );
+        await folder.delete(recursive: true);
+      }
+    }
+  } finally {
+    await server.stop();
+    await root.delete(recursive: true);
+  }
+}

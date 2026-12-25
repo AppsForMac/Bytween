@@ -46,6 +46,9 @@ final _bindings = _load();
 int completedWorkerRanges = 0;
 bool get hasRangeWorkers => _bindings != null;
 
+bool get hasDocumentWorkers =>
+    nativeTransport?.providesSymbol('BytweenDocumentRanges') == true;
+
 bool get hasBundleWorkers => _bindings?.startBundle != null;
 
 class RangeWorker {
@@ -56,6 +59,7 @@ class RangeWorker {
   static int _next = 0;
   static RangeWorker? open({
     File? file,
+    int? documentFd,
     List<Map<String, Object>>? files,
     required String host,
     required String ticket,
@@ -66,6 +70,14 @@ class RangeWorker {
     Peer? peer,
     int port = 0,
   }) {
+    if (documentFd != null &&
+        (documentFd < 3 ||
+            !encrypted ||
+            receiver != null ||
+            file == null ||
+            !hasDocumentWorkers)) {
+      return null;
+    }
     if ((file == null) == (files == null)) return null;
     if (files != null && (!encrypted || !hasBundleWorkers)) return null;
     if (!hasRangeWorkers || !isLocal(host) || !isId(ticket)) return null;
@@ -81,7 +93,10 @@ class RangeWorker {
     for (var i = 0; i < (tvLab && receiver != null ? 12 : 1); i++) {
       final bytes = utf8.encode(
         jsonEncode({
-          if (file != null) 'path': file.absolute.path,
+          if (documentFd != null)
+            'fd': documentFd
+          else if (file != null)
+            'path': file.absolute.path,
           'files': ?files,
           'host': host,
           'offset': offset,
@@ -203,6 +218,7 @@ class RangeGroup {
   final endpoints = <LaneEndpoint>[];
   static Future<RangeGroup?> open({
     required File file,
+    int? documentFd,
     required String host,
     required int offset,
     required int length,
@@ -227,6 +243,7 @@ class RangeGroup {
         final ticket = targets == null ? secret() : targets[i].ticket;
         final worker = RangeWorker.open(
           file: file,
+          documentFd: documentFd,
           host: host,
           ticket: ticket,
           offset: slice.offset,

@@ -44,7 +44,7 @@ type spec struct {
 	Files                              []bundleFile
 	Path, Host, Key, Cert, Pin, Ticket string
 	Offset, Length                     int64
-	Port                               int
+	Port, FD                           int
 	Plain                              bool
 }
 
@@ -66,6 +66,9 @@ func listen(ip string, port int) (*net.TCPListener, error) {
 }
 
 func start(s spec) (int64, error) {
+	if s.FD != 0 && (s.FD < 3 || s.Files != nil || s.Path != "" || s.Plain || s.Cert != "") {
+		return 0, invalid
+	}
 	if s.Files != nil && !validBundle(s) {
 		return 0, invalid
 	}
@@ -225,7 +228,17 @@ func (op *operation) transfer(s spec, ln *net.TCPListener, done <-chan struct{})
 	if receiving {
 		flag = os.O_WRONLY
 	}
-	f, err := os.OpenFile(s.Path, flag|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	var f *os.File
+	if s.FD != 0 {
+		if receiving || s.Plain || s.FD < 3 || s.Path != "" {
+			return invalid
+		}
+		// Duplicate only the sender's local document lease. ReadAt shares
+		// neither a seek cursor nor ownership with another worker.
+		f, err = (bundleFile{FD: s.FD}).source()
+	} else {
+		f, err = os.OpenFile(s.Path, flag|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	}
 	if err != nil {
 		return err
 	}
@@ -278,6 +291,9 @@ func (op *operation) transfer(s spec, ln *net.TCPListener, done <-chan struct{})
 	// File and journal flush follow in Dart. Only its HTTPS response is an ack.
 	return nil
 }
+
+//export BytweenDocumentRanges
+func BytweenDocumentRanges() C.int { return 1 }
 
 //export BytweenStart
 func BytweenStart(config *C.char) C.longlong {
