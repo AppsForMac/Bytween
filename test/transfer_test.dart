@@ -7,6 +7,7 @@ import 'package:crypto/crypto.dart' as crypto;
 import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:bytween/app_state.dart';
+import 'package:bytween/ui/clipboard_text.dart';
 import 'package:bytween/core/identity.dart';
 import 'package:bytween/core/journal.dart';
 import 'package:bytween/core/models.dart';
@@ -184,6 +185,28 @@ void main() {
   tearDown(() async {
     await receiver.stop();
     await deleteSettled(temporary);
+  });
+
+  test('clipboard text survives an encrypted transfer without exposing contents in metadata', () async {
+    await startReceiver();
+    const text = '  Two lines 🌈\nمرحبا\n';
+    final path = await stageClipboardText(source, text);
+    final sender = Sender(source, () => 'Computer', senderId, () {});
+    final outgoing = await sender.create(
+      peer,
+      await buildManifest([path]),
+      encrypted: true,
+    );
+    expect(hasClipboardText(outgoing), isFalse);
+    expect(jsonEncode(outgoing.toJson()), isNot(contains('Two lines')));
+    await sender.run(outgoing);
+    expect(outgoing.state, JobState.complete, reason: outgoing.error);
+    final incoming = receiver.jobs[outgoing.id]!;
+    expect(incoming.encrypted, isTrue);
+    expect(
+      await readClipboardText(destination, incoming, incoming.entries.single),
+      text,
+    );
   });
 
   test(

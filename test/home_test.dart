@@ -43,7 +43,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Add folder'), findsOneWidget);
       expect(find.text('Folders'), findsNothing);
-      expect(find.text('Text'), findsNothing);
+      expect(find.text('Add text'), tv ? findsNothing : findsOneWidget);
       if (tv) {
         await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
         await tester.sendKeyEvent(LogicalKeyboardKey.enter);

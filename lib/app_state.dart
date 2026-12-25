@@ -391,7 +391,8 @@ class AppState extends ChangeNotifier {
       journal,
       identity,
       await journal.read(
-        cleanDrafts: Platform.isMacOS || Platform.isIOS || Platform.isAndroid,
+        // All platforms now stage clipboard drafts in the imports directory.
+        cleanDrafts: true,
         cleanDocuments: !Platform.isAndroid
             ? null
             : (retained) async {
@@ -840,7 +841,9 @@ class AppState extends ChangeNotifier {
     }
   }
 
-  Future<List<String>?> takeSharedItems() async {
+  Future<List<String>?> takeSharedItems({
+    Future<void> Function(String)? onText,
+  }) async {
     final id = secret();
     final target = p.join(journal.imports.path, id);
     final documents = p.join(journal.documents.path, id);
@@ -850,6 +853,10 @@ class AppState extends ChangeNotifier {
         {'target': target, 'documents': documents},
       );
       if (value == null) return null;
+      if (value['text'] case final String text) {
+        await onText?.call(text);
+        return null;
+      }
       return List<String>.from(value['paths'] as List? ?? []);
     } on PlatformException catch (error) {
       for (final path in [target, documents]) {

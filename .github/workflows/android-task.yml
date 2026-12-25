@@ -1,0 +1,45 @@
+name: Android notification and clipboard regression
+on:
+  push:
+    branches: [fix/clipboard-recent-task]
+permissions:
+  contents: read
+jobs:
+  android:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.50.1'
+          cache: true
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Build the production entry point and desktop sender
+        run: |
+          flutter pub get --enforce-lockfile
+          flutter build apk --debug --target-platform android-x64
+          dart compile exe tool/android_task/send.dart -o build/task-send
+      - name: Verify two background accept actions and a text share on Android 16
+        run: |
+          set -euo pipefail
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$PATH"
+          sudo chown "$USER" /dev/kvm
+          image="system-images;android-36;google_apis;x86_64"
+          sdkmanager "$image" emulator > build/android-sdk.log
+          avdmanager create avd -n phone -k "$image" -d pixel_6 <<< no
+          adb start-server
+          emulator @phone -no-window -no-audio -no-boot-anim -gpu swiftshader -no-snapshot -memory 3072 -cores 2 -camera-back none > build/emulator.log 2>&1 &
+          guest=$!
+          trap 'adb logcat -d -s flutter AndroidRuntime | tail -30 || true; kill "$guest" || true' EXIT
+          timeout 240 bash -c 'until [[ $(adb shell getprop sys.boot_completed 2>/dev/null | tr -d "\r") == 1 ]]; do sleep 3; done'
+          adb shell input keyevent 82
+          adb install -t build/app/outputs/flutter-apk/app-debug.apk
+          adb shell pm grant io.github.appsformac.bytween android.permission.POST_NOTIFICATIONS
+          python3 -u tool/android_task/check.py

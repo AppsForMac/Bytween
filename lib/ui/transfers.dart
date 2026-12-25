@@ -6,6 +6,7 @@ import '../app_state.dart';
 import '../tv/tv_platform.dart';
 import '../core/models.dart';
 import '../core/receiver.dart';
+import 'clipboard_text.dart';
 import 'pairing.dart';
 import 'theme.dart';
 import 'transfer_index.dart';
@@ -619,6 +620,14 @@ class _TransfersPageState extends State<TransfersPage> {
                         await app.receiver.setPaused(job, false);
                         if (!job.receiverConnects) await app.receive(true);
                       }),
+                    ),
+                  if (!widget.tv && hasClipboardText(job))
+                    OutlinedButton.icon(
+                      icon: const Icon(Icons.content_copy_outlined),
+                      label: const Text('Copy text'),
+                      onPressed: () => widget.action(
+                        () => previewClipboardText(context, app.journal, job),
+                      ),
                     ),
                   if (job.incoming &&
                       (job.state == JobState.complete ||
