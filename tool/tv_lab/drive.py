@@ -116,7 +116,12 @@ except Exception as exc:
     failures.append('remote control')
     if 'proc' in globals() and proc.poll() is None:
         proc.terminate()
-    capture('ui-check')
+    # An offline guest cannot supply a diagnostic screenshot. Keep the
+    # original exception instead of hiding it behind a second ADB error.
+    try:
+        capture('ui-check')
+    except sp.SubprocessError:
+        raise exc from None
 shell(f'am force-stop {pkg}')
 app('touch files/lab')
 Path('tv.pin').unlink(missing_ok=True)

@@ -26,5 +26,15 @@ fi
 codesign --verify --deep --strict "$stage/Bytween.app"
 ln -s /Applications "$stage/Applications"
 mkdir -p "$(dirname "$output")"
-hdiutil create -ov -format UDZO -volname Bytween -srcfolder "$stage" "$output"
+# A hosted runner can briefly report a busy disk image service. Retry
+# only that error, without rebuilding or changing the signed contents.
+for attempt in 1 2 3; do
+  if result=$(hdiutil create -ov -format UDZO -volname Bytween -srcfolder "$stage" "$output" 2>&1); then
+    printf '%s\n' "$result"
+    break
+  fi
+  printf '%s\n' "$result" >&2
+  if [[ "$result" != *"Resource busy"* || "$attempt" == 3 ]]; then exit 1; fi
+  sleep "$((attempt * 3))"
+done
 hdiutil verify "$output"

@@ -169,6 +169,9 @@ def croc_copy(path):
 
 
 def transfer(tool, path, expected, *, blocked=False):
+    # Reset before any fast return, including croc's separate command.
+    transfer.setup_us = None
+    transfer.native_ranges = 0
     dest = f'{IP}:{WORK}/{tool}/'
     commands = {
         'Bytween': [PEER, 'send', path],
@@ -211,9 +214,10 @@ def transfer(tool, path, expected, *, blocked=False):
             print(receiver.tail)
         raise RuntimeError(f'{tool}: {proc.stdout[-800:]!r} {proc.stderr[-800:]!r}')
     layout = verify(tool, expected)
-    transfer.setup_us = None
     if tool == 'Bytween':
         for line in proc.stdout.splitlines():
+            if line.startswith(b'WORKERS OK '):
+                transfer.native_ranges = int(line.split()[-1])
             if line.startswith(b'SETUP_US '):
                 transfer.setup_us = json.loads(line.split(None, 1)[1])
     if os.getenv('SPEED_TEST') and tool == 'Bytween' and len(expected) == 128:
@@ -282,6 +286,9 @@ def compare(profile, count, size):
                 row['sync']=verify.sync
             if transfer.setup_us:
                 row['setup_us'] = transfer.setup_us
+            if os.getenv('SPEED_TEST') and tool == 'Bytween':
+                check(transfer.setup_us is not None, 'Missing setup trace')
+                row['native_ranges'] = transfer.native_ranges
             print('SAMPLE', json.dumps(row, separators=(',', ':')))
 
 

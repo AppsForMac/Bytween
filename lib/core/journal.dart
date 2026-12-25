@@ -196,14 +196,58 @@ class Journal {
     }
   }
 
-  Future<void> write(Job job) => _inOrder(
-    job,
-    (file) => job.entries.length >= 1500
-        ? _writeLargeRecord(file.path, job)
-        : saveJson(file, job.toJson()),
-  );
+  // create() and run() can request the identical outgoing waiting record.
+  // Only reuse our own successful flush, once, within the per-file queue.
+  // Never infer a durable checkpoint from the path or job id alone.
+  final _waiting = Expando<Uint8List>();
+
+  Future<void> write(Job job) => _inOrder(job, (file) async {
+    final prior = _waiting[job];
+    _waiting[job] = null;
+    if (job.entries.length >= 1500) {
+      return _writeLargeRecord(file.path, job);
+    }
+    if (job.incoming || job.state != JobState.waiting || job.autoResume) {
+      return saveJson(file, job.toJson());
+    }
+    final bytes = utf8.encode(jsonEncode(job.toJson()));
+    if (prior != null &&
+        _equalBytes(prior, bytes) &&
+        await _matchesRecord(file, bytes)) {
+      return;
+    }
+    await _saveBytes(file, bytes);
+    if (bytes.length <= 128 * 1024) _waiting[job] = bytes;
+  });
+
+  static bool _equalBytes(Uint8List a, Uint8List b) {
+    if (a.length != b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      if (a[i] != b[i]) return false;
+    }
+    return true;
+  }
+
+  static Future<bool> _matchesRecord(File file, Uint8List bytes) async {
+    try {
+      if (await FileSystemEntity.type(file.path, followLinks: false) !=
+          FileSystemEntityType.file) {
+        return false;
+      }
+      final handle = await file.open();
+      try {
+        return _equalBytes(bytes, await handle.read(bytes.length + 1));
+      } finally {
+        await handle.close();
+      }
+    } on FileSystemException {
+      // The regular atomic save must succeed before an offer can leave.
+      return false;
+    }
+  }
 
   Future<void> remove(Job job) => _inOrder(job, (file) async {
+    _waiting[job] = null;
     await clearCheckpoints(job);
     await file.delete();
   });
@@ -504,8 +548,11 @@ class UpdateThrottle {
   }
 }
 
-Future<void> saveJson(File target, Object? data) async {
+Future<void> saveJson(File target, Object? data) async =>
+    _saveBytes(target, utf8.encode(jsonEncode(data)));
+
+Future<void> _saveBytes(File target, Uint8List bytes) async {
   final temporary = File('${target.path}.tmp');
-  await temporary.writeAsString(jsonEncode(data), flush: true);
+  await temporary.writeAsBytes(bytes, flush: true);
   await temporary.rename(target.path);
 }
