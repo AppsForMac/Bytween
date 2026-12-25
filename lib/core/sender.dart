@@ -211,11 +211,20 @@ class Sender {
             job.state != JobState.interrupted)) {
       return;
     }
+    // Discovery can supply a fresh Peer object for the same address. Preserve
+    // the exact verified object for the socket lookup, separate from the name
+    // and invite stored in the job. Never carry a socket to a changed address.
+    var transportPeer = job.peer;
     if (endpoint != null) {
       if (endpoint.pin != job.peer.pin) {
         throw const TransferException(
           'Resume requires the original receiving device.',
         );
+      }
+      if (endpoint.host != job.peer.host ||
+          endpoint.port != job.peer.port ||
+          _probed[endpoint] != null) {
+        transportPeer = endpoint;
       }
       job.peer = Peer(
         job.peer.name,
@@ -230,7 +239,8 @@ class Sender {
         'Make a new connection code to resume this transfer.',
       );
     }
-    final channels = _Channels(job.peer, connectedSocket: connectedSocket);
+    final reuse = connectedSocket == null && _probed[transportPeer] != null;
+    final channels = _Channels(transportPeer, connectedSocket: connectedSocket);
     _running[job.id] = channels;
     try {
       job.state = JobState.waiting;
@@ -340,10 +350,19 @@ class Sender {
               i,
         ];
         if (small.length >= max(8, concurrency * 2)) {
-          // Keep all available connections useful even for batches of tiny files.
+          // A small selection that fits one buffered upload can use the
+          // established connection without negotiating more TLS sessions.
+          final oneBundle =
+              reuse &&
+              job.encrypted &&
+              job.total <= maxBundleFileBytes &&
+              small.length == remainingFiles.length &&
+              small.length <= bundleLimit;
           final fileLimit = min(
             bundleLimit,
-            max(2, (small.length + concurrency - 1) ~/ concurrency),
+            oneBundle
+                ? small.length
+                : max(2, (small.length + concurrency - 1) ~/ concurrency),
           );
           var bundle = <int>[];
           var bytes = 0;

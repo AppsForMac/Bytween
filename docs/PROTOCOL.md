@@ -91,3 +91,8 @@ processing only. They cannot predict end-to-end transfer speed.
   certificate-pinned device check, once, for up to two seconds. The handoff
   requires the exact returned peer object. An unpinned discovery, a reverse
   connection, a new address or an expired check gets no such handoff.
+  The sender can retain that object while updating a saved display name or
+  refreshing discovery at the same address, port and certificate pin.
+  Encrypted batches up to 2 MiB using this handoff can occupy one bundle if
+  the receiver's advertised file count allows it. The receiver still flushes
+  files, records offsets and confirms completion in the normal order.
