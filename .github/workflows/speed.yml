@@ -68,7 +68,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        group: ${{ fromJSON(contains(github.event.head_commit.message, '[compact phone]') && '["compact-a","compact-b"]' || '["regular","large"]') }}
+        group: ${{ fromJSON(contains(github.event.head_commit.message, '[retry b]') && '["compact-b"]' || contains(github.event.head_commit.message, '[compact phone]') && '["compact-a","compact-b"]' || '["regular","large"]') }}
     env:
       PHONE_GROUP: ${{ matrix.group }}
     runs-on: ubuntu-24.04

@@ -36,8 +36,20 @@ adb shell getprop ro.product.cpu.abilist || { tail -40 /tmp/emu.log | grep -vi k
 adb shell input keyevent 82
 adb shell svc wifi enable
 adb shell df -h /data
-for i in {1..30}; do adb shell test -d /storage/emulated/0 && break; sleep 1; done
-adb shell mkdir -p /sdcard/Download
+# Android may mark boot complete before the /sdcard alias is mounted.
+# Check a write on the actual target, not just the backing directory.
+ready=false
+for i in {1..60}; do
+  if timeout 6 adb shell 'test -d /sdcard && mkdir -p /sdcard/Download && mkdir -p /sdcard/Download/.bytween-lab-ready && rmdir /sdcard/Download/.bytween-lab-ready'; then
+    ready=true
+    break
+  fi
+  sleep 1
+done
+if [[ "$ready" != true ]]; then
+  echo "Emulated downloads directory is not writable" >&2
+  exit 1
+fi
 adb install -g share.apk
 adb shell appops set com.xiaomi.midrop MANAGE_EXTERNAL_STORAGE allow
 adb shell am start -W -a com.xiaomi.midrop.action.FTP -p com.xiaomi.midrop
