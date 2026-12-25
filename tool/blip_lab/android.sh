@@ -3,7 +3,8 @@ set -euo pipefail
 export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$PATH"
 echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
 sudo chown "$USER" /dev/kvm
-image="system-images;android-35;google_apis;x86_64"
+[[ "$1" == 33 || "$1" == 36 ]]
+image="system-images;android-$1;google_apis;x86_64"
 sdkmanager "$image" "emulator" > /tmp/sdk.log &
 sdk=$!
 cd "$RUNNER_TEMP"
@@ -56,7 +57,9 @@ from pathlib import Path
 nodes=ET.parse('start.xml').iter('node')
 labels=[a for n in nodes if n.get('package')=='net.blip.android' for a in (n.get('text'),n.get('content-desc')) if a]
 print(labels)
-assert labels, 'No visible app labels'
+if not labels:
+    Path('blip-android.txt').write_text('- No visible Blip controls. Sender unavailable on this emulator.\n')
+    raise SystemExit('No visible Blip controls')
 result='opened at sign-in' if re.search('sign in|email|log in|sign up|create an account',' '.join(labels),re.I) else 'opened, inspect initial labels'
 Path('blip-android.txt').write_text(f'- Android client {result}.\n')
 PY
