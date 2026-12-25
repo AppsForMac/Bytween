@@ -81,6 +81,59 @@ Future<void> main() async {
       }
       stdout.writeln('Verified $mib MiB + $tail bytes over $workers sockets');
     }
+    for (final (count, bytes) in [(32, 2 << 20), (128, 64 << 10)]) {
+      final paths = <String>[];
+      for (var i = 0; i < count; i++) {
+        buffer[0] = i;
+        final photo = File('${root.path}/image-$i.bin');
+        final out = await photo.open(mode: FileMode.write);
+        try {
+          for (var n = 0; n < bytes; n += buffer.length) {
+            await out.writeFrom(buffer, 0, min(buffer.length, bytes - n));
+          }
+        } finally {
+          await out.close();
+        }
+        paths.add(photo.path);
+      }
+      final batch = await sender.create(
+        peer,
+        await buildManifest(paths),
+        encrypted: true,
+      );
+      final before = completedWorkerRanges;
+      var acknowledged = 0;
+      onUploadAcknowledged = (name) {
+        if (name == 'workerBundle') acknowledged++;
+      };
+      try {
+        await sender.run(batch);
+      } finally {
+        onUploadAcknowledged = null;
+      }
+      final received = receiver.jobs[batch.id]!;
+      if (batch.state != JobState.complete ||
+          received.state != JobState.complete ||
+          acknowledged != 4 ||
+          completedWorkerRanges - before != 8 ||
+          received.done != count * bytes) {
+        throw StateError(
+          'Bundle: ${batch.error}, acknowledged $acknowledged, endpoints ${completedWorkerRanges - before}',
+        );
+      }
+      for (var i = 0; i < count; i++) {
+        final saved = File(
+          '${destination.destination(received).path}/image-$i.bin',
+        );
+        if (await sha256.bind(saved.openRead()).single !=
+            await sha256.bind(File(paths[i]).openRead()).single) {
+          throw StateError('Content mismatch at #$i');
+        }
+      }
+      stdout.writeln(
+        'Verified $count files of $bytes bytes over four native bundles',
+      );
+    }
     final dest = await File('${root.path}/partial.bin').create();
     final group = (await RangeGroup.open(
       file: dest,

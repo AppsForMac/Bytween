@@ -124,7 +124,9 @@ def measure(mode, name, rep, f=None):
     assert (mode == "shareme") == (f is not None)
     r = fetch(f, name) if mode == "shareme" else send(mode, name)
     if mode == "tls" and rep:
-        if name in ("medium", "batch", "batch64", "docs", "photos"):
+        if name == "photos":
+            assert r["workers"] == 4 and r["uploads"] == {"workerBundle": 4}, (name, r)
+        elif name in ("medium", "batch", "batch64", "docs"):
             route = "short" if name == "medium" else "bundle"
             assert r["workers"] == 0 and r["uploads"] == {route: 4}, (name, r)
         else:

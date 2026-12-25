@@ -426,8 +426,7 @@ class Sender {
           ),
         );
       }
-      // Compact batches use HTTPS bundles. A single file can divide one
-      // checkpoint across independent authenticated sockets.
+      // A single file can divide one checkpoint across authenticated sockets.
       final compactAndroid =
           Platform.isAndroid && job.encrypted && job.total <= compactChunkSize;
       // Prefer the existing verified HTTPS pool on phones. Explicit lane
@@ -748,24 +747,118 @@ class Sender {
           }
         }
 
-        final Map<String, dynamic> result;
-        try {
-          result = await channels.request(
-            '/v1/bundle',
-            headers: {
-              ..._credentials(job),
-              'x-file-indexes': indexes.join(','),
-              if (finishInBundle) 'x-finish-bundle': '1',
-            },
-            upload: (
-              length: indexes.fold(0, (sum, i) => sum + job.entries[i].size),
-              data: payload(),
-            ),
-          );
-        } finally {
+        final length = indexes.fold<int>(
+          0,
+          (sum, i) => sum + job.entries[i].size,
+        );
+        final headers = {
+          ..._credentials(job),
+          'x-file-indexes': indexes.join(','),
+        };
+        void clearProgress() {
           for (final entry in queued.entries) {
             job.removeTransferBytes(entry.key, entry.value);
           }
+          queued.clear();
+        }
+
+        Future<Map<String, dynamic>> nativeBundle() async {
+          final leases = <SourceLease>[];
+          try {
+            final sources = <Map<String, Object>>[];
+            for (final i in indexes) {
+              if (channels.stopping) {
+                throw const TransferException('Transfer stopped');
+              }
+              final entry = job.entries[i];
+              final lease = await _open(entry.source!);
+              leases.add(lease);
+              final path = lease.file.absolute.path;
+              // Only the app's own document lease can supply a descriptor.
+              final fd =
+                  Platform.isAndroid &&
+                      lease.close != null &&
+                      path.startsWith('/proc/self/fd/')
+                  ? int.tryParse(path.substring('/proc/self/fd/'.length))
+                  : null;
+              if (path.startsWith('/proc/') && (fd == null || fd < 3)) {
+                return {'unavailable': true};
+              }
+              sources.add({
+                if (fd == null) 'path': path else 'fd': fd,
+                'modified': entry.modified!,
+                'size': entry.size,
+              });
+            }
+            return await channels.request(
+              '/v1/worker-bundle',
+              headers: headers,
+              worker: (response) async {
+                final lane = readLanes(response.headers, 1)?.single;
+                if (lane == null || channels.stopping) return false;
+                final worker = RangeWorker.open(
+                  files: sources,
+                  host: job.peer.host,
+                  ticket: lane.ticket,
+                  port: lane.port,
+                  offset: 0,
+                  length: length,
+                  encrypted: true,
+                  peer: job.peer,
+                );
+                if (worker == null) return false;
+                var cursor = 0;
+                return worker.finish(() => channels.stopping, (n) {
+                  while (n > 0) {
+                    final i = indexes[cursor];
+                    final prior = queued[i] ?? 0;
+                    final count = min(n, job.entries[i].size - prior);
+                    queued[i] = prior + count;
+                    if (job.addTransferBytes(i, count)) _progress();
+                    if (queued[i] == job.entries[i].size) cursor++;
+                    n -= count;
+                  }
+                });
+              },
+            );
+          } finally {
+            await Future.wait([
+              for (final lease in leases)
+                if (lease.close != null) lease.close!(),
+            ]);
+          }
+        }
+
+        final Map<String, dynamic> result;
+        var native = false;
+        try {
+          final attempt =
+              job.encrypted &&
+              connectedSocket == null &&
+              !finishInBundle &&
+              hasBundleWorkers &&
+              offer['bundleWorkerTls'] == 1 &&
+              indexes.length <= maxBundleFiles &&
+              job.total >=
+                  (Platform.isAndroid ? maxBundleBytes : smallWorkerMinimum) &&
+              indexes.every((i) => job.entries[i].modified != null);
+          final reply = attempt ? await nativeBundle() : null;
+          if (reply != null && reply['unavailable'] != true) {
+            result = reply;
+            native = true;
+          } else {
+            clearProgress();
+            if (channels.stopping) {
+              throw const TransferException('Transfer stopped');
+            }
+            result = await channels.request(
+              '/v1/bundle',
+              headers: {...headers, if (finishInBundle) 'x-finish-bundle': '1'},
+              upload: (length: length, data: payload()),
+            );
+          }
+        } finally {
+          clearProgress();
         }
         final saved = result['completed'];
         if (saved is! List || saved.length != indexes.length) {
@@ -783,7 +876,7 @@ class Sender {
         for (final index in indexes) {
           job.offsets[index] = job.entries[index].size;
         }
-        onUploadAcknowledged?.call('bundle');
+        onUploadAcknowledged?.call(native ? 'workerBundle' : 'bundle');
         bundleFinished =
             finishInBundle && result['state'] == JobState.complete.name;
         if (!bundleFinished) await checkpointProgress(fileDone: true);

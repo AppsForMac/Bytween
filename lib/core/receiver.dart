@@ -309,7 +309,8 @@ class Receiver {
         await _diagnostics.respond(request, address);
         return;
       }
-      if (request.uri.path == '/v1/worker') {
+      if (request.uri.path == '/v1/worker' ||
+          request.uri.path == '/v1/worker-bundle') {
         // A whitespace prefix sends the ticket headers before the data
         // connection opens. Only a completed journal write returns an offset.
         try {
@@ -459,6 +460,12 @@ class Receiver {
     if (path == '/v1/finish') return _exclusive(job, () => _finish(job));
     // Plaintext jobs may bundle small files too; the bundle travels over TLS,
     // which costs little for small files and saves a request per file.
+    if (path == '/v1/worker-bundle') {
+      if (!job.encrypted || connected != null || !hasBundleWorkers) {
+        throw const TransferException('Unsupported bundle transport', 400);
+      }
+      return _uploadBundle(request, job, workerHost: host);
+    }
     if (path == '/v1/bundle') {
       final finish =
           job.encrypted && request.headers.value('x-finish-bundle') == '1';
@@ -786,6 +793,7 @@ class Receiver {
     'parallelFiles': true,
     'streamUploads': true,
     'bundleUploads': true,
+    if (job.encrypted && hasBundleWorkers) 'bundleWorkerTls': 1,
     if (job.encrypted) 'finishBundle': true,
     'bundleFiles': maxBundleFilesAdvertised,
     'plainBundles': true,
@@ -866,7 +874,11 @@ class Receiver {
     }
   }
 
-  Future<Map<String, Object?>> _uploadBundle(HttpRequest request, Job job) {
+  Future<Map<String, Object?>> _uploadBundle(
+    HttpRequest request,
+    Job job, {
+    String? workerHost,
+  }) {
     final header = request.headers.value('x-file-indexes') ?? '';
     if (header.length > maxBundleFilesAdvertised * 5) {
       throw const TransferException('Invalid file bundle');
@@ -886,18 +898,14 @@ class Receiver {
       length += size;
     }
     if (bundle.length < 2 ||
-        bundle.length > maxBundleFilesAdvertised ||
+        bundle.length >
+            (workerHost == null ? maxBundleFilesAdvertised : maxBundleFiles) ||
         length > maxBundleBytes ||
-        request.contentLength != length) {
+        request.contentLength != (workerHost == null ? length : 0)) {
       throw const TransferException('Invalid file bundle');
     }
     return _exclusiveFile(job, bundle.first, null, (upload) async {
       _beginUpload(job);
-      final body = upload.body = StreamIterator(
-        request.timeout(const Duration(seconds: 25)),
-      );
-      var block = Uint8List(0);
-      var blockOffset = 0;
       final folder = journal.partial(job).path;
       // Overlap file opens, writes and flushes with network reads. Files
       // are acknowledged in bundle order as their flushes complete; every
@@ -964,6 +972,87 @@ class Receiver {
                 });
       }
 
+      if (workerHost != null) {
+        final ticket = secret();
+        final worker = RangeWorker.open(
+          files: [
+            for (final i in order)
+              {
+                'path': File(safePath(folder, job.entries[i].path))
+                    .absolute
+                    .path,
+                'size': job.entries[i].size,
+              },
+          ],
+          host: workerHost,
+          ticket: ticket,
+          offset: 0,
+          length: length,
+          encrypted: true,
+          receiver: identity,
+        );
+        if (worker == null) return {'unavailable': true};
+        var abort = false;
+        var prefix = 0;
+        var synced = 0;
+        void advance(int bytes) {
+          // Native progress ends exactly at a closed, synced file boundary.
+          // The final poll can report success instead of a byte count.
+          final end = synced + bytes;
+          while (synced < end) {
+            final index = order[prefix++];
+            synced += job.entries[index].size;
+            flushed.add(index);
+          }
+          if (synced != end) {
+            throw const TransferException('Invalid bundle progress');
+          }
+          acknowledgeReady();
+        }
+
+        final task = worker.finish(
+          () => abort || upload.interrupted || ackError != null,
+          advance,
+        );
+        try {
+          final response = request.response;
+          response.headers.contentType = ContentType.json;
+          response.headers.set('x-bytween-lane', worker.port);
+          response.headers.set('x-bytween-ticket', ticket);
+          response.write(' ');
+          await response.flush();
+          final success = await task;
+          if (success) advance(length - synced);
+          while (acking != null) {
+            await acking;
+          }
+          if (ackError case final error?) throw error;
+          upload.checkInterrupted();
+          // A partial durable prefix requires resuming from receiver status.
+          if (!success && !worker.bundleFailed && acked == 0) {
+            return {'unavailable': true};
+          }
+          if (!success || acked != order.length) {
+            throw const TransferException('Incomplete file bundle');
+          }
+          return {'completed': order};
+        } finally {
+          abort = true;
+          try {
+            await task;
+          } finally {
+            while (acking != null) {
+              await acking;
+            }
+          }
+        }
+      }
+
+      final body = upload.body = StreamIterator(
+        request.timeout(const Duration(seconds: 25)),
+      );
+      var block = Uint8List(0);
+      var blockOffset = 0;
       // Launch opens and writes immediately. On Linux, let a bounded group
       // reach the disk queue before submitting the individual fsyncs. Never
       // wait for a file while holding the barrier it needs to finish.

@@ -1,0 +1,221 @@
+package main
+
+import (
+	"io"
+	"net"
+	"os"
+	"syscall"
+	"time"
+)
+
+// Only the local owner supplies paths and leased descriptors. No filename,
+// size or descriptor from the data socket is ever used to open a file.
+type bundleFile struct {
+	Path     string
+	Size     int64
+	Modified int64
+	FD       int
+}
+
+func validBundle(s spec) bool {
+	if s.Plain || s.Path != "" || s.Offset != 0 || len(s.Files) < 2 || len(s.Files) > 32 {
+		return false
+	}
+	paths := map[string]bool{}
+	var size int64
+	for _, item := range s.Files {
+		if item.Size <= 0 || item.Size > 2<<20 {
+			return false
+		}
+		if item.FD != 0 {
+			if item.FD < 3 || item.Path != "" || s.Cert != "" {
+				return false
+			}
+		} else if item.Path == "" {
+			return false
+		}
+		if s.Cert != "" {
+			if paths[item.Path] {
+				return false
+			}
+			paths[item.Path] = true
+		}
+		size += item.Size
+	}
+	return size == s.Length && size <= 16<<20
+}
+
+func (item bundleFile) source() (*os.File, error) {
+	if item.FD == 0 {
+		return os.OpenFile(item.Path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	}
+	// A document lease stays alive until the native worker exits. ReadAt
+	// leaves its cursor untouched. Never close the application's descriptor.
+	fd, err := syscall.Dup(item.FD)
+	if err != nil {
+		return nil, err
+	}
+	syscall.CloseOnExec(fd)
+	return os.NewFile(uintptr(fd), "document"), nil
+}
+
+func (item bundleFile) check(f *os.File) error {
+	info, err := f.Stat()
+	if err != nil {
+		return err
+	}
+	if !info.Mode().IsRegular() || info.Size() != item.Size || info.ModTime().UnixMilli() != item.Modified {
+		return invalid
+	}
+	return nil
+}
+
+// A block can span any number of file boundaries. Check the source again
+// before handing off the last block that contains bytes from that file.
+func (op *operation) sendBundle(s spec, write func([]byte) error) error {
+	var f *os.File
+	defer func() {
+		if f != nil {
+			f.Close()
+		}
+	}()
+	var i int
+	var pos int64
+	return op.pumpRange(s.Length, func(b []byte, _ int64) error {
+		for len(b) > 0 {
+			item := s.Files[i]
+			if f == nil {
+				var err error
+				f, err = item.source()
+				if err != nil {
+					return err
+				}
+				if err = item.check(f); err != nil {
+					return err
+				}
+			}
+			n := min(int64(len(b)), item.Size-pos)
+			if got, err := f.ReadAt(b[:n], pos); err != nil {
+				return err
+			} else if int64(got) != n {
+				return io.ErrUnexpectedEOF
+			}
+			pos += n
+			b = b[n:]
+			if pos == item.Size {
+				if err := item.check(f); err != nil {
+					return err
+				}
+				if err := f.Close(); err != nil {
+					return err
+				}
+				f = nil
+				pos = 0
+				i++
+			}
+		}
+		return nil
+	}, write, nil)
+}
+
+type syncResult struct {
+	size int64
+	done chan error
+}
+
+// Overlap the next file with pending syncs. Report progress only through
+// the contiguous prefix whose sync AND close have both succeeded.
+func (op *operation) receiveBundle(s spec, conn net.Conn) error {
+	var pending []syncResult
+	var f *os.File
+	var i int
+	var pos int64
+	collect := func(wait bool) error {
+		for len(pending) > 0 {
+			head := pending[0]
+			if !wait && len(pending) < 8 && len(head.done) == 0 {
+				break
+			}
+			pending = pending[1:]
+			if err := <-head.done; err != nil {
+				return err
+			}
+			op.bytes.Add(head.size)
+		}
+		return nil
+	}
+	defer func() {
+		if f != nil {
+			f.Close()
+		}
+		for _, p := range pending {
+			<-p.done
+		}
+	}()
+	// Keep buffered byte progress separate from the durable prefix.
+	pipe := &operation{stop: op.stop}
+	err := pipe.receiveRange(s.Length, func(b []byte) error {
+		conn.SetReadDeadline(time.Now().Add(20 * time.Second))
+		_, err := io.ReadFull(conn, b)
+		return err
+	}, func(b []byte) error {
+		for len(b) > 0 {
+			select {
+			case <-op.stop:
+				return invalid
+			default:
+			}
+			item := s.Files[i]
+			if f == nil {
+				if err := collect(false); err != nil {
+					return err
+				}
+				var err error
+				f, err = os.OpenFile(item.Path, os.O_WRONLY|os.O_CREATE|syscall.O_NONBLOCK|syscall.O_NOFOLLOW, 0600)
+				if err != nil {
+					return err
+				}
+				// Retry only uncheckpointed regular files in the private staging tree.
+				info, err := f.Stat()
+				if err != nil {
+					return err
+				}
+				if !info.Mode().IsRegular() || info.Sys().(*syscall.Stat_t).Nlink != 1 {
+					return invalid
+				}
+				if info.Size() != 0 {
+					if err = f.Truncate(0); err != nil {
+						return err
+					}
+				}
+			}
+			n := min(int64(len(b)), item.Size-pos)
+			if got, err := f.Write(b[:n]); err != nil {
+				return err
+			} else if int64(got) != n {
+				return io.ErrShortWrite
+			}
+			b = b[n:]
+			pos += n
+			if pos == item.Size {
+				p := syncResult{item.Size, make(chan error, 1)}
+				pending = append(pending, p)
+				go func(file *os.File) {
+					err := file.Sync()
+					if e := file.Close(); err == nil {
+						err = e
+					}
+					p.done <- err
+				}(f)
+				f = nil
+				i++
+				pos = 0
+			}
+		}
+		return collect(false)
+	}, func() { conn.Close() })
+	if err != nil {
+		return err
+	}
+	return collect(true)
+}

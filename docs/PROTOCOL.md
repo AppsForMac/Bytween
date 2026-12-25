@@ -147,13 +147,28 @@ this layout. Earlier readers stop at the unknown record, which can require
 resending bytes. The ordinary sequential fallback discards staged chunks
 before overwriting data. Peers missing the capability use the prior path.
 
-On Android, files up to 2 MiB in eligible batches share HTTPS bundles
-even if the receiver supports one native connection per file. Each bundle
-is still limited to 16 MiB. At most eight file reads are queued per stream,
+A receiver with native bundle support advertises `bundleWorkerTls: 1` on
+encrypted jobs. Direct senders can use `POST /v1/worker-bundle` with the
+usual job credentials, ordered `x-file-indexes` and an empty body. Each
+request locks 2 to 32 distinct, unstarted files of up to 2 MiB each,
+16 MiB total. The receiver returns the same one-use TLS lane headers as
+`/v1/worker`. The sender checks the pin, sends the ticket, then streams
+the files in order. The accepted manifest gives exact lengths. Neither
+paths nor local file descriptors travel on the data socket.
+
+Each lane alternates two 256 KiB buffers across file boundaries and allows
+up to eight file syncs in flight. Only a contiguous prefix of synced and
+closed files is eligible for ordered journal commits. A successful reply
+lists all committed indexes. An unavailable lane before payload handling
+can fall back to HTTPS. File errors after authentication stop the upload. After a partial commit the sender must query the
+receiver offsets before resuming. Legacy peers, single-bundle completion,
+and smaller selections keep using HTTPS bundles.
+
+For HTTPS bundles the limit remains 16 MiB. At most eight file reads are queued per stream,
 with a 4 MiB read-ahead budget based on the largest member. Consumed
 results leave the queue immediately.
 
-Linux groups small-file flush submissions for up to 3 ms, 16 files or
+For HTTPS bundles, Linux groups small-file flush submissions for up to 3 ms, 16 files or
 1 MiB per connection. The end of a bundle and any queue backpressure
 also release waiting files. Each file still gets its own flush. On native
 transfers, the receiver can read and decrypt the next block while the

@@ -41,6 +41,7 @@ func (c *batchConn) Write(b []byte) (int, error) {
 }
 
 type spec struct {
+	Files                              []bundleFile
 	Path, Host, Key, Cert, Pin, Ticket string
 	Offset, Length                     int64
 	Port                               int
@@ -48,10 +49,11 @@ type spec struct {
 }
 
 type operation struct {
-	bytes  atomic.Int64
-	status atomic.Int64
-	stop   chan struct{}
-	once   sync.Once
+	bytes         atomic.Int64
+	status        atomic.Int64
+	bundleStarted bool // owned by transfer until it returns
+	stop          chan struct{}
+	once          sync.Once
 }
 
 var running sync.Map
@@ -64,6 +66,9 @@ func listen(ip string, port int) (*net.TCPListener, error) {
 }
 
 func start(s spec) (int64, error) {
+	if s.Files != nil && !validBundle(s) {
+		return 0, invalid
+	}
 	ip := net.ParseIP(s.Host)
 	if ip.To4() == nil || !(ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast()) || s.Length <= 0 || s.Length > 32<<20 || s.Offset < 0 || s.Offset+s.Length < s.Offset || len(s.Ticket) != 32 || s.Port < 0 || s.Port > 65535 {
 		return 0, invalid
@@ -92,7 +97,12 @@ func start(s spec) (int64, error) {
 		done := make(chan struct{})
 		defer close(done)
 		if err := op.transfer(s, ln, done); err != nil {
-			op.status.Store(-2)
+			if op.bundleStarted {
+				// Do not retry rejected paths or failed disk writes on the portable path.
+				op.status.Store(-3)
+			} else {
+				op.status.Store(-2)
+			}
 		} else {
 			op.status.Store(-1)
 		}
@@ -189,6 +199,28 @@ func (op *operation) transfer(s spec, ln *net.TCPListener, done <-chan struct{})
 			batch.pending = bufio.NewWriterSize(raw, blockBytes+4096)
 		}
 	}
+	writePayload := func(block []byte) error {
+		raw.SetDeadline(time.Now().Add(20 * time.Second))
+		if n, e := conn.Write(block); e != nil {
+			return e
+		} else if n != len(block) {
+			return io.ErrShortWrite
+		}
+		if mac != nil {
+			mac.Write(block)
+		}
+		if batch != nil {
+			return batch.pending.Flush()
+		}
+		return nil
+	}
+	if s.Files != nil {
+		op.bundleStarted = true
+		if receiving {
+			return op.receiveBundle(s, conn)
+		}
+		return op.sendBundle(s, writePayload)
+	}
 	flag := os.O_RDONLY
 	if receiving {
 		flag = os.O_WRONLY
@@ -227,21 +259,7 @@ func (op *operation) transfer(s spec, ln *net.TCPListener, done <-chan struct{})
 		if err != nil {
 			return err
 		}
-	} else if err = op.sendRange(f, s.Offset, s.Length, func(block []byte) error {
-		raw.SetDeadline(time.Now().Add(20 * time.Second))
-		if n, e := conn.Write(block); e != nil {
-			return e
-		} else if n != len(block) {
-			return io.ErrShortWrite
-		}
-		if mac != nil {
-			mac.Write(block)
-		}
-		if batch != nil {
-			return batch.pending.Flush()
-		}
-		return nil
-	}); err != nil {
+	} else if err = op.sendRange(f, s.Offset, s.Length, writePayload); err != nil {
 		return err
 	}
 	if mac != nil {
@@ -263,8 +281,17 @@ func (op *operation) transfer(s spec, ln *net.TCPListener, done <-chan struct{})
 
 //export BytweenStart
 func BytweenStart(config *C.char) C.longlong {
+	return startConfig(config, false)
+}
+
+//export BytweenStartBundle
+func BytweenStartBundle(config *C.char) C.longlong {
+	return startConfig(config, true)
+}
+
+func startConfig(config *C.char, bundle bool) C.longlong {
 	var s spec
-	if config == nil || json.Unmarshal([]byte(C.GoString(config)), &s) != nil {
+	if config == nil || json.Unmarshal([]byte(C.GoString(config)), &s) != nil || (s.Files != nil) != bundle {
 		return 0
 	}
 	select {

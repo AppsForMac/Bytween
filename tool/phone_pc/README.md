@@ -28,8 +28,9 @@ timings. data_done_us is optional because combined completion need not emit
 an intermediate update.
 
 The 8 MiB single file requires four acknowledged HTTPS ranges. Each
-compact batch and the 32-photo batch require four acknowledged bundles.
-These cases must use no native sockets. The 64 and 256 MiB single
+compact batch requires four acknowledged HTTPS bundles. These cases use
+no native sockets. The 32-photo batch requires four successful native
+sockets and four native bundle acknowledgements. The 64 and 256 MiB single
 files require four and eight successful native sockets respectively.
 The uploads field counts acknowledgements for short HTTPS ranges and
 bundles. The connect_us pairs cover HTTPS connection setup only.

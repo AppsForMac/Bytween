@@ -1,5 +1,5 @@
-// A worker owns exactly one file range. Its result is never a checkpoint.
-// The receiver must still sync the file and persist its journal in Dart.
+// Range workers return byte progress. Bundle receivers report only synced
+// file prefixes. Neither becomes a checkpoint until the Dart journal commits.
 import 'dart:convert';
 import 'dart:ffi';
 import 'dart:io';
@@ -12,7 +12,13 @@ import 'native_transport.dart';
 
 class _Bindings {
   _Bindings(DynamicLibrary lib)
-    : start = lib
+    : startBundle = lib.providesSymbol('BytweenStartBundle')
+          ? lib.lookupFunction<
+              Int64 Function(Pointer<Utf8>),
+              int Function(Pointer<Utf8>)
+            >('BytweenStartBundle')
+          : null,
+      start = lib
           .lookupFunction<
             Int64 Function(Pointer<Utf8>),
             int Function(Pointer<Utf8>)
@@ -22,6 +28,7 @@ class _Bindings {
             'BytweenPoll',
           );
   final int Function(Pointer<Utf8>) start;
+  final int Function(Pointer<Utf8>)? startBundle;
   final int Function(int, int) poll;
 }
 
@@ -39,13 +46,17 @@ final _bindings = _load();
 int completedWorkerRanges = 0;
 bool get hasRangeWorkers => _bindings != null;
 
+bool get hasBundleWorkers => _bindings?.startBundle != null;
+
 class RangeWorker {
   RangeWorker._(this.id);
   final int id;
+  bool bundleFailed = false;
   int get port => id & 65535;
   static int _next = 0;
   static RangeWorker? open({
-    required File file,
+    File? file,
+    List<Map<String, Object>>? files,
     required String host,
     required String ticket,
     required int offset,
@@ -55,6 +66,8 @@ class RangeWorker {
     Peer? peer,
     int port = 0,
   }) {
+    if ((file == null) == (files == null)) return null;
+    if (files != null && (!encrypted || !hasBundleWorkers)) return null;
     if (!hasRangeWorkers || !isLocal(host) || !isId(ticket)) return null;
     if (receiver == null &&
         (peer == null ||
@@ -68,7 +81,8 @@ class RangeWorker {
     for (var i = 0; i < (tvLab && receiver != null ? 12 : 1); i++) {
       final bytes = utf8.encode(
         jsonEncode({
-          'path': file.absolute.path,
+          if (file != null) 'path': file.absolute.path,
+          'files': ?files,
           'host': host,
           'offset': offset,
           'length': length,
@@ -85,7 +99,10 @@ class RangeWorker {
       final raw = calloc<Uint8>(bytes.length + 1);
       try {
         raw.asTypedList(bytes.length).setAll(0, bytes);
-        final id = _bindings!.start(raw.cast());
+        final start = files == null
+            ? _bindings!.start
+            : _bindings!.startBundle!;
+        final id = start(raw.cast());
         if (id > 0) return RangeWorker._(id);
       } finally {
         raw.asTypedList(bytes.length).fillRange(0, bytes.length, 0);
@@ -106,6 +123,7 @@ class RangeWorker {
         final n = _bindings!.poll(id, stopped() ? 1 : 0);
         if (n < 0) {
           done = true;
+          bundleFailed = n == -3;
           if (n == -1) completedWorkerRanges++;
           return n == -1;
         }

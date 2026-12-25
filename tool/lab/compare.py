@@ -211,6 +211,8 @@ def transfer(tool, path, expected, *, blocked=False):
             print(receiver.tail)
         raise RuntimeError(f'{tool}: {proc.stdout[-800:]!r} {proc.stderr[-800:]!r}')
     layout = verify(tool, expected)
+    if os.getenv('SPEED_TEST') and tool == 'Bytween' and len(expected) == 128:
+        check(b'WORKERS OK 4' in proc.stdout.splitlines(), 'Expected four native bundles')
     if os.getenv('LANE_TEST') and tool in ('Bytween','clear') and len(expected)==1 and path.stat().st_size>=24*MIB:
         check((b'WORKERS OK' in proc.stdout) != blocked, 'Unexpected worker state '+str(proc.stdout))
     return round(end - start, 6), round(end - receiver.approved, 6) if receiver else None, layout
