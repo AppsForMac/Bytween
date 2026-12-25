@@ -21,9 +21,11 @@ cases = {
     "big": (1, 256 * MiB),
 }
 group = os.environ.get("PHONE_GROUP", "all")
-assert group in ("regular", "large", "all")
+assert group in ("regular", "large", "all", "compact-a", "compact-b")
 order = [name for name in cases if name != "warm" and
          (group == "all" or (name == "big") == (group == "large"))]
+if group.startswith("compact-"):
+    order = [k for k,(n,b) in cases.items() if k != "warm" and n*b <= 8*MiB]
 expected = {}
 lab = Path("build/lab").resolve()
 output = lab / "inbox"
@@ -40,6 +42,11 @@ def fixtures():
     rng = random.Random(102)
     for name, (count, size) in cases.items():
         if name != "warm" and name not in order:
+            # Keep the compact subset identical to the regular job.
+            if group.startswith("compact-") and name != "big":
+                for _ in range(count):
+                    for pos in range(0, size, MiB):
+                        rng.randbytes(min(size - pos, MiB))
             continue
         d = lab / "src" / name
         d.mkdir(parents=True)
@@ -119,6 +126,8 @@ def measure(mode, name, rep, f=None):
     if f:
         r["ftp_mode"] = "passive-adb" if passive else "active"
 
+    if group.startswith("compact-") and mode == "tls":
+        assert r["workers"] == 0, "Unexpected extra connection for compact transfer"
     t = now()
     files = sorted(p for p in output.rglob("*") if p.is_file())
     for p in files:

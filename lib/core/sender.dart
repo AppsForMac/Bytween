@@ -333,6 +333,10 @@ class Sender {
           ),
         );
       }
+      // On Android the second TLS setup can cost more than a compact
+      // transfer. Reuse the pinned offer channel for this size class.
+      final compactAndroid =
+          Platform.isAndroid && job.encrypted && job.total <= compactChunkSize;
       final bundles = <List<int>>[];
       // Receivers that advertise plainBundles take bundles for plaintext jobs
       // too; they travel over TLS and save a request and hash per file.
@@ -353,9 +357,10 @@ class Sender {
           // A small selection that fits one buffered upload can use the
           // established connection without negotiating more TLS sessions.
           final oneBundle =
-              reuse &&
-              job.encrypted &&
-              job.total <= maxBundleFileBytes &&
+              (compactAndroid ||
+                  (reuse &&
+                      job.encrypted &&
+                      job.total <= maxBundleFileBytes)) &&
               small.length == remainingFiles.length &&
               small.length <= bundleLimit;
           final fileLimit = min(
@@ -408,7 +413,11 @@ class Sender {
 
       onUpdate();
 
-      var workers = hasRangeWorkers && offer['rangeWorker'] == 1 && canStripe;
+      var workers =
+          !compactAndroid &&
+          hasRangeWorkers &&
+          offer['rangeWorker'] == 1 &&
+          canStripe;
       final workerMinimum = job.encrypted && offer['smallWorkerTls'] == true
           ? smallWorkerMinimum
           : compactParallelMinimum;
@@ -656,7 +665,9 @@ class Sender {
       }
 
       Future<void> sendLane() async {
-        var rangeSize = chunkSize;
+        var rangeSize = compactAndroid
+            ? min(compactChunkSize, rangeLimit)
+            : chunkSize;
         try {
           while (!channels.stopping && work.moveNext()) {
             final i = work.current;
