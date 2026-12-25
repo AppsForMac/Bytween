@@ -18,6 +18,9 @@ const compactParallelMinimum = 3 * compactChunkSize;
 const parallelChunkSize = 32 * 1024 * 1024;
 const plainParallelChunkSize = 8 * 1024 * 1024;
 // Earlier receivers reject parallel ranges below 256 MiB.
+// Two existing 32 MiB checkpoint ranges. Only new receivers accept this.
+const dualRangeMinimum = 2 * parallelChunkSize;
+const smallWorkerMinimum = 8 * 1024 * 1024;
 const mediumParallelMinimum = 3 * parallelChunkSize;
 const parallelFileMinimum = 256 * 1024 * 1024;
 const maxParallelUploads = 4;

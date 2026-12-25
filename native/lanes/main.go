@@ -177,30 +177,37 @@ func (op *operation) transfer(s spec, ln *net.TCPListener, done <-chan struct{})
 	if err != nil || !info.Mode().IsRegular() {
 		return invalid
 	}
-	buf := make([]byte, 256<<10)
-	for pos := int64(0); pos < s.Length; {
-		raw.SetDeadline(time.Now().Add(20 * time.Second))
-		block := buf[:min(int64(len(buf)), s.Length-pos)]
-		if receiving {
+	if receiving {
+		buf := blocks.Get().(*payloadBlock)
+		defer releaseBlock(buf)
+		for pos := int64(0); pos < s.Length; {
+			raw.SetDeadline(time.Now().Add(20 * time.Second))
+			block := buf[:min(int64(len(buf)), s.Length-pos)]
 			if _, err = io.ReadFull(conn, block); err != nil {
 				return err
 			}
 			if _, err = f.WriteAt(block, s.Offset+pos); err != nil {
 				return err
 			}
-		} else {
-			if _, err = f.ReadAt(block, s.Offset+pos); err != nil {
-				return err
+			if mac != nil {
+				mac.Write(block)
 			}
-			if _, err = conn.Write(block); err != nil {
-				return err
-			}
+			pos += int64(len(block))
+			op.bytes.Store(pos)
+		}
+	} else if err = op.sendRange(f, s.Offset, s.Length, func(block []byte) error {
+		raw.SetDeadline(time.Now().Add(20 * time.Second))
+		if n, e := conn.Write(block); e != nil {
+			return e
+		} else if n != len(block) {
+			return io.ErrShortWrite
 		}
 		if mac != nil {
 			mac.Write(block)
 		}
-		pos += int64(len(block))
-		op.bytes.Store(pos)
+		return nil
+	}); err != nil {
+		return err
 	}
 	if mac != nil {
 		if receiving {

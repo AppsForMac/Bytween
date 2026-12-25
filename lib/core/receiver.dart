@@ -772,6 +772,8 @@ class Receiver {
     'plainRanges': true,
     'parallelUploads': maxParallelUploads,
     'mediumParallelTls': true,
+    if (job.encrypted) 'dualRangeTls': true,
+    if (job.encrypted && hasRangeWorkers) 'smallWorkerTls': true,
     if (hasRangeWorkers && (job.encrypted || allowPlain())) 'rangeWorker': 1,
     if (job.compactRanges) 'compactParallelTls': compactChunkSize,
     if (job.completedChunks.isNotEmpty)
@@ -1050,7 +1052,7 @@ class Receiver {
               (job.compactRanges
                   ? compactParallelMinimum
                   : job.encrypted
-                  ? mediumParallelMinimum
+                  ? dualRangeMinimum
                   : workerPlain
                   ? compactParallelMinimum
                   : parallelFileMinimum) ||
@@ -1101,7 +1103,11 @@ class Receiver {
       workerPlain: workerHost != null && !job.encrypted,
     );
     if (workerHost != null &&
-        (!parallel && job.entries[index].size < compactParallelMinimum ||
+        (!parallel &&
+                job.entries[index].size <
+                    (job.encrypted
+                        ? smallWorkerMinimum
+                        : compactParallelMinimum) ||
             request.headers.value('x-striped') == null)) {
       throw const TransferException('Invalid worker range');
     }

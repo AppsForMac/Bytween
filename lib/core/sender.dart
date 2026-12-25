@@ -363,6 +363,9 @@ class Sender {
       onUpdate();
 
       var workers = hasRangeWorkers && offer['rangeWorker'] == 1 && canStripe;
+      final workerMinimum = job.encrypted && offer['smallWorkerTls'] == true
+          ? smallWorkerMinimum
+          : compactParallelMinimum;
       final workerPlain = workers && !job.encrypted;
       Future<void> sendRange(
         int index,
@@ -398,7 +401,7 @@ class Sender {
           if (workers &&
               !(job.encrypted && source.path.startsWith('/proc/self/fd/')) &&
               (parallel ||
-                  (job.entries[index].size >= compactParallelMinimum &&
+                  (job.entries[index].size >= workerMinimum &&
                       !stream &&
                       length <= maxTransferRange))) {
             final reply = await channels.request(
@@ -617,7 +620,7 @@ class Sender {
             try {
               await _validateSource(entry, source);
               if (job.offsets[i] == entry.size) continue;
-              final bulkFile = workers && entry.size >= compactParallelMinimum;
+              final bulkFile = workers && entry.size >= workerMinimum;
               final stream =
                   !bulkFile &&
                   streamUploads &&
@@ -702,6 +705,8 @@ class Sender {
           ? compactParallelMinimum
           : job.compactRanges && offer['compactParallelTls'] == compactChunkSize
           ? compactParallelMinimum
+          : job.encrypted && offer['dualRangeTls'] == true
+          ? dualRangeMinimum
           : job.encrypted && offer['mediumParallelTls'] == true
           ? mediumParallelMinimum
           : parallelFileMinimum;

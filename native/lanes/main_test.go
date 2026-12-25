@@ -160,3 +160,21 @@ func TestBounds(t *testing.T) {
 		}
 	}
 }
+
+func TestReadAhead(t *testing.T) {
+	data := make([]byte, 5*blockBytes+31)
+	rand.Read(data)
+	op := &operation{stop: make(chan struct{})}
+	var out bytes.Buffer
+	if err := op.sendRange(bytes.NewReader(data), 7, int64(len(data)-7), func(p []byte) error {
+		time.Sleep(time.Millisecond)
+		_, err := out.Write(p)
+		return err
+	}); err != nil || !bytes.Equal(data[7:], out.Bytes()) || op.bytes.Load() != int64(out.Len()) {
+		t.Fatal("read ahead changed payload or progress", err)
+	}
+	failed := &operation{stop: make(chan struct{})}
+	if err := failed.sendRange(bytes.NewReader(data), 0, int64(len(data)), func([]byte) error { return invalid }); err != invalid || failed.bytes.Load() != 0 {
+		t.Fatal("failed write was acknowledged", err)
+	}
+}

@@ -374,6 +374,8 @@ void main() {
     (true, parallelFileMinimum + 731),
     (false, parallelFileMinimum + 731),
     (true, 4 * compactChunkSize + 731),
+    (true, dualRangeMinimum),
+    (true, mediumParallelMinimum - 1),
   ]) {
     test(
       'parallel ${encrypted ? 'TLS' : 'plaintext'} resumes out-of-order chunks after restart ($size bytes)',
@@ -597,7 +599,14 @@ void main() {
         );
         const size = streamUploadMinimum + 789;
         final file = await sparseContent('stream.bin', size);
-        final sender = Sender(source, () => 'Pixel', senderId, () {});
+        // Keep exercising the sequential stream and its resume path.
+        final sender = Sender(
+          source,
+          () => 'Pixel',
+          senderId,
+          () {},
+          parallelism: 1,
+        );
         final job = await sender.create(
           peer,
           await buildManifest([file.path]),
