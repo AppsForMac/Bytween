@@ -1,0 +1,25 @@
+name: Blip Android and Linux benchmark prerequisites
+on:
+  push:
+    branches: [ci/blip-phone-pc]
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check the official Blip Linux receiver in a clean session
+        run: bash tool/blip_lab/desktop.sh
+      - name: Check the signed Android sender on a disposable Android 11 emulator
+        if: always()
+        run: bash tool/blip_lab/android.sh
+      - name: Record transfer eligibility
+        if: always()
+        run: |
+          echo '### Blip 1.2.9 on Android and Linux' >> "$GITHUB_STEP_SUMMARY"
+          echo 'These are prerequisite checks only. No account supplied and no throughput measured.' >> "$GITHUB_STEP_SUMMARY"
+          cat "$RUNNER_TEMP"/blip-*.txt >> "$GITHUB_STEP_SUMMARY"
