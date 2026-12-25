@@ -1066,6 +1066,54 @@ void main() {
   });
 
   test(
+    'an immediate offer reuses the exact verified probe connection once',
+    () async {
+      await startReceiver(listen: false);
+      final endpoint = await HttpServer.bindSecure(
+        local,
+        0,
+        receiverId.context,
+      );
+      addTearDown(() => endpoint.close(force: true));
+      final ports = <int>[];
+      endpoint.listen((req) async {
+        ports.add(req.connectionInfo!.remotePort);
+        await req.drain<void>();
+        req.response.write(
+          jsonEncode(
+            req.uri.path == '/v1/device'
+                ? {'name': 'Local', 'pin': receiverId.pin}
+                : {
+                    'state': 'declined',
+                    'offsets': [0],
+                  },
+          ),
+        );
+        await req.response.close();
+      });
+      final verified = await probePeer(
+        local,
+        endpoint.port,
+        pin: receiverId.pin,
+      );
+      final sender = Sender(source, () => 'Phone', senderId, () {});
+      final file = await content('reused.bin', 64);
+      for (var i = 0; i < 2; i++) {
+        final job = await sender.create(
+          verified,
+          await buildManifest([file.path]),
+          encrypted: true,
+        );
+        await sender.run(job);
+        expect(job.state, JobState.declined, reason: job.error);
+      }
+      expect(ports, hasLength(3));
+      expect(ports[0], ports[1]);
+      expect(ports[2], isNot(ports[0]));
+    },
+  );
+
+  test(
     'pausing aborts a stalled upload without advancing the checkpoint',
     () async {
       await startReceiver();

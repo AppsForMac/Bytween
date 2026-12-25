@@ -30,11 +30,28 @@ HttpClient _client({bool secure = true}) =>
       ..idleTimeout = const Duration(seconds: 15)
       ..autoUncompress = false;
 
+// A successfully pinned probe may hand its idle connection to the very next
+// direct transfer. Never look it up by name or IP. Only the exact, immutable
+// Peer returned by the probe can consume the connection, and only once.
+final _probed = Expando<({HttpClient client, Timer expiry})>();
+
+HttpClient _takeClient(Peer peer, SecureSocket? connected) {
+  if (connected != null) return _client();
+  final idle = _probed[peer];
+  if (idle == null) return _client();
+  idle.expiry.cancel();
+  final client = idle.client;
+  _probed[peer] = null;
+  client.idleTimeout = const Duration(seconds: 15);
+  return client;
+}
+
 Future<Peer> probePeer(String host, int port, {String? pin}) async {
   if (!isLocal(host) || port < 1 || port > 65535) {
     throw const TransferException('Enter a local IPv4 address and valid port.');
   }
   final client = _client();
+  var handedOff = false;
   var identityMismatch = false;
   client.badCertificateCallback = (certificate, address, _) {
     if (address != host) return false;
@@ -59,12 +76,22 @@ Future<Peer> probePeer(String host, int port, {String? pin}) async {
         403,
       );
     }
-    return Peer.fromJson({
+    final verified = Peer.fromJson({
       'name': result['name'],
       'pin': result['pin'],
       'host': host,
       'port': port,
     });
+    if (pin != null && response.persistentConnection) {
+      client.idleTimeout = const Duration(seconds: 2);
+      final expiry = Timer(const Duration(seconds: 2), () {
+        _probed[verified] = null;
+        client.close(force: true);
+      });
+      _probed[verified] = (client: client, expiry: expiry);
+      handedOff = true;
+    }
+    return verified;
   } on Exception catch (error) {
     if (identityMismatch) {
       throw const TransferException(
@@ -79,7 +106,7 @@ Future<Peer> probePeer(String host, int port, {String? pin}) async {
       503,
     );
   } finally {
-    client.close(force: true);
+    if (!handedOff) client.close(force: true);
   }
 }
 
@@ -1191,7 +1218,8 @@ Future<({Uint8List bytes, String hash})> _readSmallRange(
 }
 
 class _Channels {
-  _Channels(this.peer, {SecureSocket? connectedSocket}) {
+  _Channels(this.peer, {SecureSocket? connectedSocket})
+    : _tls = _takeClient(peer, connectedSocket) {
     _tls.badCertificateCallback = (certificate, address, _) =>
         address == peer.host && digest(certificate.der) == peer.pin;
     if (hasSystemTls && connectedSocket == null) {
@@ -1219,7 +1247,7 @@ class _Channels {
   }
 
   final Peer peer;
-  final _tls = _client();
+  final HttpClient _tls;
   bool _pinnedTransport = false;
   HttpClient? _plain;
   final _activeUploads = <HttpClientRequest>{};

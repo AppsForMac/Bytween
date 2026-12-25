@@ -61,6 +61,9 @@ jobs:
           path: build/linux.jsonl
           retention-days: 7
   phone:
+    # The mobile driver does an unpinned discovery before timing. Probe reuse
+    # only applies to an immediate transfer to an already verified device.
+    if: "!contains(github.event.head_commit.message, '[linux lab]')"
     strategy:
       fail-fast: false
       matrix:

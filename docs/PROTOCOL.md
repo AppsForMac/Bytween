@@ -87,3 +87,7 @@ peer checks, TLS requirements and checkpoint format stay the same.
 The test driver in tool/lab/profile_offers.dart checks both directions
 of signature compatibility. Its microsecond measurements cover offer
 processing only. They cannot predict end-to-end transfer speed.
+- A direct sender can reuse the idle HTTPS connection from a successful
+  certificate-pinned device check, once, for up to two seconds. The handoff
+  requires the exact returned peer object. An unpinned discovery, a reverse
+  connection, a new address or an expired check gets no such handoff.
