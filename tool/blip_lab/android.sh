@@ -3,7 +3,7 @@ set -euo pipefail
 export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$PATH"
 echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
 sudo chown "$USER" /dev/kvm
-image="system-images;android-30;google_apis;x86_64"
+image="system-images;android-35;google_apis;x86_64"
 sdkmanager "$image" "emulator" > /tmp/sdk.log &
 sdk=$!
 cd "$RUNNER_TEMP"
@@ -43,8 +43,11 @@ adb shell df -h /data
 for i in {1..30}; do adb shell test -d /storage/emulated/0 && break; sleep 1; done
 adb shell mkdir -p /sdcard/Download
 adb install-multiple "${apks[@]}"
+adb logcat -c
 adb shell am start -W -n net.blip.android/.MainActivity
-sleep 6
+sleep 10
+adb logcat -b crash -d | head -60 || true
+adb exec-out screencap -p > android.png
 adb shell uiautomator dump /sdcard/start.xml
 adb exec-out cat /sdcard/start.xml > start.xml
 python3 - <<'PY'

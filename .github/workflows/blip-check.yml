@@ -6,6 +6,10 @@ permissions:
   contents: read
 jobs:
   check:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [desktop, android]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -13,13 +17,22 @@ jobs:
         with:
           persist-credentials: false
       - name: Check the official Blip Linux receiver in a clean session
+        if: matrix.os == 'desktop'
         run: bash tool/blip_lab/desktop.sh
-      - name: Check the signed Android sender on a disposable Android 11 emulator
-        if: always()
+      - name: Check the signed Android sender on a disposable Android 15 emulator
+        if: matrix.os == 'android'
         run: bash tool/blip_lab/android.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: signed-out-${{ matrix.os }}
+          path: |
+            ${{ runner.temp }}/screen.png
+            ${{ runner.temp }}/android.png
+          retention-days: 1
       - name: Record transfer eligibility
         if: always()
         run: |
           echo '### Blip 1.2.9 on Android and Linux' >> "$GITHUB_STEP_SUMMARY"
           echo 'These are prerequisite checks only. No account supplied and no throughput measured.' >> "$GITHUB_STEP_SUMMARY"
-          cat "$RUNNER_TEMP"/blip-*.txt >> "$GITHUB_STEP_SUMMARY"
+          if compgen -G "$RUNNER_TEMP/blip-*.txt" >/dev/null; then cat "$RUNNER_TEMP"/blip-*.txt >> "$GITHUB_STEP_SUMMARY"; fi
