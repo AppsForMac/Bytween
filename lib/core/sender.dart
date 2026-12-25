@@ -33,6 +33,7 @@ HttpClient _client({bool secure = true}) =>
 // Separate TCP setup and the TLS handshake for performance diagnostics.
 // The phone harness collects durations only, never peer details.
 void Function(int tcpUs, int tlsUs)? onTransportReady;
+void Function(String route)? onUploadAcknowledged;
 
 Future<ConnectionTask<Socket>> connectMobile(Peer peer, Uri uri) async {
   if (uri.scheme != 'https' ||
@@ -429,7 +430,16 @@ class Sender {
       // checkpoint across independent authenticated sockets.
       final compactAndroid =
           Platform.isAndroid && job.encrypted && job.total <= compactChunkSize;
+      // Prefer the existing verified HTTPS pool on phones. Explicit lane
+      // counts also allow the portable path to be exercised on loopback.
+      final shortHttps =
+          job.shortRanges &&
+          (Platform.isAndroid || parallelism != null) &&
+          canStripe &&
+          concurrency > 1 &&
+          offer['shortParallelTls'] == shortChunkSize;
       var workers =
+          !shortHttps &&
           hasRangeWorkers &&
           offer['rangeWorker'] == 1 &&
           canStripe &&
@@ -457,7 +467,9 @@ class Sender {
             if (job.offsets[i] == 0 &&
                 job.entries[i].size > 0 &&
                 job.entries[i].size <= maxBundleFileBytes &&
-                (!workers || job.entries[i].size < workerMinimum))
+                (!workers ||
+                    job.entries[i].size < workerMinimum ||
+                    (Platform.isAndroid && job.encrypted)))
               i,
         ];
         if (small.length >= max(8, concurrency * 2)) {
@@ -670,6 +682,7 @@ class Sender {
             'Receiver returned an invalid acknowledgement',
           );
         }
+        if (shortHttps && parallel) onUploadAcknowledged?.call('short');
         if (parallel) {
           job.recordChunk(index, end);
         } else {
@@ -696,7 +709,10 @@ class Sender {
           // Files are small, so several are read ahead at once and sent in
           // large writes instead of one open, two stats and a 64 KiB stream
           // each.
-          const readAhead = 8;
+          // Keep queued reads bounded even with four 16 MiB photo bundles.
+          // Release each completed future instead of retaining its payload.
+          final largest = indexes.map((i) => job.entries[i].size).reduce(max);
+          final readAhead = (4 * uploadBlockSize ~/ largest).clamp(1, 8);
           final reads = <Future<Uint8List>>[];
           var nextRead = 0;
           final block = BytesBuilder(copy: false);
@@ -708,7 +724,7 @@ class Sender {
                 read.ignore();
                 reads.add(read);
               }
-              final bytes = await reads[i];
+              final bytes = await reads.removeAt(0);
               block.add(bytes);
               blockFiles[indexes[i]] = bytes.length;
               if (block.length >= uploadBlockSize || i == indexes.length - 1) {
@@ -767,6 +783,7 @@ class Sender {
         for (final index in indexes) {
           job.offsets[index] = job.entries[index].size;
         }
+        onUploadAcknowledged?.call('bundle');
         bundleFinished =
             finishInBundle && result['state'] == JobState.complete.name;
         if (!bundleFinished) await checkpointProgress(fileDone: true);
@@ -866,7 +883,9 @@ class Sender {
         }
       }
 
-      final stripeMinimum = workerPlain
+      final stripeMinimum = shortHttps
+          ? smallWorkerMinimum
+          : workerPlain
           ? compactParallelMinimum
           : job.compactRanges && offer['compactParallelTls'] == compactChunkSize
           ? compactParallelMinimum

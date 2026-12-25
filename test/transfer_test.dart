@@ -141,15 +141,15 @@ void main() {
     return file;
   }
 
-  Future<File> sparseContent(String name, int size) async {
+  Future<File> sparseContent(String name, int size, {int first = 42}) async {
     final file = File(p.join(temporary.path, name));
     final handle = await file.open(mode: FileMode.write);
     try {
       await handle.truncate(size);
       for (final (offset, byte) in [
-        (0, 42),
-        (maxTransferRange - 1, 137),
-        (maxTransferRange, 31),
+        (0, first),
+        if (size >= maxTransferRange) (maxTransferRange - 1, 137),
+        if (size > maxTransferRange) (maxTransferRange, 31),
         (size - 1, 233),
       ]) {
         await handle.setPosition(offset);
@@ -373,6 +373,7 @@ void main() {
   for (final (encrypted, size) in [
     (true, parallelFileMinimum + 731),
     (false, parallelFileMinimum + 731),
+    (true, 4 * shortChunkSize + 731),
     (true, 4 * compactChunkSize + 731),
     (true, dualRangeMinimum),
     (true, mediumParallelMinimum - 1),
@@ -387,6 +388,7 @@ void main() {
         destination = journal;
         await startReceiver(plaintext: !encrypted);
         final file = await sparseContent('parallel.bin', size);
+        expect(await file.length(), size);
         final sender = Sender(
           source,
           () => 'Pixel',
@@ -407,6 +409,9 @@ void main() {
         await receiver.stop();
         final incoming = (await journal.read()).single;
         expect(incoming.offsets.single, 0);
+        if (size < compactParallelMinimum) {
+          expect(incoming.parallelChunkBytes, shortChunkSize);
+        }
         expect(incoming.completedChunks[0], contains(finishedEarly));
         expect(
           incoming.progress,
@@ -1255,6 +1260,43 @@ void main() {
       },
     );
   }
+  test(
+    'large photo bundles release read-ahead and preserve every file',
+    () async {
+      await startReceiver();
+      final files = [
+        for (var i = 0; i < 32; i++)
+          await sparseContent('photo-$i.bin', maxBundleFileBytes, first: i),
+      ];
+      final sender = Sender(source, () => 'Phone', senderId, () {});
+      final job = await sender.create(
+        peer,
+        await buildManifest(files.map((f) => f.path).toList()),
+        encrypted: true,
+      );
+      final routes = <String>[];
+      onUploadAcknowledged = routes.add;
+      try {
+        await sender.run(job);
+      } finally {
+        onUploadAcknowledged = null;
+      }
+      expect(job.state, JobState.complete, reason: job.error);
+      expect(routes, List.filled(4, 'bundle'));
+      final incoming = receiver.jobs[job.id]!;
+      expect(incoming.completedFiles, files.length);
+      for (final file in files) {
+        final copy = File(
+          p.join(destination.destination(incoming).path, p.basename(file.path)),
+        );
+        expect(
+          await crypto.sha256.bind(copy.openRead()).single,
+          await crypto.sha256.bind(file.openRead()).single,
+        );
+      }
+    },
+  );
+
   test('an odd-sized bundle checkpoints the tail before publication', () async {
     await startReceiver();
     final files = [

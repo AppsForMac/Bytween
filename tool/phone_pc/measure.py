@@ -123,10 +123,12 @@ def measure(mode, name, rep, f=None):
     assert not list(output.iterdir())
     assert (mode == "shareme") == (f is not None)
     r = fetch(f, name) if mode == "shareme" else send(mode, name)
-    if group == "compact" and mode == "tls":
-        # Compact batches stay on HTTPS. The 8 MiB single file now runs
-        # as four authenticated slices with a single checkpoint.
-        assert r["workers"] == (4 if name == "medium" else 0), (name, r["workers"])
+    if mode == "tls" and rep:
+        if name in ("medium", "batch", "batch64", "docs", "photos"):
+            route = "short" if name == "medium" else "bundle"
+            assert r["workers"] == 0 and r["uploads"] == {route: 4}, (name, r)
+        else:
+            assert r["workers"] == (4 if name == "large" else 8), (name, r)
     t = now()
     files = sorted(p for p in output.rglob("*") if p.is_file())
     for p in files:

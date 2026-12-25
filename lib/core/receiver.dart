@@ -798,6 +798,7 @@ class Receiver {
     if (job.encrypted && hasRangeWorkers && job.entries.length > 1)
       'batchWorkerTls': batchWorkerMinimum,
     if (hasRangeWorkers && (job.encrypted || allowPlain())) 'rangeWorker': 1,
+    if (job.shortRanges) 'shortParallelTls': shortChunkSize,
     if (job.compactRanges) 'compactParallelTls': compactChunkSize,
     if (job.completedChunks.isNotEmpty)
       'chunks': {
@@ -963,7 +964,31 @@ class Receiver {
                 });
       }
 
-      Future<void> save(int index, Uint8List bytes) async {
+      // Launch opens and writes immediately. On Linux, let a bounded group
+      // reach the disk queue before submitting the individual fsyncs. Never
+      // wait for a file while holding the barrier it needs to finish.
+      Completer<void>? wave;
+      var waveCount = 0;
+      var waveBytes = 0;
+      Timer? deadline;
+      void releaseWrites() {
+        deadline?.cancel();
+        deadline = null;
+        wave?.complete();
+        wave = null;
+        waveCount = waveBytes = 0;
+      }
+
+      Future<void>? flushGate(int size) {
+        if (!Platform.isLinux || size >= 256 * 1024) return null;
+        final gate = wave ??= Completer<void>();
+        deadline ??= Timer(const Duration(milliseconds: 3), releaseWrites);
+        waveBytes += size;
+        if (++waveCount >= 16 || waveBytes >= 1024 * 1024) releaseWrites();
+        return gate.future;
+      }
+
+      Future<void> save(int index, Uint8List bytes, Future<void>? gate) async {
         final file = File(safePath(folder, job.entries[index].path));
         final handle = await file.open(mode: FileMode.write);
         try {
@@ -971,6 +996,7 @@ class Receiver {
           await handle.writeFrom(bytes);
           written[index] = bytes.length;
           if (job.addTransferBytes(index, bytes.length)) _progress();
+          if (gate != null) await gate;
           await handle.flush();
         } finally {
           await handle.close();
@@ -988,6 +1014,7 @@ class Receiver {
           // Bound both open files and their combined payload per connection.
           while (saving.length - waited >= _bundleFlushWindow ||
               queuedBytes + size > maxBundleFileBytes) {
+            releaseWrites();
             await saving[waited];
             queuedBytes -= job.entries[order[waited++]].size;
             upload.checkInterrupted();
@@ -1012,11 +1039,12 @@ class Receiver {
             blockOffset += count;
           }
           upload.checkInterrupted();
-          final saved = save(index, pending.takeBytes());
+          final saved = save(index, pending.takeBytes(), flushGate(size));
           saved.ignore();
           saving.add(saved);
           queuedBytes += size;
         }
+        releaseWrites();
         if (blockOffset != block.length || await body.moveNext()) {
           throw const TransferException('Incorrect upload length');
         }
@@ -1031,6 +1059,7 @@ class Receiver {
         }
         return {'completed': order};
       } finally {
+        releaseWrites();
         await Future.wait(
           saving.map((saved) => saved.catchError((Object _) {})),
         );
@@ -1082,7 +1111,9 @@ class Receiver {
       final prefix = job.offsets[index];
       final start = job.parallelChunkStart(end);
       if (size <
-              (job.compactRanges
+              (job.shortRanges
+                  ? smallWorkerMinimum
+                  : job.compactRanges
                   ? compactParallelMinimum
                   : job.encrypted
                   ? dualRangeMinimum

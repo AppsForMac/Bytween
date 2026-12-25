@@ -20,6 +20,24 @@ func releaseBlock(b *payloadBlock) {
 
 // Keep at most one block ahead of the TLS writer, even when the network stalls.
 func (op *operation) sendRange(src io.ReaderAt, offset, length int64, write func([]byte) error) error {
+	return op.pumpRange(length, func(buf []byte, pos int64) error {
+		n, err := src.ReadAt(buf, offset+pos)
+		if err == nil && n != len(buf) {
+			return io.ErrUnexpectedEOF
+		}
+		return err
+	}, write, nil)
+}
+
+// Overlap TLS decryption with positional writes and writeback submission.
+// A disk failure must wake the pending read before returning either buffer.
+func (op *operation) receiveRange(length int64, read func([]byte) error, write func([]byte) error, interrupt func()) error {
+	return op.pumpRange(length, func(buf []byte, _ int64) error { return read(buf) }, write, interrupt)
+}
+
+// The unbuffered handoff is intentional. Once a writer accepts B it has
+// finished using A, so only then may the reader fill A again.
+func (op *operation) pumpRange(length int64, read func([]byte, int64) error, write func([]byte) error, interrupt func()) error {
 	a, b := blocks.Get().(*payloadBlock), blocks.Get().(*payloadBlock)
 	defer releaseBlock(a)
 	defer releaseBlock(b)
@@ -30,7 +48,7 @@ func (op *operation) sendRange(src io.ReaderAt, offset, length int64, write func
 		defer close(ready)
 		for pos := int64(0); pos < length; {
 			buf := a[:min(int64(blockBytes), length-pos)]
-			if _, err := src.ReadAt(buf, offset+pos); err != nil {
+			if err := read(buf, pos); err != nil {
 				result <- err
 				return
 			}
@@ -51,6 +69,9 @@ func (op *operation) sendRange(src io.ReaderAt, offset, length int64, write func
 	for buf := range ready {
 		if err := write(buf); err != nil {
 			close(quit)
+			if interrupt != nil {
+				interrupt()
+			}
 			<-result
 			return err
 		}

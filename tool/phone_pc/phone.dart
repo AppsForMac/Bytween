@@ -36,6 +36,10 @@ Future<void> main() async {
   final timer = Stopwatch();
   final connections = <List<int>>[];
   onTransportReady = (tcp, tls) => connections.add([tcp, tls]);
+  final uploads = <String, int>{};
+  void count(String route) =>
+      uploads.update(route, (n) => n + 1, ifAbsent: () => 1);
+  onUploadAcknowledged = count;
   Job? active;
   int? ready, dataDone;
   void record() {
@@ -78,6 +82,7 @@ Future<void> main() async {
                 .toList()
               ..sort();
         connections.clear();
+        uploads.clear();
         ready = dataDone = null;
         j.writes = j.writeUs = 0;
         timer
@@ -105,6 +110,7 @@ Future<void> main() async {
             'workers': completedWorkerRanges - ranges,
             'baseline': baseline,
             'connect_us': connections,
+            'uploads': uploads,
             'scan_us': scanned,
             'created_us': created,
             'ready_us': ready,

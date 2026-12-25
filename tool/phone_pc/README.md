@@ -27,7 +27,9 @@ journal_us is a separate sum of calls to Journal.write and can overlap other
 timings. data_done_us is optional because combined completion need not emit
 an intermediate update.
 
-The compact group requires four successful native slices on the 8 MiB
-single file and zero native slices on the HTTPS batches. The worker count
-refers to data sockets, not acknowledgements. Timing includes setup and
-completion of every socket. The connect_us pairs cover HTTPS only.
+The 8 MiB single file requires four acknowledged HTTPS ranges. Each
+compact batch and the 32-photo batch require four acknowledged bundles.
+These cases must use no native sockets. The 64 and 256 MiB single
+files require four and eight successful native sockets respectively.
+The uploads field counts acknowledgements for short HTTPS ranges and
+bundles. The connect_us pairs cover HTTPS connection setup only.

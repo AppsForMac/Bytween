@@ -203,27 +203,29 @@ func (op *operation) transfer(s spec, ln *net.TCPListener, done <-chan struct{})
 		return invalid
 	}
 	if receiving {
-		buf := blocks.Get().(*payloadBlock)
-		defer releaseBlock(buf)
-		var submitted int64
-		for pos := int64(0); pos < s.Length; {
+		var pos, submitted int64
+		err = op.receiveRange(s.Length, func(block []byte) error {
 			raw.SetDeadline(time.Now().Add(20 * time.Second))
-			block := buf[:min(int64(len(buf)), s.Length-pos)]
-			if _, err = io.ReadFull(conn, block); err != nil {
-				return err
-			}
-			if _, err = f.WriteAt(block, s.Offset+pos); err != nil {
-				return err
+			_, e := io.ReadFull(conn, block)
+			return e
+		}, func(block []byte) error {
+			if n, e := f.WriteAt(block, s.Offset+pos); e != nil {
+				return e
+			} else if n != len(block) {
+				return io.ErrShortWrite
 			}
 			if mac != nil {
 				mac.Write(block)
 			}
 			pos += int64(len(block))
-			op.bytes.Store(pos)
 			if !s.Plain && s.Length >= 2<<20 && (pos-submitted >= 2<<20 || pos == s.Length) {
 				submitPages(f, s.Offset+submitted, pos-submitted)
 				submitted = pos
 			}
+			return nil
+		}, func() { raw.Close() })
+		if err != nil {
+			return err
 		}
 	} else if err = op.sendRange(f, s.Offset, s.Length, func(block []byte) error {
 		raw.SetDeadline(time.Now().Add(20 * time.Second))

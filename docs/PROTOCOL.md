@@ -40,7 +40,7 @@ For encrypted batches of at least 24 MiB and below 64 MiB, updated receivers adv
 
 On Linux x86-64, encrypted parallel ranges of 16 MiB or larger can use [early writeback](../lib/core/writeback.dart). The receiver asks the operating system to start writing completed pages to storage while further bytes arrive. A hint does not advance the checkpoint. The required flushes still happen even when the hint fails or is unavailable.
 
-For small files, each receiving connection can overlap up to 16 file writes with a combined pending payload limit of 2 MiB. Completion still follows bundle order and waits for data and journal flushes.
+For small files, each receiving connection can overlap up to 16 file writes (32 on Linux) with a combined pending payload limit of 2 MiB. Completion still follows bundle order and waits for data and journal flushes.
 
 ## Optional parallel workers
 
@@ -67,7 +67,7 @@ peer checks, TLS requirements and checkpoint format stay the same.
 - An encrypted receiver advertising `dualRangeTls: true` accepts parallel
   uploads starting at 64 MiB. The 64 to under 96 MiB interval uses the
   existing 32 MiB range geometry. An older receiver still gets its original
-  sequential upload in this interval. Compact ranges below 64 MiB keep the
+  sequential upload in this interval. Compact ranges from 24 MiB to below 64 MiB keep the
   original 8 MiB geometry.
 - An encrypted receiver advertising both `smallWorkerTls: true` and
   `rangeWorker: 1` can serve native workers for single files from 8 MiB.
@@ -134,3 +134,28 @@ on encrypted single files of at least 256 MiB. The receiver's overall
 request cap and the 16-range checkpoint window remain in effect. Native
 Linux x86-64 writers submit completed pages for background writeback from
 the writing thread. The file sync and checkpoint sync remain mandatory.
+
+### Reusing HTTPS for short transfers
+
+An approved encrypted job containing a single file of at least 8 MiB
+and less than 24 MiB can advertise `shortParallelTls: 2097152`. A direct
+Android sender can then use up to four pinned HTTPS uploads at a time.
+Each request covers the next 2 MiB boundary or shorter tail. The receiver
+enforces alignment, overlap and window limits. It syncs each range and
+journals its end before responding. Bit 29 on a chunk record identifies
+this layout. Earlier readers stop at the unknown record, which can require
+resending bytes. The ordinary sequential fallback discards staged chunks
+before overwriting data. Peers missing the capability use the prior path.
+
+On Android, files up to 2 MiB in eligible batches share HTTPS bundles
+even if the receiver supports one native connection per file. Each bundle
+is still limited to 16 MiB. At most eight file reads are queued per stream,
+with a 4 MiB read-ahead budget based on the largest member. Consumed
+results leave the queue immediately.
+
+Linux groups small-file flush submissions for up to 3 ms, 16 files or
+1 MiB per connection. The end of a bundle and any queue backpressure
+also release waiting files. Each file still gets its own flush. On native
+transfers, the receiver can read and decrypt the next block while the
+current one is written. A failed write interrupts and drains the reader
+before returning either buffer to the pool.
