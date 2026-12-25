@@ -211,6 +211,11 @@ def transfer(tool, path, expected, *, blocked=False):
             print(receiver.tail)
         raise RuntimeError(f'{tool}: {proc.stdout[-800:]!r} {proc.stderr[-800:]!r}')
     layout = verify(tool, expected)
+    transfer.setup_us = None
+    if tool == 'Bytween':
+        for line in proc.stdout.splitlines():
+            if line.startswith(b'SETUP_US '):
+                transfer.setup_us = json.loads(line.split(None, 1)[1])
     if os.getenv('SPEED_TEST') and tool == 'Bytween' and len(expected) == 128:
         check(b'WORKERS OK 4' in proc.stdout.splitlines(), 'Expected four native bundles')
     if os.getenv('LANE_TEST') and tool in ('Bytween','clear') and len(expected)==1 and path.stat().st_size>=24*MIB:
@@ -275,6 +280,8 @@ def compare(profile, count, size):
                        tool=tool, seconds=elapsed, after_approval=accepted, verified=True, layout=layout)
             if os.getenv('LANE_TEST'):
                 row['sync']=verify.sync
+            if transfer.setup_us:
+                row['setup_us'] = transfer.setup_us
             print('SAMPLE', json.dumps(row, separators=(',', ':')))
 
 

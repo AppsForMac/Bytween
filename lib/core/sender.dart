@@ -35,6 +35,8 @@ HttpClient _client({bool secure = true}) =>
 // The phone harness collects durations only, never peer details.
 void Function(int tcpUs, int tlsUs)? onTransportReady;
 void Function(String route)? onUploadAcknowledged;
+// Elapsed times only. The opt-in lab callback receives no peer or file data.
+void Function(String phase)? onSetupPhase;
 
 Future<ConnectionTask<Socket>> connectMobile(Peer peer, Uri uri) async {
   if (uri.scheme != 'https' ||
@@ -276,10 +278,15 @@ class Sender {
     if (target.invite != null) {
       throw const TransferException('Use pairing for invitations.');
     }
+    onSetupPhase?.call('begin');
     final proof = probePeer(target.host, target.port, pin: target.pin);
+    if (onSetupPhase != null) {
+      proof.then((_) => onSetupPhase?.call('verified')).ignore();
+    }
     // Observe early failures even if the local scan fails first.
     proof.ignore();
     final entries = await buildManifest(paths, statSource: statSource);
+    onSetupPhase?.call('scanned');
     return create(await proof, entries, encrypted: encrypted);
   }
 
@@ -306,6 +313,7 @@ class Sender {
       state: queued ? JobState.queued : JobState.waiting,
     );
     await journal.write(job);
+    onSetupPhase?.call('created');
     return job;
   }
 
@@ -365,12 +373,14 @@ class Sender {
       final Uint8List? envelope;
       try {
         envelope = reconnect ? null : _signedOffer(job, connectedInvite);
+        onSetupPhase?.call('signed');
       } finally {
         await saved;
       }
       onUpdate();
       if (channels.paused) return;
       ({int port, String ticket, String key})? plainBatch;
+      onSetupPhase?.call('sendingOffer');
       var offer = reconnect
           // A missing checkpoint must not create a new offer automatically.
           ? await channels.request('/v1/status', headers: _credentials(job))

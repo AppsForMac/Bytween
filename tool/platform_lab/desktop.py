@@ -89,9 +89,25 @@ class Resources:
                     if self.samples>1 else None)
 
 
+def croc_failure(error, sender, count, size, trial):
+    # Relay output can include a transfer secret. Emit fixed labels only.
+    stderr = (error.stderr or b'').lower()
+    reasons = (b'rate limited', b'connection refused', b'connection reset', b'broken pipe',
+               b'timeout', b'timed out', b'unexpected eof', b'no such file',
+               b'no space left', b'permission denied', b'room not ready',
+               b'could not connect', b'could not secure', b'checksum mismatch')
+    reason = next((s.decode('ascii') for s in reasons if s in stderr), 'unclassified')
+    receiver = getattr(error, 'returncode', 'timeout')
+    status = sender.poll()
+    return RuntimeError(f'croc receiver={receiver} reason={reason} '
+                        f'sender={status if status is not None else "running"} '
+                        f'files={count} bytes_each={size} trial={trial}')
+
+
 def transfer(tool,src,expected,trial,size):
     target=Path(tool)
     setup=None
+    diagnostics={}
     usage=Resources(tool)
     if tool=='croc':
         config=dict(os.environ,CROC_SECRET=secrets.token_hex(16))
@@ -101,8 +117,17 @@ def transfer(tool,src,expected,trial,size):
         with sp.Popen([*args,'send','--no-local','--transport','relay',src.name],cwd=src.parent,
                       env=config,stdout=sp.DEVNULL,stderr=sp.DEVNULL) as sender:
             try:
-                sp.run(args,env=config,cwd=target,timeout=100,check=True,capture_output=True)
-                assert sender.wait(timeout=20)==0
+                try:
+                    sp.run(args,env=config,cwd=target,timeout=100,check=True,capture_output=True)
+                except (sp.CalledProcessError, sp.TimeoutExpired) as error:
+                    raise croc_failure(error, sender, len(expected), size, trial) from None
+                code = sender.wait(timeout=20)
+                if code:
+                    raise RuntimeError(f'croc sender={code} files={len(expected)} '
+                                       f'bytes_each={size} trial={trial}')
+            except Exception:
+                usage.finish()
+                raise
             finally:
                 if sender.poll() is None: sender.kill()
         seconds=clock()-start
@@ -116,10 +141,17 @@ def transfer(tool,src,expected,trial,size):
         if tool=='stable':
             cmd.append('--old')
         start=clock()
-        sp.run(cmd,check=True,timeout=100)
+        proc=sp.run(cmd,check=True,timeout=100,stdout=sp.PIPE)
         seconds=clock()-start
         assert server.approval is not None
         setup=server.approval-start
+        if tool=='Bytween':
+            diagnostics['native_ranges']=0
+            for line in proc.stdout.splitlines():
+                if line.startswith(b'WORKERS OK '):
+                    diagnostics['native_ranges']=int(line.split()[-1])
+                if line.startswith(b'SETUP_US '):
+                    diagnostics['setup_us']=json.loads(line.split(None,1)[1])
         if tool=='WireFerry':
             target=target/'Sender'
         else:
@@ -137,7 +169,7 @@ def transfer(tool,src,expected,trial,size):
     if tool=='croc': target.mkdir()
     sample=dict(platform=sys.platform,engine=tool,trial=trial,files=len(files),size=size,
                 reported=seconds,external_sync=sync,synced=seconds+sync,setup=setup,
-                checked=len(files),sha256_ok=True,commit=os.environ['GITHUB_SHA'],**counters)
+                checked=len(files),sha256_ok=True,commit=os.environ['GITHUB_SHA'],**diagnostics,**counters)
     print(sample,flush=True)
     with (root/'desktop.jsonl').open('a') as log: print(json.dumps(sample),file=log)
 
@@ -153,7 +185,15 @@ with tempfile.TemporaryDirectory() as tmp:
         time.sleep(2)
         assert relay.poll() is None
         tools=[*servers,'croc']
-        for n,size in [(1,8<<20),(1,64<<20),(1,256<<20),(32,2<<20),(128,64<<10)]:
+        cases = [(1,8<<20),(1,64<<20),(1,256<<20),(32,2<<20),(128,64<<10)]
+        for case_number, (n, size) in enumerate(cases):
+            # The pinned croc relay allows 30 joins per source per minute.
+            # Both loopback endpoints share a source. Each case needs 12
+            # joins (six transfers). Keep the relay defaults and let the
+            # window expire after each pair, before ALL engines warm up.
+            if case_number and case_number % 2 == 0:
+                print('Between workloads: waiting for the relay admission window', flush=True)
+                time.sleep(61)
             rng=random.Random(274)
             base=Path('src')
             base.mkdir()

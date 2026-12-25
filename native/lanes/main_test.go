@@ -205,6 +205,16 @@ func TestOffer(t *testing.T) {
 }
 
 func TestDocumentRangeLease(t *testing.T) {
+	if !documentLeases {
+		s, _ := pair(t)
+		s.Path = ""
+		s.FD = 123
+		s.Port = 5000
+		if _, err := start(s); err == nil {
+			t.Fatal("accepted foreign descriptor")
+		}
+		return
+	}
 	s, d := pair(t)
 	f, err := os.Open(s.Path)
 	if err != nil {
@@ -235,6 +245,20 @@ func TestDocumentRangeLease(t *testing.T) {
 		bad.Pin = s.Pin
 		if _, err := start(bad); err == nil {
 			t.Fatal("accepted ambiguous or unauthorized descriptor")
+		}
+	}
+}
+
+func TestRejectAliasedOutputBeforeWrite(t *testing.T) {
+	s, d := pair(t)
+	alias := d.Path + "-link"
+	if err := os.Link(s.Path, alias); err != nil {
+		t.Fatal(err)
+	}
+	for _, flags := range []int{os.O_WRONLY, os.O_WRONLY | os.O_CREATE} {
+		if f, e := openTransfer(alias, flags); e == nil {
+			f.Close()
+			t.Fatal("opened a multiply-linked output")
 		}
 	}
 }

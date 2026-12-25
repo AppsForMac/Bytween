@@ -44,8 +44,10 @@ func TestBundleBoundaryAndLease(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer file.Close()
-	s.Files[1].Path = ""
-	s.Files[1].FD = int(file.Fd())
+	if documentLeases {
+		s.Files[1].Path = ""
+		s.Files[1].FD = int(file.Fd())
+	}
 	if err := os.WriteFile(d.Files[0].Path, []byte("interrupted"), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -81,7 +83,14 @@ func TestBundleRejected(t *testing.T) {
 	}
 	s.Files[1].Modified--
 	if err := os.Symlink(s.Files[0].Path, d.Files[0].Path); err != nil {
-		t.Fatal(err)
+		if documentLeases {
+			t.Fatal(err)
+		}
+		// Some Windows accounts cannot create symlinks. Still require rejection
+		// of an alias to a source file through a hard link.
+		if err := os.Link(s.Files[0].Path, d.Files[0].Path); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if _, err := runPair(t, s, d); err == nil {
 		t.Fatal("followed destination symlink")

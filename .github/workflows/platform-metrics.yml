@@ -40,10 +40,15 @@ jobs:
           ref: b58e88b7ef34d6cc4549fa431653212916c54988
           path: build/croc
           persist-credentials: false
+      - if: runner.os == 'Windows'
+        run: ./tool/windows-lanes.ps1 -OutputDirectory build/platform
+      - if: runner.os == 'macOS'
+        run: bash tool/mac-lanes.sh build/platform/lib
       - name: Compile four encrypted senders for the same loopback interface
         shell: bash
         run: |
           set -euo pipefail
+          (cd native/lanes && go test -count=1 ./...)
           ext=""
           if [[ $RUNNER_OS == Windows ]]; then ext=".exe"; fi
           mkdir -p build/platform build/stable
@@ -54,7 +59,13 @@ jobs:
               if [[ $version == stable ]]; then cd build/stable; out="../platform"; fi
               flutter pub get --enforce-lockfile
               python -c 'from pathlib import Path; p=Path("tool/lab/peer.dart"); s=p.read_text(); assert s.count("10.71.0.2")==1; p.write_text(s.replace("10.71.0.2","127.0.0.1"))'
-              dart compile exe tool/lab/peer.dart -o "$out/$version$ext"
+              if [[ $version == Bytween ]]; then
+                dart compile exe -DMAC_LANES_LAB=true tool/lab/worker_peer.dart -o "$out/$version$ext"
+                dart compile exe -DMAC_LANES_LAB=true tool/lab/check_range_groups.dart -o "$out/check$ext"
+                "$out/check$ext"
+              else
+                dart compile exe tool/lab/peer.dart -o "$out/$version$ext"
+              fi
             )
           done
           (cd build/croc && go build -mod=readonly -o "../platform/croc$ext" .)

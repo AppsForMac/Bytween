@@ -3,14 +3,12 @@
 // consent, job state, range ordering, fsync, checkpoints and publication.
 package main
 
-import "C"
 import (
 	"bufio"
 	"crypto/hmac"
 	"crypto/sha256"
 	"crypto/tls"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"hash"
 	"io"
@@ -20,7 +18,6 @@ import (
 	"strconv"
 	"sync"
 	"sync/atomic"
-	"syscall"
 	"time"
 )
 
@@ -66,7 +63,7 @@ func listen(ip string, port int) (*net.TCPListener, error) {
 }
 
 func start(s spec) (int64, error) {
-	if s.FD != 0 && (s.FD < 3 || s.Files != nil || s.Path != "" || s.Plain || s.Cert != "") {
+	if s.FD != 0 && (!documentLeases || s.FD < 3 || s.Files != nil || s.Path != "" || s.Plain || s.Cert != "") {
 		return 0, invalid
 	}
 	if s.Files != nil && !validBundle(s) {
@@ -237,7 +234,7 @@ func (op *operation) transfer(s spec, ln *net.TCPListener, done <-chan struct{})
 		// neither a seek cursor nor ownership with another worker.
 		f, err = (bundleFile{FD: s.FD}).source()
 	} else {
-		f, err = os.OpenFile(s.Path, flag|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+		f, err = openTransfer(s.Path, flag)
 	}
 	if err != nil {
 		return err
@@ -290,52 +287,4 @@ func (op *operation) transfer(s spec, ln *net.TCPListener, done <-chan struct{})
 	}
 	// File and journal flush follow in Dart. Only its HTTPS response is an ack.
 	return nil
-}
-
-//export BytweenDocumentRanges
-func BytweenDocumentRanges() C.int { return 1 }
-
-//export BytweenStart
-func BytweenStart(config *C.char) C.longlong {
-	return startConfig(config, false)
-}
-
-//export BytweenStartBundle
-func BytweenStartBundle(config *C.char) C.longlong {
-	return startConfig(config, true)
-}
-
-func startConfig(config *C.char, bundle bool) C.longlong {
-	var s spec
-	if config == nil || json.Unmarshal([]byte(C.GoString(config)), &s) != nil || (s.Files != nil) != bundle {
-		return 0
-	}
-	select {
-	case slots <- struct{}{}:
-	default:
-		return 0
-	}
-	id, err := start(s)
-	if err != nil {
-		<-slots
-		return 0
-	}
-	return C.longlong(id)
-}
-
-//export BytweenPoll
-func BytweenPoll(id C.longlong, stop C.int) C.longlong {
-	v, ok := running.Load(int64(id))
-	if !ok {
-		return -2
-	}
-	op := v.(*operation)
-	if stop != 0 {
-		op.once.Do(func() { close(op.stop) })
-	}
-	if status := op.status.Load(); status != 0 {
-		running.Delete(int64(id))
-		return C.longlong(status)
-	}
-	return C.longlong(op.bytes.Load())
 }

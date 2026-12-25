@@ -34,7 +34,7 @@ Substitute `macos` or `linux` for `windows` on those hosts. Keep the window visi
 
 ## Parallel range workers on main
 
-The main branch adds an optional Go library on Linux and Android. The release tag above predates this change. For the accelerated build, check out main and use the Go toolchain pinned in [native CI](../.github/workflows/native.yml) and a C compiler. The library only uses the Go standard library. Its [notice](../native/lanes/GO-LICENSE) is bundled with the app. The portable Dart path works without this library. To disable the workers when comparing builds, pass `--dart-define=BYTWEEN_PORTABLE=true`.
+This branch builds an optional Go library on Linux, Android, Windows and macOS. For the accelerated build, use the Go toolchain pinned in [native CI](../.github/workflows/native.yml) and a C compiler. The library only uses the Go standard library. Its [notice](../native/lanes/GO-LICENSE) is bundled with the app. The portable Dart path works without this library. To disable the workers when comparing builds, pass `--dart-define=BYTWEEN_PORTABLE=true`.
 
 ```sh
 (cd native/lanes && go vet ./... && go test -race ./...)
@@ -65,6 +65,8 @@ apksigner verify --print-certs build/app/outputs/flutter-apk/app-release.apk
 Use macOS with Xcode, its simulator runtime and CocoaPods. Run `flutter build ios --simulator --debug` to build `build/ios/iphonesimulator/Runner.app`. Keep local signing enabled for Keychain access.
 
 For a device, open `ios/Runner.xcworkspace`. Select an Apple team with App Groups support for Runner, Share and TransferActivity. Use unique bundle IDs you control, keeping the extension IDs under the Runner ID. Register one shared App Group for Runner and Share. Change the group in `ios/Share/Share.entitlements` and `ios/Share/ShareInbox.swift` together if using your own identifier. Confirm the resulting provisioning profiles. Select your connected iPhone or iPad and run the Runner scheme. iOS 15 is the app minimum. Live Activities require 16.2+. Test the Share Sheet and Local Network prompt on hardware. App Store or TestFlight delivery requires separate distribution signing.
+
+The Windows package script needs x64 MinGW-w64 GCC on PATH in addition to Go. It includes the same native DLL in the installer and portable ZIP. macOS 12 keeps the Dart transport. On macOS 13 and later, the local ad-hoc package script embeds a library matching the app architectures before signing. For distribution signing, build the library with `bash tool/mac-lanes.sh <Frameworks-folder> arm64 x86_64` and sign it with the intended distribution identity before signing the app. The DMG script leaves distribution signatures untouched.
 
 ## macOS
 

@@ -79,6 +79,15 @@ class RangeWorker {
       return null;
     }
     if ((file == null) == (files == null)) return null;
+    if (Platform.isWindows) {
+      // Network shares and device paths use the existing Dart transport.
+      final drive = RegExp(r'^[a-zA-Z]:[\\/]');
+      if (file != null && !drive.hasMatch(file.absolute.path)) return null;
+      if (files != null &&
+          files.any((item) => !drive.hasMatch(item['path'] as String? ?? ''))) {
+        return null;
+      }
+    }
     if (files != null && (!encrypted || !hasBundleWorkers)) return null;
     if (!hasRangeWorkers || !isLocal(host) || !isId(ticket)) return null;
     if (receiver == null &&

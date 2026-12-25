@@ -18,6 +18,9 @@ ditto "$app" "$stage/Bytween.app"
 # Flutter may replace App.framework after the initial ad-hoc signature.
 # Refresh only local builds. Never replace a distribution identity.
 if codesign -dv "$stage/Bytween.app" 2>&1 | grep -Fx 'Signature=adhoc' >/dev/null; then
+  # Embed before the final local signature, for every slice of the runner.
+  read -r -a cpus <<< "$(lipo -archs "$stage/Bytween.app/Contents/MacOS/Bytween")"
+  bash tool/mac-lanes.sh "$stage/Bytween.app/Contents/Frameworks" "${cpus[@]}"
   codesign --force --sign - --entitlements macos/Runner/Release.entitlements "$stage/Bytween.app"
 fi
 codesign --verify --deep --strict "$stage/Bytween.app"

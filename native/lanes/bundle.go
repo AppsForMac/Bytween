@@ -4,7 +4,6 @@ import (
 	"io"
 	"net"
 	"os"
-	"syscall"
 	"time"
 )
 
@@ -28,7 +27,7 @@ func validBundle(s spec) bool {
 			return false
 		}
 		if item.FD != 0 {
-			if item.FD < 3 || item.Path != "" || s.Cert != "" {
+			if !documentLeases || item.FD < 3 || item.Path != "" || s.Cert != "" {
 				return false
 			}
 		} else if item.Path == "" {
@@ -43,20 +42,6 @@ func validBundle(s spec) bool {
 		size += item.Size
 	}
 	return size == s.Length && size <= 16<<20
-}
-
-func (item bundleFile) source() (*os.File, error) {
-	if item.FD == 0 {
-		return os.OpenFile(item.Path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
-	}
-	// A document lease stays alive until the native worker exits. ReadAt
-	// leaves its cursor untouched. Never close the application's descriptor.
-	fd, err := syscall.Dup(item.FD)
-	if err != nil {
-		return nil, err
-	}
-	syscall.CloseOnExec(fd)
-	return os.NewFile(uintptr(fd), "document"), nil
 }
 
 func (item bundleFile) check(f *os.File) error {
@@ -171,7 +156,7 @@ func (op *operation) receiveBundle(s spec, conn net.Conn) error {
 					return err
 				}
 				var err error
-				f, err = os.OpenFile(item.Path, os.O_WRONLY|os.O_CREATE|syscall.O_NONBLOCK|syscall.O_NOFOLLOW, 0600)
+				f, err = openTransfer(item.Path, os.O_WRONLY|os.O_CREATE)
 				if err != nil {
 					return err
 				}
@@ -180,7 +165,7 @@ func (op *operation) receiveBundle(s spec, conn net.Conn) error {
 				if err != nil {
 					return err
 				}
-				if !info.Mode().IsRegular() || info.Sys().(*syscall.Stat_t).Nlink != 1 {
+				if !info.Mode().IsRegular() {
 					return invalid
 				}
 				if info.Size() != 0 {
