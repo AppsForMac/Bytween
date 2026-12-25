@@ -1,0 +1,102 @@
+name: Encrypted transfer comparison
+on:
+  push:
+    branches: [perf/stream-v1]
+permissions:
+  contents: read
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      LANE_TEST: 1
+      SPEED_TEST: 1
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.50.1'
+          cache: true
+      - uses: actions/setup-go@v6
+        with:
+          go-version: '1.27.5'
+          cache: false
+      - uses: actions/checkout@v6
+        with:
+          repository: d-ranjan/wireferry
+          ref: e8d82f1a3585831473b04fb34c143a495b8775d7
+          path: build/wireferry
+          persist-credentials: false
+      - name: Compile both versions, WireFerry and check croc
+        run: |
+          (cd build/wireferry && cargo build --locked --release -p wireferry --example bench_peer) &
+          rust=$!
+          flutter pub get --enforce-lockfile
+          mkdir -p build/stable build/lab/stable
+          git archive d81d4b967b7259db728a39bf8ff2385c30cc2976 | tar -x -C build/stable
+          (cd build/stable && flutter pub get --enforce-lockfile && bash tool/build-lanes.sh linux ../lab/stable/lib && dart compile exe tool/lab/worker_peer.dart -o ../lab/stable/peer)
+          bash tool/build-lanes.sh linux build/lab/lib
+          dart compile exe tool/lab/worker_peer.dart -o build/lab/peer
+          sudo apt-get update -qq
+          sudo apt-get install -y iproute2 ethtool
+          wait "$rust"
+          cp build/wireferry/target/release/examples/bench_peer build/lab/wireferry
+          cd build/lab
+          curl -fsSL --retry 3 -o croc.tar.gz https://github.com/schollz/croc/releases/download/v11.7.2/croc_v11.7.2_Linux-64bit.tar.gz
+          echo "dbd52fdb8095a6a3219fa68775209bf7c98a8531c6b463aadff553f7319e19a7  croc.tar.gz" | sha256sum -c -
+          tar -xzf croc.tar.gz croc
+      - name: Rotate four senders and verify every output
+        run: |
+          set -o pipefail
+          bash tool/lab/run.sh | tee build/results.log
+          grep '^SAMPLE ' build/results.log | cut -c8- > build/linux.jsonl
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux
+          path: build/linux.jsonl
+          retention-days: 7
+  phone:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 38
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.50.1'
+          cache: true
+      - uses: actions/setup-go@v6
+        with:
+          go-version: '1.27.5'
+          cache: false
+      - uses: actions/checkout@v6
+        with:
+          repository: d-ranjan/wireferry
+          ref: e8d82f1a3585831473b04fb34c143a495b8775d7
+          path: build/wireferry
+          persist-credentials: false
+      - name: Compile Android senders and Linux receivers
+        run: |
+          cp tool/phone_pc/phone_lab.rs build/wireferry/examples/
+          bash tool/phone_pc/wire.sh &
+          rust=$!
+          bash tool/phone_pc/build.sh
+          wait "$rust"
+      - name: Verify ShareMe and boot disposable emulator
+        run: bash tool/phone_pc/setup.sh
+      - name: Compare on the same virtual phone
+        run: timeout -k 10 1250 python3 -u tool/phone_pc/measure.py
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: android
+          path: samples.jsonl
+          retention-days: 7

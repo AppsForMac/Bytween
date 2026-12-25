@@ -102,6 +102,13 @@ def source(count, size):
 
 
 def destination(tool):
+    if tool == 'WireFerry':
+        return Path(tool) / 'Sender'
+    if tool == 'stable':
+        root=Path('old-files')
+        batches=[p for p in root.iterdir() if p.is_dir() and p.name!='.incoming']
+        check(len(batches)==1,'stable batch missing')
+        return batches[0]
     if tool not in BT:
         return Path(tool)
     root = Path('old-files') if tool in ('Bytween-1.0','previous', 'old-rx') else RX
@@ -165,6 +172,8 @@ def transfer(tool, path, expected, *, blocked=False):
     dest = f'{IP}:{WORK}/{tool}/'
     commands = {
         'Bytween': [PEER, 'send', path],
+        'WireFerry': [str(BIN/'wireferry'), 'send', IP, '41817', path],
+        'stable': [str(BIN/'stable/peer'), 'send', path, '--old'],
         'clear': [PEER, 'plain', path],
         'previous': [OLD, 'send', path, '--old'],
         'tar-TCP': ['bash','-o','pipefail','-c','tar -C src -cf - "$1" | socat -u - TCP:10.71.0.2:49200','tar',path.name],
@@ -266,6 +275,27 @@ def compare(profile, count, size):
                 row['sync']=verify.sync
             print('SAMPLE', json.dumps(row, separators=(',', ':')))
 
+
+if os.getenv('SPEED_TEST'):
+    TOOLS=('Bytween','WireFerry','stable','croc')
+    BT.add('stable')
+    for directory in ('tx','rx','croc','WireFerry'):
+        Path(directory).mkdir()
+    receivers={
+        'Bytween':Receiver(PEER,'receive'),
+        'stable':Receiver(str(BIN/'stable/peer'),'receive','--old'),
+        'WireFerry':Receiver(str(BIN/'wireferry'),'receive',IP,'41817',str(WORK/'WireFerry')),
+    }
+    for server in receivers.values():
+        check(server.ready.wait(12),server.tail)
+    relay=sp.Popen(endpoint('rx', CROC,'relay'),stdout=sp.DEVNULL,stderr=sp.DEVNULL)
+    time.sleep(1)
+    for count,size in [(1,128*MIB),(1,512*MIB),(128,65536),(4,64*MIB),(1,1024*MIB)]:
+        compare('uncapped',count,size)
+    shape('delay','10ms','rate','100mbit','loss','0.1%')
+    compare('constrained',1,32*MIB)
+    compare('constrained',32,65536)
+    sys.exit(0)
 
 if os.getenv('LANE_TEST'):
     TOOLS=('Bytween','previous','croc','clear','tar-TCP','LocalSend','SCP','rsync','rclone','tar-SSH')

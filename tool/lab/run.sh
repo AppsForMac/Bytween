@@ -32,7 +32,7 @@ for side in tx rx; do
 done
 
 # The storage comparison uses no SSH tools or SSH credentials.
-if [[ -n "${BYTWEEN_STORE:-}" ]]; then
+if [[ -n "${BYTWEEN_STORE:-}" || -n "${SPEED_TEST:-}" ]]; then
   python3 -u "$base/tool/lab/compare.py" "$base/build/lab"
   exit 0
 fi
