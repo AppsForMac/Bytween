@@ -6,7 +6,6 @@ permissions:
   contents: read
 jobs:
   linux:
-    if: "!contains(github.event.head_commit.message, '[compact phone]')"
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     env:
@@ -62,21 +61,19 @@ jobs:
           path: build/linux.jsonl
           retention-days: 7
   phone:
-    # The mobile driver does an unpinned discovery before timing. Probe reuse
-    # only applies to an immediate transfer to an already verified device.
-    if: "!contains(github.event.head_commit.message, '[linux lab]')"
     strategy:
       fail-fast: false
       matrix:
-        group: ${{ fromJSON(contains(github.event.head_commit.message, '[retry b]') && '["compact-b"]' || contains(github.event.head_commit.message, '[compact phone]') && '["compact-a","compact-b"]' || '["regular","large"]') }}
+        group: [compact, medium, large]
     env:
       PHONE_GROUP: ${{ matrix.group }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 38
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
+          fetch-depth: 0
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -105,7 +102,7 @@ jobs:
       - name: Verify ShareMe and boot disposable emulator
         run: bash tool/phone_pc/setup.sh
       - name: Compare on the same virtual phone
-        run: timeout -k 10 1250 python3 -u tool/phone_pc/measure.py
+        run: timeout -k 10 1500 python3 -u tool/phone_pc/measure.py
       - if: always()
         uses: actions/upload-artifact@v4
         with:

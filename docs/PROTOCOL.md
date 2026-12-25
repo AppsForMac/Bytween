@@ -96,3 +96,17 @@ processing only. They cannot predict end-to-end transfer speed.
   Encrypted batches up to 2 MiB using this handoff can occupy one bundle if
   the receiver's advertised file count allows it. The receiver still flushes
   files, records offsets and confirms completion in the normal order.
+
+An immediate subsequent encrypted Android send to the identical peer object
+can use the completed direct job's pinned HTTPS client for at most 12 seconds.
+The new job still requires a signed offer, a fresh token and receiver approval.
+Invites, reverse connections, cancellations and failed jobs are excluded.
+
+When the receiver advertises `finishBundle`, an encrypted sender with just one
+bundle remaining may ask for completion with `x-finish-bundle: 1`. The
+receiver commits file offsets first and reacquires the ordinary exclusive
+finish lock. A missing completion state still requires the normal finish
+request. Earlier senders and receivers retain two requests. Short writes
+are grouped for journal sync, normally at eight contiguous files or 512 KiB,
+with smaller groups at the halfway point or end of a short bundle. Only
+durable offsets count towards resume.

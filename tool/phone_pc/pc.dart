@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:bytween/core/identity.dart';
 import 'package:bytween/core/journal.dart';
+import 'package:bytween/core/models.dart';
 import 'package:bytween/core/range_worker.dart';
 import 'package:bytween/core/receiver.dart';
 
@@ -9,7 +10,11 @@ Future<void> main() async {
   if (Platform.environment['GITHUB_ACTIONS'] != 'true' || !hasRangeWorkers) {
     throw StateError('Runner only');
   }
-  final j = Journal(Directory('state'), Directory('inbox'));
+  const baseline = bool.fromEnvironment('PHONE_BASELINE');
+  final j = Journal(
+    Directory(baseline ? 'baseline-state' : 'state'),
+    Directory('inbox'),
+  );
   await j.initialize();
   final server = Receiver(
     identity: Identity.generate(),
@@ -20,6 +25,9 @@ Future<void> main() async {
     onUpdate: () {},
     onOffer: (offer) => offer?.decide(true),
   );
-  await server.start(host: '127.0.0.1');
+  await server.start(
+    host: '127.0.0.1',
+    port: baseline ? defaultPort + 1 : defaultPort,
+  );
   stdout.writeln('Ready');
 }

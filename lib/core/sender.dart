@@ -35,6 +35,20 @@ HttpClient _client({bool secure = true}) =>
 // Peer returned by the probe can consume the connection, and only once.
 final _probed = Expando<({HttpClient client, Timer expiry})>();
 
+void _retain(Peer peer, HttpClient client, Duration timeout) {
+  final previous = _probed[peer];
+  if (previous != null) {
+    previous.expiry.cancel();
+    previous.client.close(force: true);
+  }
+  client.idleTimeout = timeout;
+  final expiry = Timer(timeout, () {
+    _probed[peer] = null;
+    client.close(force: true);
+  });
+  _probed[peer] = (client: client, expiry: expiry);
+}
+
 HttpClient _takeClient(Peer peer, SecureSocket? connected) {
   if (connected != null) return _client();
   final idle = _probed[peer];
@@ -83,12 +97,7 @@ Future<Peer> probePeer(String host, int port, {String? pin}) async {
       'port': port,
     });
     if (pin != null && response.persistentConnection) {
-      client.idleTimeout = const Duration(seconds: 2);
-      final expiry = Timer(const Duration(seconds: 2), () {
-        _probed[verified] = null;
-        client.close(force: true);
-      });
-      _probed[verified] = (client: client, expiry: expiry);
+      _retain(verified, client, const Duration(seconds: 2));
       handedOff = true;
     }
     return verified;
@@ -386,6 +395,12 @@ class Sender {
           files.removeWhere(bundled.contains);
         }
       }
+      final finishInBundle =
+          job.encrypted &&
+          offer['finishBundle'] == true &&
+          bundles.length == 1 &&
+          bundles.single.length == remainingFiles.length;
+      var bundleFinished = false;
       final work = files.iterator;
       final bundleWork = bundles.iterator;
       final stopwatch = Stopwatch()..start();
@@ -634,6 +649,7 @@ class Sender {
             headers: {
               ..._credentials(job),
               'x-file-indexes': indexes.join(','),
+              if (finishInBundle) 'x-finish-bundle': '1',
             },
             upload: (
               length: indexes.fold(0, (sum, i) => sum + job.entries[i].size),
@@ -661,7 +677,9 @@ class Sender {
         for (final index in indexes) {
           job.offsets[index] = job.entries[index].size;
         }
-        await checkpointProgress(fileDone: true);
+        bundleFinished =
+            finishInBundle && result['state'] == JobState.complete.name;
+        if (!bundleFinished) await checkpointProgress(fileDone: true);
       }
 
       Future<void> sendLane() async {
@@ -891,6 +909,10 @@ class Sender {
             sendLane(),
         ]);
       }
+      if (bundleFinished) {
+        job.state = JobState.complete;
+        return;
+      }
       if (channels.paused) return;
       final finalState = await channels.request(
         '/v1/finish',
@@ -960,7 +982,21 @@ class Sender {
         }
       }
       if (job.state == JobState.complete) job.cancelNoticePending = false;
-      channels.close();
+      // A new job still submits its own signed offer and requires approval.
+      // Keep only direct, pinned Android sessions for the identical peer.
+      if (Platform.isAndroid &&
+          job.encrypted &&
+          job.state == JobState.complete &&
+          !channels.paused &&
+          !channels.cancelling &&
+          !job.receiverConnects &&
+          connectedSocket == null &&
+          transportPeer.invite == null &&
+          job.peer.invite == null) {
+        _retain(transportPeer, channels._tls, const Duration(seconds: 12));
+      } else {
+        channels.close();
+      }
       try {
         await journal.write(job);
       } finally {

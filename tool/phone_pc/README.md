@@ -8,10 +8,21 @@ Disposable GitHub-hosted Linux runners only. Never ship these control endpoints 
 
 All payloads use the emulator host alias. Time from manifest construction or first FTP request through completion, then add file enumeration and fsync. Verify SHA-256 and counts separately. Use the median of synced_s for each workload. These are virtual results, not physical Wi-Fi measurements. See the separate Linux job for croc and the prior release.
 
-The second CI series splits the 256 MiB workload into its own job to keep both emulators within the time budget. Compare tools within a workload only. Each job starts a fresh emulator, runs all three engines, and checks the same number of trials per engine.
+The CI matrix splits compact, medium and large cases across three runners.
+Each runs both the candidate and the release at d81d4b9 with their own native
+libraries, storage state, Android application ID and receiver port. Both builds
+use the same lab entrypoints. Each job installs both APKs and rotates four
+tools on one emulator. The tools share the same synthetic files and output
+volume. Compare only within each workload. The compact group covers the
+8 MiB file plus the three 8 MiB batches. Medium covers 64 MiB and 32 × 2 MiB.
+Large covers 256 MiB.
 
-The compact Android trial runs only the affected workloads with a total
-payload up to 8 MiB on two separate emulators. The sender keeps its HTTPS
-channel for these jobs, respecting the advertised chunk and bundle limits.
-The same manifest, approvals, disk flushes, hashes and warm-up still apply.
-Each emulator gets its own results. Do not average across runners.
+Every ShareMe sample requires a fresh active data connection and a positive
+completion reply per file. The harness rejects passive transfer, incorrect byte
+counts, mismatched SHA-256 or incomplete groups. Every Android record includes
+the source commit and a digest of the fixture manifest. In each Bytween record,
+scan_us, created_us and ready_us are cumulative times from start through
+manifest construction, job creation and readiness to send after approval.
+journal_us is a separate sum of calls to Journal.write and can overlap other
+timings. data_done_us is optional because combined completion need not emit
+an intermediate update.

@@ -10,6 +10,19 @@ import 'package:bytween/core/models.dart';
 import 'package:bytween/core/range_worker.dart';
 import 'package:bytween/core/sender.dart';
 
+class _TimedJournal extends Journal {
+  _TimedJournal(super.root, super.received);
+  int writeUs = 0;
+  int writes = 0;
+  @override
+  Future<void> write(Job job) async {
+    final sw = Stopwatch()..start();
+    await super.write(job);
+    writeUs += sw.elapsedMicroseconds;
+    writes++;
+  }
+}
+
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   if (!const bool.fromEnvironment('PHONE_CI') || !hasRangeWorkers) {
@@ -17,11 +30,25 @@ Future<void> main() async {
   }
   runApp(const SizedBox());
   final root = (await getApplicationSupportDirectory()).path;
-  final j = Journal(Directory('$root/state'), Directory('$root/inbox'));
+  final j = _TimedJournal(Directory('$root/state'), Directory('$root/inbox'));
   await j.initialize();
-  final sender = Sender(j, () => 'Phone lab', Identity.generate(), () {});
-  final peer = await probePeer('10.0.2.2', defaultPort);
-  final control = await HttpServer.bind('127.0.0.1', 48888);
+  const baseline = bool.fromEnvironment('PHONE_BASELINE');
+  final timer = Stopwatch();
+  Job? active;
+  int? ready, dataDone;
+  void record() {
+    final current = active;
+    if (current == null || current.state != JobState.sending) return;
+    ready ??= timer.elapsedMicroseconds;
+    if (current.done == current.total) dataDone ??= timer.elapsedMicroseconds;
+  }
+
+  final sender = Sender(j, () => 'Phone lab', Identity.generate(), record);
+  final peer = await probePeer(
+    '10.0.2.2',
+    baseline ? defaultPort + 1 : defaultPort,
+  );
+  final control = await HttpServer.bind('127.0.0.1', baseline ? 48889 : 48888);
   await for (final req in control) {
     try {
       final mode = req.uri.pathSegments.first;
@@ -48,13 +75,22 @@ Future<void> main() async {
                 .map((f) => f.path)
                 .toList()
               ..sort();
-        final timer = Stopwatch()..start();
+        ready = dataDone = null;
+        j.writes = j.writeUs = 0;
+        timer
+          ..reset()
+          ..start();
+        final entries = await buildManifest(files);
+        final scanned = timer.elapsedMicroseconds;
         final job = await sender.create(
           peer,
-          await buildManifest(files),
+          entries,
           encrypted: mode == 'tls',
         );
+        final created = timer.elapsedMicroseconds;
+        active = job;
         await sender.run(job);
+        active = null;
         timer.stop();
         if (job.state != JobState.complete || job.done != job.total) {
           throw StateError('Transfer failed: ${job.error}');
@@ -64,6 +100,13 @@ Future<void> main() async {
             'bytes': job.total,
             'seconds': timer.elapsedMicroseconds / 1e6,
             'workers': completedWorkerRanges - ranges,
+            'baseline': baseline,
+            'scan_us': scanned,
+            'created_us': created,
+            'ready_us': ready,
+            'data_done_us': dataDone,
+            'journal_us': j.writeUs,
+            'writes': j.writes,
           }),
         );
       }

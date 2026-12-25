@@ -457,7 +457,14 @@ class Receiver {
     // Plaintext jobs may bundle small files too; the bundle travels over TLS,
     // which costs little for small files and saves a request per file.
     if (path == '/v1/bundle') {
-      return _uploadBundle(request, job);
+      final finish =
+          job.encrypted && request.headers.value('x-finish-bundle') == '1';
+      final result = await _uploadBundle(request, job);
+      if (!finish) return result;
+      // The upload lock has been released. Recheck completion, pause and
+      // cancellation under the same exclusive lock as a normal finish.
+      final status = await _exclusive(job, () => _finish(job));
+      return {...result, 'state': status['state']};
     }
     final index = int.tryParse(request.headers.value('x-index') ?? '') ?? -1;
     final offset = int.tryParse(request.headers.value('x-offset') ?? '') ?? -1;
@@ -767,6 +774,7 @@ class Receiver {
     'parallelFiles': true,
     'streamUploads': true,
     'bundleUploads': true,
+    if (job.encrypted) 'finishBundle': true,
     'bundleFiles': maxBundleFilesAdvertised,
     'plainBundles': true,
     'plainRanges': true,
@@ -897,6 +905,15 @@ class Receiver {
           batch.add(order[acked + batch.length]);
         }
         if (batch.isEmpty) return;
+        // Avoid opening and syncing the journal for each tiny file. Bound
+        // the checkpoint lag to 8 files, 512 KiB or the end of this batch.
+        final goal = min(8, max(1, order.length ~/ 2));
+        if (batch.length < goal &&
+            acked + batch.length < order.length &&
+            batch.fold<int>(0, (sum, i) => sum + job.entries[i].size) <
+                512 * 1024) {
+          return;
+        }
         acking =
             Future.wait([
                   for (final index in batch)

@@ -20,12 +20,13 @@ cases = {
     "photos": (32, 2 * MiB),
     "big": (1, 256 * MiB),
 }
-group = os.environ.get("PHONE_GROUP", "all")
-assert group in ("regular", "large", "all", "compact-a", "compact-b")
-order = [name for name in cases if name != "warm" and
-         (group == "all" or (name == "big") == (group == "large"))]
-if group.startswith("compact-"):
-    order = [k for k,(n,b) in cases.items() if k != "warm" and n*b <= 8*MiB]
+group = os.getenv("PHONE_GROUP", "compact")
+order = {
+    "compact": ["medium", "batch", "batch64", "docs"],
+    "medium": ["large", "photos"],
+    "large": ["big"],
+}[group]
+tools = ["tls", "wireferry", "stable", "shareme"]
 expected = {}
 lab = Path("build/lab").resolve()
 output = lab / "inbox"
@@ -42,11 +43,10 @@ def fixtures():
     rng = random.Random(102)
     for name, (count, size) in cases.items():
         if name != "warm" and name not in order:
-            # Keep the compact subset identical to the regular job.
-            if group.startswith("compact-") and name != "big":
-                for _ in range(count):
-                    for pos in range(0, size, MiB):
-                        rng.randbytes(min(size - pos, MiB))
+            # Same deterministic data across splits and reruns.
+            for _ in range(count):
+                for pos in range(0, size, MiB):
+                    rng.randbytes(min(size - pos, MiB))
             continue
         d = lab / "src" / name
         d.mkdir(parents=True)
@@ -61,40 +61,46 @@ def fixtures():
 
 class Active(ftplib.FTP):
     # Emulator alias for the host loopback, same outbound route as Bytween.
+    active_connections = 0
+
     def makepasv(self):
-        _, port = super().makepasv()
-        adb("forward", "tcp:48903", f"tcp:{port}")
-        return "127.0.0.1", 48903
+        raise RuntimeError("Only active FTP is comparable")
 
     def makeport(self):
         s = socket.create_server(("127.0.0.1", 0))
         s.settimeout(15)
         self.sendport("10.0.2.2", s.getsockname()[1])
+        self.active_connections += 1
         return s
-
-
-passive = False
 
 
 def connect():
     f = Active(timeout=30)
     print(f.connect("127.0.0.1", 48901))
     print(f.login())
-    f.set_pasv(passive)
+    f.set_pasv(False)
     f.voidcmd("TYPE I")
     f.cwd("Download")
     return f
 
 
 def fetch(f, name):
+    before = f.active_connections
+    replies = []
+    total = 0
     t = now()
     for filename in expected[name]:
         with (output / filename).open("wb") as out:
             with f.transfercmd("RETR " + name + "/" + filename) as sock:
                 while data := sock.recv(256 * 1024):
                     out.write(data)
-            f.voidresp()
-    return {"seconds": now() - t}
+                    total += len(data)
+            replies.append(f.voidresp()[:3])
+    elapsed = now() - t
+    assert len(replies) == f.active_connections - before == len(expected[name])
+    assert set(replies) <= {"226", "250"}
+    return {"seconds": elapsed, "ftp_mode": "active", "bytes": total,
+            "ftp_completed": len(replies), "ftp_codes": sorted(set(replies))}
 
 
 def send(mode, name):
@@ -103,31 +109,22 @@ def send(mode, name):
         phone.stdin.flush()
         return {'seconds':float(phone.stdout.readline().strip())}
     try:
-        with urlopen(f"http://127.0.0.1:48888/{mode}/{name}", timeout=150) as r:
-            return json.load(r)
+        port = 48889 if mode == "stable" else 48888
+        with urlopen(f"http://127.0.0.1:{port}/tls/{name}", timeout=200) as r:
+            data = json.load(r)
+        assert data["baseline"] is (mode == "stable")
+        assert 0 <= data["scan_us"] <= data["created_us"] <= data["ready_us"] <= round(data["seconds"]*1e6)
+        return data
     except HTTPError as e:
         raise RuntimeError(e.read()) from e
 
 
 def measure(mode, name, rep, f=None):
     assert not list(output.iterdir())
-    global passive
-    if f and rep == 0:
-        try:
-            r = fetch(f, name)
-        except ftplib.all_errors as error:
-            print("Active transfer unavailable", error)
-            f.close()
-            passive = True
-            with connect() as alt:
-                r = fetch(alt, name)
-    else:
-        r = fetch(f, name) if f else send(mode, name)
-    if f:
-        r["ftp_mode"] = "passive-adb" if passive else "active"
-
-    if group.startswith("compact-") and mode == "tls":
-        assert r["workers"] == 0, "Unexpected extra connection for compact transfer"
+    assert (mode == "shareme") == (f is not None)
+    r = fetch(f, name) if mode == "shareme" else send(mode, name)
+    if group == "compact" and mode == "tls":
+        assert r["workers"] == 0
     t = now()
     files = sorted(p for p in output.rglob("*") if p.is_file())
     for p in files:
@@ -143,6 +140,8 @@ def measure(mode, name, rep, f=None):
     row = dict(
         r,
         mode=mode,
+        commit=os.environ["GITHUB_SHA"],
+        fixture_sha256=hashlib.sha256(json.dumps(expected[name],sort_keys=True).encode()).hexdigest(),
         case=name,
         rep=rep,
         bytes=total,
@@ -183,16 +182,18 @@ def main():
             receiver.stdin.flush()
     threading.Thread(target=accept,daemon=True).start()
     phone=launch('adb','shell','-T','/data/local/tmp/wflab/send')
-    print(adb("install", "-t", lab / "phone.apk"))
-    adb("shell", "appops", "set", app, "MANAGE_EXTERNAL_STORAGE", "allow")
-    adb("forward", "tcp:48888", "tcp:48888")
-    server = subprocess.Popen(["./pc"], cwd=lab, stdout=subprocess.PIPE, text=True)
-    atexit.register(server.terminate)
-    assert server.stdout.readline().strip() == "Ready"
+    servers = []
+    for base, package, port in [(lab, app, 48888), (lab/"stable", app+"stable", 48889)]:
+        print(adb("install", "-t", base / "phone.apk"))
+        adb("shell", "appops", "set", package, "MANAGE_EXTERNAL_STORAGE", "allow")
+        adb("forward", f"tcp:{port}", f"tcp:{port}")
+        server = subprocess.Popen([base / "pc"], cwd=lab, stdout=subprocess.PIPE, text=True)
+        atexit.register(server.terminate)
+        servers.append(server)
+        assert server.stdout.readline().strip() == "Ready"
     for rep in range(6):
         print("Round",rep)
-        modes = ['shareme','tls','wireferry']
-        modes = modes[rep%3:]+modes[:rep%3]
+        modes = tools[rep%4:]+tools[:rep%4]
         for mode in modes:
             f = None
             if mode == "shareme":
@@ -209,11 +210,13 @@ def main():
                 port = start()
                 adb("forward", "tcp:48901", f"tcp:{port}")
                 f = connect()
-            elif mode == "tls":
-                adb("shell", "am", "start", "-W", "-n", app + "/.MainActivity")
+            elif mode in ("tls","stable"):
+                package = app + ("stable" if mode == "stable" else "")
+                port = 48889 if mode == "stable" else 48888
+                adb("shell", "am", "start", "-W", "-n", package + "/" + app + ".MainActivity")
                 for _ in range(30):
                     try:
-                        urlopen("http://127.0.0.1:48888/ping", timeout=3)
+                        urlopen(f"http://127.0.0.1:{port}/ping", timeout=3)
                     except HTTPError as e:
                         if e.code == 400:
                             break
@@ -228,16 +231,17 @@ def main():
                 measure(mode, name, rep, f)
             if f and f.sock:
                 f.quit()
-    server.terminate()
+    for server in servers:
+        server.terminate()
     rows = [json.loads(x) for x in evidence.read_text().splitlines()]
-    assert len(rows) == 3 + 15 * len(order) and not passive
+    assert len(rows) == 4 + 20 * len(order)
     with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
         print(
             "Android 11 emulator to Linux, warm runs only. See source for timing and caveats.\n\n|Case|Mode|Median MiB/s after file sync|Median seconds|\n|---|---|---|---|",
             file=summary,
         )
         for case in order:
-            for mode in ["shareme", "tls", "wireferry"]:
+            for mode in tools:
                 data = [r for r in rows if r["case"] == case and r["mode"] == mode]
                 assert len(data) == 5
                 print(

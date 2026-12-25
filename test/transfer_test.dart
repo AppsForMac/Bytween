@@ -1116,58 +1116,110 @@ void main() {
     },
   );
 
-  test('a fresh pinned endpoint carries a whole small batch', () async {
-    await startReceiver(listen: false);
-    final server = await HttpServer.bindSecure(local, 0, receiverId.context);
-    addTearDown(() => server.close(force: true));
-    final ports = <int>[];
-    final paths = <String>[];
-    final payload = <int>[];
-    server.listen((req) async {
-      ports.add(req.connectionInfo!.remotePort);
-      paths.add(req.uri.path);
-      await for (final bytes in req) {
-        if (req.uri.path == '/v1/bundle') payload.addAll(bytes);
-      }
-      req.response.write(
-        jsonEncode(switch (req.uri.path) {
-          '/v1/device' => {'name': 'Local', 'pin': receiverId.pin},
-          '/v1/offer' => {
-            'state': 'receiving',
-            'offsets': List.filled(8, 0),
-            'parallelUploads': 4,
-            'bundleUploads': true,
-            'bundleFiles': 8,
-          },
-          '/v1/bundle' => {
-            'completed': req.headers
-                .value('x-file-indexes')!
-                .split(',')
-                .map(int.parse)
-                .toList(),
-          },
-          _ => {'state': 'complete'},
-        }),
-      );
-      await req.response.close();
-    });
-    final sender = Sender(source, () => 'Phone', senderId, () {});
+  for (final finish in [false, true]) {
+    test(
+      'a fresh pinned endpoint carries a whole small batch (inline finish: $finish)',
+      () async {
+        await startReceiver(listen: false);
+        final server = await HttpServer.bindSecure(
+          local,
+          0,
+          receiverId.context,
+        );
+        addTearDown(() => server.close(force: true));
+        final ports = <int>[];
+        final paths = <String>[];
+        final payload = <int>[];
+        server.listen((req) async {
+          ports.add(req.connectionInfo!.remotePort);
+          paths.add(req.uri.path);
+          await for (final bytes in req) {
+            if (req.uri.path == '/v1/bundle') payload.addAll(bytes);
+          }
+          req.response.write(
+            jsonEncode(switch (req.uri.path) {
+              '/v1/device' => {'name': 'Local', 'pin': receiverId.pin},
+              '/v1/offer' => {
+                'state': 'receiving',
+                'offsets': List.filled(8, 0),
+                'parallelUploads': 4,
+                'bundleUploads': true,
+                'bundleFiles': 8,
+                if (finish) 'finishBundle': true,
+              },
+              '/v1/bundle' => {
+                if (req.headers.value('x-finish-bundle') == '1')
+                  'state': 'complete',
+                'completed': req.headers
+                    .value('x-file-indexes')!
+                    .split(',')
+                    .map(int.parse)
+                    .toList(),
+              },
+              _ => {'state': 'complete'},
+            }),
+          );
+          await req.response.close();
+        });
+        final sender = Sender(source, () => 'Phone', senderId, () {});
+        final files = [
+          for (var i = 0; i < 8; i++) await content('single-$i.bin', 32 + i),
+        ];
+        final saved = Peer('Saved', local, server.port, receiverId.pin);
+        final job = await sender.create(
+          saved,
+          await buildManifest(files.map((f) => f.path).toList()),
+          encrypted: true,
+        );
+        final verified = await probePeer(
+          local,
+          server.port,
+          pin: receiverId.pin,
+        );
+        await sender.run(job, endpoint: verified);
+        expect(job.state, JobState.complete, reason: job.error);
+        expect(job.peer.name, 'Saved');
+        expect(paths, [
+          '/v1/device',
+          '/v1/offer',
+          '/v1/bundle',
+          if (!finish) '/v1/finish',
+        ]);
+        expect(ports.toSet(), hasLength(1));
+        expect(payload, [
+          for (final f in files.reversed) ...await f.readAsBytes(),
+        ]);
+      },
+    );
+  }
+  test('an odd-sized bundle checkpoints the tail before publication', () async {
+    await startReceiver();
     final files = [
-      for (var i = 0; i < 8; i++) await content('single-$i.bin', 32 + i),
+      for (var i = 0; i < 19; i++) await content('odd-$i.bin', i + 11),
     ];
-    final saved = Peer('Saved', local, server.port, receiverId.pin);
+    final sender = Sender(
+      source,
+      () => 'Phone',
+      senderId,
+      () {},
+      parallelism: 1,
+    );
     final job = await sender.create(
-      saved,
+      peer,
       await buildManifest(files.map((f) => f.path).toList()),
       encrypted: true,
     );
-    final verified = await probePeer(local, server.port, pin: receiverId.pin);
-    await sender.run(job, endpoint: verified);
+    await sender.run(job);
     expect(job.state, JobState.complete, reason: job.error);
-    expect(job.peer.name, 'Saved');
-    expect(paths, ['/v1/device', '/v1/offer', '/v1/bundle', '/v1/finish']);
-    expect(ports.toSet(), hasLength(1));
-    expect(payload, [for (final f in files.reversed) ...await f.readAsBytes()]);
+    final incoming = receiver.jobs[job.id]!;
+    expect(incoming.state, JobState.complete);
+    expect(incoming.completedFiles, 19);
+    for (final file in files) {
+      final copy = File(
+        p.join(destination.destination(incoming).path, p.basename(file.path)),
+      );
+      expect(await copy.readAsBytes(), await file.readAsBytes());
+    }
   });
 
   test(
