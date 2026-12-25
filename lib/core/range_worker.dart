@@ -8,6 +8,7 @@ import 'package:ffi/ffi.dart';
 
 import 'identity.dart';
 import 'models.dart';
+import 'native_transport.dart';
 
 class _Bindings {
   _Bindings(DynamicLibrary lib)
@@ -25,14 +26,10 @@ class _Bindings {
 }
 
 _Bindings? _load() {
-  if (const bool.fromEnvironment('BYTWEEN_PORTABLE')) return null;
-  if (!Platform.isLinux && !Platform.isAndroid) return null;
+  final lib = nativeTransport;
+  if (lib == null) return null;
   try {
-    const name = 'libbytween_lanes.so';
-    final path = Platform.isAndroid
-        ? name
-        : '${File(Platform.resolvedExecutable).parent.path}/lib/$name';
-    return _Bindings(DynamicLibrary.open(path));
+    return _Bindings(lib);
   } on ArgumentError {
     return null;
   }

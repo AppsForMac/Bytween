@@ -365,6 +365,8 @@ class _TlsSocket extends Stream<Uint8List> implements Socket {
 Future<Socket> _wrap(Socket raw, {Identity? identity, String? pin}) async {
   try {
     _require((identity != null) != (pin != null));
+    // Small approval and checkpoint messages should not wait for a delayed ACK.
+    raw.setOption(SocketOption.tcpNoDelay, true);
     return await _TlsSocket(
       raw,
       _Engine(_library!, identity),

@@ -7,6 +7,7 @@ import 'package:basic_utils/basic_utils.dart';
 import 'package:crypto/crypto.dart' as crypto;
 
 import 'models.dart';
+import 'offer_signatures.dart';
 
 class Identity {
   Identity(this.certificate, this.privateKey)
@@ -20,14 +21,17 @@ class Identity {
     Map<String, dynamic> offer,
   ) => utf8.encode(jsonEncode(['bytween-offer-v1', receiverPin, offer]));
 
-  String sign(String receiverPin, Map<String, dynamic> offer) =>
-      CryptoUtils.ecSignatureToBase64(
-        CryptoUtils.ecSign(
-          CryptoUtils.ecPrivateKeyFromPem(privateKey),
-          signedBytes(receiverPin, offer),
-          algorithmName: 'SHA-256/ECDSA',
-        ),
-      );
+  String sign(String receiverPin, Map<String, dynamic> offer) {
+    final bytes = signedBytes(receiverPin, offer);
+    return offerSignatures?.sign(privateKey, bytes) ??
+        CryptoUtils.ecSignatureToBase64(
+          CryptoUtils.ecSign(
+            CryptoUtils.ecPrivateKeyFromPem(privateKey),
+            bytes,
+            algorithmName: 'SHA-256/ECDSA',
+          ),
+        );
+  }
 
   /// Verified results by hash of (certificate, signature, signed bytes).
   /// ECDSA in pure Dart is slow; a repeated capability or request is free.
@@ -59,13 +63,13 @@ class Identity {
     } catch (_) {
       return false;
     }
-    final key = crypto.sha256.convert([
-      ...utf8.encode(certificate),
-      0,
-      ...utf8.encode(signature),
-      0,
-      ...signed,
-    ]).toString();
+    final keyBytes = BytesBuilder(copy: false)
+      ..add(utf8.encode(certificate))
+      ..addByte(0)
+      ..add(utf8.encode(signature))
+      ..addByte(0)
+      ..add(signed);
+    final key = crypto.sha256.convert(keyBytes.takeBytes()).toString();
     final cached = _verified.remove(key);
     if (cached != null) {
       _verified[key] = cached;
@@ -112,12 +116,13 @@ class Identity {
         for (var i = 0; i < hex.length; i += 2)
           int.parse(hex.substring(i, i + 2), radix: 16),
       ]);
-      return CryptoUtils.ecVerifyBase64(
-        CryptoUtils.ecPublicKeyFromDerBytes(bytes),
-        signed,
-        signature,
-        algorithm: 'SHA-256/ECDSA',
-      );
+      return offerSignatures?.verify(bytes, signed, signature) ??
+          CryptoUtils.ecVerifyBase64(
+            CryptoUtils.ecPublicKeyFromDerBytes(bytes),
+            signed,
+            signature,
+            algorithm: 'SHA-256/ECDSA',
+          );
     } catch (_) {
       return false;
     }

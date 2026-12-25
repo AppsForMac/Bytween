@@ -58,3 +58,32 @@ The CI-only clear-payload test uses a separate approved plaintext job. Large cle
 The recipient owns a local copy. A sender cannot revoke or delete that copy after delivery. Received files, job records, settings and saved identities remain on the device. Transport encryption does not encrypt exported files at rest. Clearing history is separate from deleting exported files.
 
 [Sender](../lib/core/sender.dart) · [Receiver](../lib/core/receiver.dart) · [Journal](../lib/core/journal.dart) · [Transfer tests](../test/transfer_test.dart) · [Security policy](../SECURITY.md)
+
+## Development transfer changes
+
+These extensions are optional. The original HTTPS offer, signed bytes,
+peer checks, TLS requirements and checkpoint format stay the same.
+
+- An encrypted receiver advertising `dualRangeTls: true` accepts parallel
+  uploads starting at 64 MiB. The 64 to under 96 MiB interval uses the
+  existing 32 MiB range geometry. An older receiver still gets its original
+  sequential upload in this interval. Compact ranges below 64 MiB keep the
+  original 8 MiB geometry.
+- An encrypted receiver advertising both `smallWorkerTls: true` and
+  `rangeWorker: 1` can serve native workers for single files from 8 MiB.
+  The sender can fall back to regular encrypted uploads. Document-provider
+  descriptors still use the regular transport.
+- The Go sender has a two-buffer pipeline per worker. While TLS writes a block
+  the reader can fetch one more 256 KiB block. The reader must stop before
+  the file is closed or its buffers cleared and reused. This does not advance
+  the receiver's acknowledged offset.
+- With the new library the sender can sign and receiver can verify the same
+  SHA-256/P-256 ECDSA offers through Go's standard library. Old libraries
+  retain the Dart implementation. The authenticated certificate and curve
+  checks remain mandatory. An invalid native signature is final.
+- File selection inspects eight sibling paths at a time, then emits entries
+  in selection order. Folder traversal remains depth first.
+
+The test driver in tool/lab/profile_offers.dart checks both directions
+of signature compatibility. Its microsecond measurements cover offer
+processing only. They cannot predict end-to-end transfer speed.

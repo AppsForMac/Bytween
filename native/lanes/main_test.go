@@ -178,3 +178,28 @@ func TestReadAhead(t *testing.T) {
 		t.Fatal("failed write was acknowledged", err)
 	}
 }
+
+func TestOffer(t *testing.T) {
+	_, d := pair(t)
+	digest := sha256.Sum256([]byte("offer"))
+	sig, err := signOffer([]byte(d.Key), digest[:])
+	if err != nil {
+		t.Fatal(err)
+	}
+	block, _ := pem.Decode([]byte(d.Cert))
+	cert, err := x509.ParseCertificate(block.Bytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	der := cert.RawSubjectPublicKeyInfo
+	if verifyOffer(der, digest[:], sig) != 1 {
+		t.Fatal("valid signature failed")
+	}
+	digest[0] ^= 1
+	if verifyOffer(der, digest[:], sig) != 0 || verifyOffer(nil, digest[:], sig) != -1 {
+		t.Fatal("invalid input accepted")
+	}
+	if _, err = signOffer(nil, digest[:]); err == nil {
+		t.Fatal("invalid key accepted")
+	}
+}

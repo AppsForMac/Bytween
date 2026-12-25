@@ -1,7 +1,45 @@
+import 'dart:io';
+
 import 'package:bytween/core/models.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  test(
+    'bounded parallel metadata keeps selection and duplicate-name order',
+    () async {
+      final dir = await Directory.systemTemp.createTemp('manifest');
+      addTearDown(() => dir.delete(recursive: true));
+      final paths = <String>[];
+      for (var i = 0; i < 18; i++) {
+        final file = File('${dir.path}/$i/item.dat');
+        await file.create(recursive: true);
+        await file.writeAsString('$i');
+        paths.add(file.path);
+      }
+      var active = 0, peak = 0;
+      final list = await buildManifest(
+        paths,
+        statSource: (path) async {
+          active++;
+          if (active > peak) peak = active;
+          try {
+            await Future<void>.delayed(
+              Duration(milliseconds: 20 - paths.indexOf(path)),
+            );
+            return await File(path).stat();
+          } finally {
+            active--;
+          }
+        },
+      );
+      expect(peak, inInclusiveRange(2, 8));
+      expect(active, 0);
+      expect(list.map((e) => e.source), paths);
+      expect(list[1].path, 'item (2).dat');
+      expect(list.last.path, 'item (18).dat');
+    },
+  );
+
   final pin = 'a' * 64;
 
   test('QR pairing identifies a local receiver and expires', () {

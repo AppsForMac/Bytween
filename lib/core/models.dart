@@ -242,45 +242,58 @@ Future<List<Entry>> buildManifest(
   Future<FileStat> Function(String)? statSource,
 }) async {
   final entries = <Entry>[];
-  Future<void> add(String source, String relative) async {
+  // Inspect siblings in a bounded window. Keep selection order, name
+  // de-duplication and depth-first folder expansion independent of IO timing.
+  Future<Entry?> inspect(String source, String relative) async {
     final type = await FileSystemEntity.type(source, followLinks: false);
-    if (type == FileSystemEntityType.link) return;
-    if (entries.length >= maxEntries) {
-      throw const FormatException('A batch supports up to 10,000 entries');
-    }
+    if (type == FileSystemEntityType.link) return null;
     if (type == FileSystemEntityType.directory) {
-      entries.add(Entry(relative, 0, directory: true, source: source));
-      final paths = Directory(source).list(followLinks: false);
-      final names = <String>{};
-      await for (final child in paths) {
-        final name = uniqueName(cleanName(p.basename(child.path)), names);
-        await add(child.path, '$relative/$name');
-      }
-    } else if (type == FileSystemEntityType.file) {
-      final info = await (statSource?.call(source) ?? File(source).stat());
-      if (info.type != FileSystemEntityType.file) {
-        throw const FileSystemException('A selected file is unavailable.');
-      }
-      entries.add(
-        Entry(
-          relative,
-          info.size,
-          source: source,
-          modified: info.modified.millisecondsSinceEpoch,
-        ),
-      );
-    } else {
+      return Entry(relative, 0, directory: true, source: source);
+    }
+    if (type != FileSystemEntityType.file) {
       throw FileSystemException('Source is unavailable', source);
     }
-  }
-
-  final names = <String>{};
-  for (final root in roots) {
-    await add(
-      root,
-      uniqueName(cleanName(p.basename(p.normalize(root))), names),
+    final info = await (statSource?.call(source) ?? File(source).stat());
+    if (info.type != FileSystemEntityType.file) {
+      throw const FileSystemException('A selected file is unavailable.');
+    }
+    return Entry(
+      relative,
+      info.size,
+      source: source,
+      modified: info.modified.millisecondsSinceEpoch,
     );
   }
+
+  Future<void> walk(Stream<String> paths, String prefix) async {
+    final names = <String>{};
+    final window = <(String, String)>[];
+    Future<void> drain() async {
+      final items = await Future.wait(
+        window.map((pair) => inspect(pair.$1, pair.$2)),
+      );
+      window.clear();
+      for (final item in items.whereType<Entry>()) {
+        if (entries.length >= maxEntries) {
+          throw const FormatException('A batch supports up to 10,000 entries');
+        }
+        entries.add(item);
+        if (item.directory) {
+          final children = Directory(item.source!).list(followLinks: false);
+          await walk(children.map((child) => child.path), '${item.path}/');
+        }
+      }
+    }
+
+    await for (final path in paths) {
+      final name = uniqueName(cleanName(p.basename(p.normalize(path))), names);
+      window.add((path, '$prefix$name'));
+      if (window.length == 8) await drain();
+    }
+    if (window.isNotEmpty) await drain();
+  }
+
+  await walk(Stream.fromIterable(roots), '');
   for (final entry in entries) {
     Entry.fromJson(entry.toJson());
   }
