@@ -16,6 +16,8 @@ if [[ "${PHONE_BASELINE:-false}" == false ]]; then
   cp tool/phone_pc/{build.sh,phone.dart,pc.dart} "$control/tool/phone_pc/"
   (
     cd "$control"
+    # Release code has no diagnostic callback.
+    sed -i '/onTransportReady =/d' tool/phone_pc/phone.dart
     sed -i 's/applicationId = "io.github.appsformac.bytween"/applicationId = "io.github.appsformac.bytweenstable"/' android/app/build.gradle.kts
     PHONE_BASELINE=true bash tool/phone_pc/build.sh
   )

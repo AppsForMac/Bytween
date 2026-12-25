@@ -69,13 +69,17 @@ Future<Peer?> pairPeer(
       503,
     );
   }
-  final peer = Peer(
-    found.name,
-    found.host,
-    found.port,
-    found.pin,
-    invite: value.invite,
-  );
+  // A plain paired device can use the connection just verified by connect().
+  // Invitations must remain separate from direct, reusable transports.
+  final peer = value.invite == null
+      ? found
+      : Peer(
+          found.name,
+          found.host,
+          found.port,
+          found.pin,
+          invite: value.invite,
+        );
   if (!verified) {
     if (!context.mounted) return null;
     final matched = await confirmCode(context, peer);

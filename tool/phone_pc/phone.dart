@@ -34,6 +34,8 @@ Future<void> main() async {
   await j.initialize();
   const baseline = bool.fromEnvironment('PHONE_BASELINE');
   final timer = Stopwatch();
+  final connections = <List<int>>[];
+  onTransportReady = (tcp, tls) => connections.add([tcp, tls]);
   Job? active;
   int? ready, dataDone;
   void record() {
@@ -75,6 +77,7 @@ Future<void> main() async {
                 .map((f) => f.path)
                 .toList()
               ..sort();
+        connections.clear();
         ready = dataDone = null;
         j.writes = j.writeUs = 0;
         timer
@@ -101,6 +104,7 @@ Future<void> main() async {
             'seconds': timer.elapsedMicroseconds / 1e6,
             'workers': completedWorkerRanges - ranges,
             'baseline': baseline,
+            'connect_us': connections,
             'scan_us': scanned,
             'created_us': created,
             'ready_us': ready,

@@ -5,6 +5,7 @@ package main
 
 import "C"
 import (
+	"bufio"
 	"crypto/hmac"
 	"crypto/sha256"
 	"crypto/tls"
@@ -23,6 +24,20 @@ import (
 )
 
 func main() {}
+
+// Keep handshake traffic immediate, then combine encrypted TLS records into
+// block writes. The reader and writer of a sending lane share one goroutine.
+type batchConn struct {
+	net.Conn
+	pending *bufio.Writer
+}
+
+func (c *batchConn) Write(b []byte) (int, error) {
+	if c.pending == nil {
+		return c.Conn.Write(b)
+	}
+	return c.pending.Write(b)
+}
 
 type spec struct {
 	Path, Host, Key, Cert, Pin, Ticket string
@@ -124,6 +139,7 @@ func (op *operation) transfer(s spec, ln *net.TCPListener, done <-chan struct{})
 	}()
 	raw.SetDeadline(time.Now().Add(6 * time.Second))
 	var mac hash.Hash
+	var batch *batchConn
 	if s.Plain {
 		// Only the isolated test adapter enables clear payloads. The one-use
 		// authentication key travels exclusively over the pinned control channel.
@@ -158,10 +174,13 @@ func (op *operation) transfer(s spec, ln *net.TCPListener, done <-chan struct{})
 				}
 				return nil
 			}
-			conn = tls.Client(raw, cfg)
+			batch = &batchConn{Conn: raw}
+			conn = tls.Client(batch, cfg)
 			if _, err = conn.Write([]byte(s.Ticket)); err != nil {
 				return err
 			}
+			// Enough space for one full payload block and TLS record overhead.
+			batch.pending = bufio.NewWriterSize(raw, blockBytes+4096)
 		}
 	}
 	flag := os.O_RDONLY
@@ -204,6 +223,9 @@ func (op *operation) transfer(s spec, ln *net.TCPListener, done <-chan struct{})
 		}
 		if mac != nil {
 			mac.Write(block)
+		}
+		if batch != nil {
+			return batch.pending.Flush()
 		}
 		return nil
 	}); err != nil {

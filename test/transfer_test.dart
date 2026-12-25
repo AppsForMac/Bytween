@@ -1116,6 +1116,44 @@ void main() {
     },
   );
 
+  test('mobile connection authenticates before exposing a socket', () async {
+    await startReceiver();
+    final uri = Uri(
+      scheme: 'https',
+      host: local,
+      port: peer.port,
+      path: '/v1/device',
+    );
+    final impostor = Peer('Wrong', local, peer.port, senderId.pin);
+    final wrong = await connectMobile(impostor, uri);
+    await expectLater(wrong.socket, throwsA(isA<HandshakeException>()));
+    await expectLater(
+      connectMobile(peer, uri.replace(scheme: 'http')),
+      throwsA(isA<HandshakeException>()),
+    );
+    await expectLater(
+      connectMobile(peer, uri.replace(port: 1)),
+      throwsA(isA<HandshakeException>()),
+    );
+    final client = HttpClient()
+      ..findProxy = ((_) => 'DIRECT')
+      ..connectionFactory = (uri, _, _) => connectMobile(peer, uri);
+    addTearDown(() => client.close(force: true));
+    final timings = <int>[];
+    onTransportReady = (tcp, tls) => timings.addAll([tcp, tls]);
+    addTearDown(() {
+      onTransportReady = null;
+    });
+    for (var i = 0; i < 2; i++) {
+      final response = await (await client.getUrl(uri)).close();
+      expect(response.certificate, isNotNull);
+      final data = jsonDecode(await utf8.decoder.bind(response).join());
+      expect(data['pin'], peer.pin);
+    }
+    expect(timings, hasLength(2));
+    expect(timings, everyElement(isNonNegative));
+  });
+
   for (final finish in [false, true]) {
     test(
       'a fresh pinned endpoint carries a whole small batch (inline finish: $finish)',

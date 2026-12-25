@@ -60,6 +60,13 @@ jobs:
           name: linux
           path: build/linux.jsonl
           retention-days: 7
+      - name: Measure local disk with no transfer software after the matrix
+        run: python3 tool/lab/storage_reference.py > build/storage.jsonl
+      - uses: actions/upload-artifact@v4
+        with:
+          name: storage
+          path: build/storage.jsonl
+          retention-days: 7
   phone:
     strategy:
       fail-fast: false

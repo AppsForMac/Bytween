@@ -30,6 +30,61 @@ HttpClient _client({bool secure = true}) =>
       ..idleTimeout = const Duration(seconds: 15)
       ..autoUncompress = false;
 
+// Separate TCP setup and the TLS handshake for performance diagnostics.
+// The phone harness collects durations only, never peer details.
+void Function(int tcpUs, int tlsUs)? onTransportReady;
+
+Future<ConnectionTask<Socket>> connectMobile(Peer peer, Uri uri) async {
+  if (uri.scheme != 'https' ||
+      uri.host != peer.host ||
+      uri.port != peer.port ||
+      !isLocal(peer.host) ||
+      !isPin(peer.pin)) {
+    throw const HandshakeException('Invalid device address');
+  }
+  final elapsed = Stopwatch()..start();
+  final task = await Socket.startConnect(InternetAddress(peer.host), peer.port);
+  Socket? active;
+  var cancelled = false;
+  final connected = task.socket.then<Socket>((socket) async {
+    final tcp = elapsed.elapsedMicroseconds;
+    active = socket;
+    try {
+      if (cancelled) throw const SocketException('Connection cancelled');
+      socket.setOption(SocketOption.tcpNoDelay, true);
+      final handshake = SecureSocket.secure(
+        socket,
+        host: peer.host,
+        context: SecurityContext(withTrustedRoots: false),
+        onBadCertificate: (cert) => digest(cert.der) == peer.pin,
+      );
+      final tls = await handshake.timeout(
+        _probeTimeout,
+        onTimeout: () {
+          // SecureSocket takes ownership of the underlying TCP descriptor.
+          handshake.then((lateSocket) => lateSocket.destroy()).ignore();
+          throw TimeoutException('Device handshake timed out');
+        },
+      );
+      active = tls;
+      final cert = tls.peerCertificate;
+      if (cancelled || cert == null || digest(cert.der) != peer.pin) {
+        throw const HandshakeException('Device identity changed');
+      }
+      onTransportReady?.call(tcp, elapsed.elapsedMicroseconds - tcp);
+      return tls;
+    } catch (_) {
+      active?.destroy();
+      rethrow;
+    }
+  });
+  return ConnectionTask.fromSocket(connected, () {
+    cancelled = true;
+    task.cancel();
+    active?.destroy();
+  });
+}
+
 // A successfully pinned probe may hand its idle connection to the very next
 // direct transfer. Never look it up by name or IP. Only the exact, immutable
 // Peer returned by the probe can consume the connection, and only once.
@@ -367,9 +422,7 @@ class Sender {
           // established connection without negotiating more TLS sessions.
           final oneBundle =
               (compactAndroid ||
-                  (reuse &&
-                      job.encrypted &&
-                      job.total <= maxBundleFileBytes)) &&
+                  (reuse && job.encrypted && job.total <= compactChunkSize)) &&
               small.length == remainingFiles.length &&
               small.length <= bundleLimit;
           final fileLimit = min(
@@ -1288,6 +1341,9 @@ class _Channels {
     : _tls = _takeClient(peer, connectedSocket) {
     _tls.badCertificateCallback = (certificate, address, _) =>
         address == peer.host && digest(certificate.der) == peer.pin;
+    if (Platform.isAndroid && connectedSocket == null) {
+      _tls.connectionFactory = (uri, _, _) => connectMobile(peer, uri);
+    }
     if (hasSystemTls && connectedSocket == null) {
       _pinnedTransport = true;
       _tls.connectionFactory = (uri, _, _) => connectPinned(peer, uri);
@@ -1354,6 +1410,7 @@ class _Channels {
     final request = await client.openUrl(method, uri).timeout(timeout);
     request.followRedirects = false;
     headers.forEach(request.headers.set);
+    if (upload != null && Platform.isAndroid) request.bufferOutput = false;
     request.contentLength = upload?.length ?? body.length;
     final HttpClientResponse response;
     if (upload == null) {

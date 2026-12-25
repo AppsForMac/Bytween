@@ -1137,7 +1137,7 @@ class Receiver {
     );
     final handle = await file.open(mode: FileMode.append);
     var inFlight = 0;
-    final writeback = parallel && job.encrypted && length >= 16 * 1024 * 1024
+    final writeback = job.encrypted && length >= compactChunkSize
         ? Writeback.start(file, offset)
         : null;
     var durable = offset;

@@ -47,7 +47,8 @@ class Writeback {
 
   void submitted(int end) {
     final size = end - _start;
-    if (size < 4 * 1024 * 1024) return;
+    // Submit early enough to overlap writes even on a single 8 MiB range.
+    if (size < 2 * 1024 * 1024) return;
     _linux.write(_fd, _start, size, 2); // SYNC_FILE_RANGE_WRITE
     _start = end;
   }
