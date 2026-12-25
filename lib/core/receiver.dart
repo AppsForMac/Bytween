@@ -327,7 +327,10 @@ class Receiver {
       }
       final result = await _route(request, address, plain, connected);
       response.headers.contentType = ContentType.json;
-      response.write(jsonEncode(result));
+      // A complete control reply needs no chunk framing or trailing write.
+      final payload = utf8.encode(jsonEncode(result));
+      response.contentLength = payload.length;
+      response.add(payload);
     } on TransferException catch (error) {
       response.statusCode = error.status;
       response.headers.contentType = ContentType.json;
@@ -782,6 +785,8 @@ class Receiver {
     'mediumParallelTls': true,
     if (job.encrypted) 'dualRangeTls': true,
     if (job.encrypted && hasRangeWorkers) 'smallWorkerTls': true,
+    if (job.encrypted && hasRangeWorkers && job.entries.length > 1)
+      'batchWorkerTls': batchWorkerMinimum,
     if (hasRangeWorkers && (job.encrypted || allowPlain())) 'rangeWorker': 1,
     if (job.compactRanges) 'compactParallelTls': compactChunkSize,
     if (job.completedChunks.isNotEmpty)
@@ -1122,9 +1127,11 @@ class Receiver {
     if (workerHost != null &&
         (!parallel &&
                 job.entries[index].size <
-                    (job.encrypted
-                        ? smallWorkerMinimum
-                        : compactParallelMinimum) ||
+                    (!job.encrypted
+                        ? compactParallelMinimum
+                        : job.entries.length > 1
+                        ? batchWorkerMinimum
+                        : smallWorkerMinimum) ||
             request.headers.value('x-striped') == null)) {
       throw const TransferException('Invalid worker range');
     }

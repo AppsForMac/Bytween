@@ -207,6 +207,25 @@ Future<Peer> probeNearbyPeer(Peer primary, Iterable<Peer> alternatives) async {
   return result.future;
 }
 
+// Only multi-file peers advertising the new minimum can receive these
+// smaller ranges. Keep tiny files bundled and legacy range limits intact.
+int encryptedWorkerMinimum(
+  Map<String, dynamic> offer, {
+  required bool mobile,
+  required int fileCount,
+  required int total,
+}) {
+  if (mobile &&
+      fileCount > 1 &&
+      total > maxBundleBytes &&
+      offer['batchWorkerTls'] == batchWorkerMinimum) {
+    return batchWorkerMinimum;
+  }
+  return offer['smallWorkerTls'] == true
+      ? smallWorkerMinimum
+      : compactParallelMinimum;
+}
+
 class Sender {
   Sender(
     this.journal,
@@ -397,10 +416,24 @@ class Sender {
           ),
         );
       }
-      // On Android the second TLS setup can cost more than a compact
-      // transfer. Reuse the pinned offer channel for this size class.
+      // Keep compact batches on the pinned offer connection. A single
+      // file at the native threshold needs only one data lane.
       final compactAndroid =
           Platform.isAndroid && job.encrypted && job.total <= compactChunkSize;
+      var workers =
+          hasRangeWorkers &&
+          offer['rangeWorker'] == 1 &&
+          canStripe &&
+          (!compactAndroid ||
+              (files.length == 1 && job.total >= smallWorkerMinimum));
+      final workerMinimum = job.encrypted
+          ? encryptedWorkerMinimum(
+              offer,
+              mobile: Platform.isAndroid,
+              fileCount: files.length,
+              total: job.total,
+            )
+          : compactParallelMinimum;
       final bundles = <List<int>>[];
       // Receivers that advertise plainBundles take bundles for plaintext jobs
       // too; they travel over TLS and save a request and hash per file.
@@ -414,7 +447,8 @@ class Sender {
           for (final i in files)
             if (job.offsets[i] == 0 &&
                 job.entries[i].size > 0 &&
-                job.entries[i].size <= maxBundleFileBytes)
+                job.entries[i].size <= maxBundleFileBytes &&
+                (!workers || job.entries[i].size < workerMinimum))
               i,
         ];
         if (small.length >= max(8, concurrency * 2)) {
@@ -422,7 +456,9 @@ class Sender {
           // established connection without negotiating more TLS sessions.
           final oneBundle =
               (compactAndroid ||
-                  (reuse && job.encrypted && job.total <= compactChunkSize)) &&
+                  (reuse &&
+                      job.encrypted &&
+                      job.total <= maxBundleFileBytes)) &&
               small.length == remainingFiles.length &&
               small.length <= bundleLimit;
           final fileLimit = min(
@@ -481,14 +517,6 @@ class Sender {
 
       onUpdate();
 
-      var workers =
-          !compactAndroid &&
-          hasRangeWorkers &&
-          offer['rangeWorker'] == 1 &&
-          canStripe;
-      final workerMinimum = job.encrypted && offer['smallWorkerTls'] == true
-          ? smallWorkerMinimum
-          : compactParallelMinimum;
       final workerPlain = workers && !job.encrypted;
       Future<void> sendRange(
         int index,

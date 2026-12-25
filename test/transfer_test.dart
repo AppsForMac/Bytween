@@ -1116,6 +1116,28 @@ void main() {
     },
   );
 
+  test('mobile batch workers require compatible peers and large batches', () {
+    int minimum(
+      Map<String, dynamic> caps, {
+      bool mobile = true,
+      int files = 12,
+      int total = 24 * 1024 * 1024,
+    }) => encryptedWorkerMinimum(
+      caps,
+      mobile: mobile,
+      fileCount: files,
+      total: total,
+    );
+    const caps = {'smallWorkerTls': true, 'batchWorkerTls': batchWorkerMinimum};
+    expect(minimum(caps), batchWorkerMinimum);
+    expect(minimum(caps, files: 1), smallWorkerMinimum);
+    expect(minimum(caps, mobile: false), smallWorkerMinimum);
+    expect(minimum(caps, total: maxBundleBytes), smallWorkerMinimum);
+    expect(minimum({'smallWorkerTls': true}), smallWorkerMinimum);
+    expect(minimum({'batchWorkerTls': 0}), compactParallelMinimum);
+    expect(minimum({}), compactParallelMinimum);
+  });
+
   test('mobile connection authenticates before exposing a socket', () async {
     await startReceiver();
     final uri = Uri(
@@ -1135,7 +1157,10 @@ void main() {
       connectMobile(peer, uri.replace(port: 1)),
       throwsA(isA<HandshakeException>()),
     );
+    // Serial requests must wait for the first socket to return to the pool
+    // even when the response stream and pool release finish on different ticks.
     final client = HttpClient()
+      ..maxConnectionsPerHost = 1
       ..findProxy = ((_) => 'DIRECT')
       ..connectionFactory = (uri, _, _) => connectMobile(peer, uri);
     addTearDown(() => client.close(force: true));
