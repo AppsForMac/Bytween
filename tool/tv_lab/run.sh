@@ -20,7 +20,8 @@ trap cleanup EXIT
 sleep 3
 kill -0 "$emu" || exit 1
 timeout 180 bash -c 'until [[ $(adb shell getprop sys.boot_completed 2>/dev/null | tr -d "\r") == 1 ]]; do sleep 3; done'
-adb shell pm list features | grep leanback
+# sys.boot_completed can precede package manager readiness after ADB reconnects.
+timeout 60 bash -c 'until adb shell pm list features | grep leanback; do sleep 2; done'
 adb shell getprop ro.build.fingerprint
 adb shell df -h /data
 adb shell input keyevent 82

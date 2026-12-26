@@ -4,6 +4,7 @@ import (
 	"io"
 	"net"
 	"os"
+	"runtime"
 	"sync"
 	"time"
 )
@@ -133,6 +134,16 @@ func openBundleOutput(path string) (*os.File, error) {
 
 const pendingFiles = 8
 
+// File creation in a single directory can contend across parallel lanes
+// on macOS. Leave a second writer to overlap the first writer's full sync.
+// Keep the size threshold and the streaming path independent of this limit.
+func smallWriteLimit(platform string) int {
+	if platform == "darwin" {
+		return 2
+	}
+	return pendingFiles
+}
+
 // The eight outstanding whole files fit the same two-block byte budget as
 // the streaming pipeline. Each buffer belongs to one writer until it exits.
 const smallFileBytes = 2 * blockBytes / pendingFiles
@@ -202,6 +213,7 @@ func (op *operation) saveSmall(item bundleFile, b *smallFileBlock, timing *fileT
 // the contiguous prefix whose sync AND close have both succeeded.
 func (op *operation) receiveBundle(s spec, conn net.Conn) error {
 	var pending []syncResult
+	limit := pendingFiles
 	var trace *bundleTiming
 	var f *os.File
 	var i int
@@ -209,7 +221,7 @@ func (op *operation) receiveBundle(s spec, conn net.Conn) error {
 	collect := func(wait bool) error {
 		for len(pending) > 0 {
 			head := pending[0]
-			if !wait && len(pending) < pendingFiles && len(head.done) == 0 {
+			if !wait && len(pending) < limit && len(head.done) == 0 {
 				break
 			}
 			pending = pending[1:]
@@ -239,6 +251,7 @@ func (op *operation) receiveBundle(s spec, conn net.Conn) error {
 	// Independent files can open, write and sync concurrently. Only the
 	// ordered collector advances durable progress, even on failure or cancel.
 	if fitsSmallWindow(s.Files) {
+		limit = smallWriteLimit(runtime.GOOS)
 		trace = newBundleTiming(len(s.Files))
 		for i, item := range s.Files {
 			if err := collect(false); err != nil {

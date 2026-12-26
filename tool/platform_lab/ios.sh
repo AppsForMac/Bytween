@@ -1,7 +1,6 @@
 set -euo pipefail
 [[ "$GITHUB_ACTIONS" == true && "$RUNNER_ENVIRONMENT" == github-hosted ]]
 id=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; print(next(d["udid"] for k,v in json.load(sys.stdin)["devices"].items() if ".iOS-" in k for d in v if d["name"].startswith("iPhone")))')
-xcrun simctl bootstatus "$id" -b
 trap 'xcrun simctl shutdown "$id" || true' EXIT
 bundle=io.github.appsformac.bytween
 root=$PWD
@@ -23,6 +22,9 @@ p.write_text(s.replace(message, "'${error.runtimeType} ($error): No reply from $
 PYCODE
   flutter pub get --enforce-lockfile
   flutter build ios --simulator --debug -t tool/platform_lab/mobile.dart --dart-define=PLATFORM_LAB=true
+  # Start both variants on a fresh boot, outside the timed loop. The second
+  # app must not inherit the previous run's active simulator session.
+  xcrun simctl bootstatus "$id" -b
   xcrun simctl install "$id" build/ios/iphonesimulator/Runner.app
   xcrun simctl launch "$id" "$bundle"
   data=$(xcrun simctl get_app_container "$id" "$bundle" data)
@@ -36,4 +38,6 @@ PYCODE
   cp "$data/tmp/metrics.jsonl" "$root/ios-$variant.jsonl"
   test "$(wc -l < "$root/ios-$variant.jsonl")" -eq 24
   xcrun simctl uninstall "$id" "$bundle"
+  xcrun simctl shutdown "$id"
 done
+trap - EXIT

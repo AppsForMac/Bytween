@@ -180,6 +180,9 @@ relay=sp.Popen([base/'croc','relay'],stdout=sp.DEVNULL,stderr=sp.DEVNULL)
 time.sleep(1)
 assert relay.poll() is None
 shell('mkdir -p /data/local/tmp/output')
+# One preflight plus at most six cases with four transfers each. Reusing
+# the guest listener immediately can fail with EADDRINUSE after a close.
+archive_ports=iter(range(24777,24802))
 def delivery(name,path,checks):
     if name=='croc':
         secret=secrets.token_hex(16)
@@ -199,7 +202,10 @@ def delivery(name,path,checks):
     elif name=='tar-TCP':
         # ADB forwarding does not guarantee TCP half-close semantics.
         # Keep nc's stdin open until the archive has been received.
-        receiver=sp.Popen(guest('cd output && nc -l -s 127.0.0.1 -p 47777 | tar xf -'), stdin=sp.PIPE)
+        port=next(archive_ports)
+        # Rebind only the guest side, keeping the same single host proxy.
+        call('adb','forward','tcp:47777',f'tcp:{port}')
+        receiver=sp.Popen(guest(f'cd output && nc -l -s 127.0.0.1 -p {port} | tar xf -'), stdin=sp.PIPE)
         time.sleep(.4)
         start=time.perf_counter()
         sp.run(prefix+['bash','-o','pipefail','-c','tar --format=ustar -C src -cf - "$1" | socat -u - TCP:10.71.0.2:47777','tar',path.name],timeout=180,check=True)

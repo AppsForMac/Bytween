@@ -143,6 +143,18 @@ func smallPair(t *testing.T) (spec, spec) {
 	return s, d
 }
 
+func TestSmallWriteLimit(t *testing.T) {
+	for platform, want := range map[string]int{"darwin": 2, "windows": 8, "linux": 8, "android": 8} {
+		n := smallWriteLimit(platform)
+		if n != want || n*smallFileBytes > 2*blockBytes {
+			t.Fatalf("%s: %d files, want %d within two blocks", platform, n, want)
+		}
+	}
+	if smallFileBytes != 64<<10 {
+		t.Fatal("changed small-file eligibility")
+	}
+}
+
 func TestSmallBundleWindow(t *testing.T) {
 	s, d := smallPair(t)
 	if fitsSmallWindow([]bundleFile{{Size: 1}, {Size: smallFileBytes + 1}}) {
