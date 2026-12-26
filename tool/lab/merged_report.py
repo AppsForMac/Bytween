@@ -221,6 +221,11 @@ def render(data, link, source, attempt):
         def cell(count, paired):
             return f'{count}/{n}' + ('' if host == IOS else f' ({paired}/{trials})')
         table.append(f'| {host} | {tool} | {cell(r,rp)} | {cell(s,sp) if host != TV else "n/a"} |')
+    if not any(tool == 'Blip' for host, tool in standings):
+        table.append('| Linux | Blip | Unmeasured | Unmeasured |')
+        intro.append('**Blip is unranked.** [Blip requires verified email sign-in](https://www.blip.net/security). '
+                     'Our isolated Linux runner has no signed-in Blip endpoints. We need matched trials '
+                     'that distinguish direct transfers from relayed ones before comparing speeds.')
     # Always explain this example. A fresh CLI launch can dominate a tiny transfer.
     small = data['Linux', ('uncapped', 128, 65536)]
     def split(engine):
@@ -240,7 +245,7 @@ def render(data, link, source, attempt):
         'WireFerry used its benchmark peer or Rust API. croc used a local relay. '
         'ShareMe used an already logged-in, unencrypted FTP session. '
         'The iOS simulator compares sequential debug builds of Bytween only. '
-        'TV has no extra sync measurement. No result for Blip, Quick Share or AirDrop.',
+        'TV has no extra sync measurement. No result for Quick Share or AirDrop.',
     ]
     todo = []
     seen = set()
