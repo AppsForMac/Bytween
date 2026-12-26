@@ -11,11 +11,22 @@ cp tool/platform_lab/mobile.dart build/stable/tool/platform_lab/
 for variant in candidate stable; do
   cd "$root"
   if [[ $variant == stable ]]; then cd build/stable; fi
+  # On both disposable checkouts retain the underlying probe exception in
+  # the failure message. No timeout, retry or successful code path changes.
+  python3 - <<'PYCODE'
+from pathlib import Path
+p = Path('lib/core/sender.dart')
+s = p.read_text()
+message = "'No reply from $host:$port."
+assert s.count(message) == 1
+p.write_text(s.replace(message, "'${error.runtimeType} ($error): No reply from $host:$port."))
+PYCODE
   flutter pub get --enforce-lockfile
   flutter build ios --simulator --debug -t tool/platform_lab/mobile.dart --dart-define=PLATFORM_LAB=true
   xcrun simctl install "$id" build/ios/iphonesimulator/Runner.app
   xcrun simctl launch "$id" "$bundle"
   data=$(xcrun simctl get_app_container "$id" "$bundle" data)
+  touch "$data/tmp/metrics.go"
   for ((n=0;n<240;n++)); do
     if [[ -f "$data/tmp/metrics.error" ]]; then cat "$data/tmp/metrics.error"; exit 1; fi
     if [[ -f "$data/tmp/metrics.done" ]]; then break; fi

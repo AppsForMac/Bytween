@@ -103,6 +103,15 @@ Future<void> main() async {
       );
       final before = completedWorkerRanges;
       var acknowledged = 0;
+      var durableFiles = 0;
+      var traces = 0;
+      onBundleCheckpoint = (files, batches, journal, tail) {
+        if (batches < 1 || batches > files || journal < 0 || tail < 0) {
+          throw StateError('Invalid bundle checkpoint measurements');
+        }
+        durableFiles += files;
+        traces++;
+      };
       onUploadAcknowledged = (name) {
         if (name == 'workerBundle') acknowledged++;
       };
@@ -110,11 +119,14 @@ Future<void> main() async {
         await sender.run(batch);
       } finally {
         onUploadAcknowledged = null;
+        onBundleCheckpoint = null;
       }
       final received = receiver.jobs[batch.id]!;
       if (batch.state != JobState.complete ||
           received.state != JobState.complete ||
           acknowledged != 4 ||
+          durableFiles != count ||
+          traces != 4 ||
           completedWorkerRanges - before != 8 ||
           received.done != count * bytes) {
         throw StateError(

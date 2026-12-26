@@ -4,6 +4,7 @@ import (
 	"io"
 	"net"
 	"os"
+	"sync"
 	"time"
 )
 
@@ -108,21 +109,119 @@ type syncResult struct {
 	done chan error
 }
 
+// Retry only uncheckpointed regular files in the private staging tree.
+// openTransfer checks for links on the handle before any truncation.
+func openBundleOutput(path string) (*os.File, error) {
+	f, err := openTransfer(path, os.O_WRONLY|os.O_CREATE)
+	if err != nil {
+		return nil, err
+	}
+	info, err := f.Stat()
+	if err == nil {
+		if !info.Mode().IsRegular() {
+			err = invalid
+		} else if info.Size() != 0 {
+			err = f.Truncate(0)
+		}
+	}
+	if err != nil {
+		f.Close()
+		return nil, err
+	}
+	return f, nil
+}
+
+const pendingFiles = 8
+
+// The eight outstanding whole files fit the same two-block byte budget as
+// the streaming pipeline. Each buffer belongs to one writer until it exits.
+const smallFileBytes = 2 * blockBytes / pendingFiles
+
+type smallFileBlock [smallFileBytes]byte
+
+func fitsSmallWindow(files []bundleFile) bool {
+	for _, item := range files {
+		if item.Size <= 0 || item.Size > smallFileBytes {
+			return false
+		}
+	}
+	return len(files) > 0
+}
+
+var smallBlocks = sync.Pool{New: func() any { return new(smallFileBlock) }}
+
+func releaseSmall(b *smallFileBlock) {
+	clear(b[:])
+	smallBlocks.Put(b)
+}
+
+func (op *operation) saveSmall(item bundleFile, b *smallFileBlock, timing *fileTiming) (err error) {
+	defer releaseSmall(b)
+	select {
+	case <-op.stop:
+		return invalid
+	default:
+	}
+	started := timing.start()
+	f, err := openBundleOutput(item.Path)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if e := f.Close(); err == nil {
+			err = e
+		}
+		if timing != nil {
+			timing.close = time.Since(started)
+		}
+	}()
+	if timing != nil {
+		timing.open = time.Since(started)
+		started = time.Now()
+	}
+	n, err := f.Write(b[:item.Size])
+	if err != nil {
+		return err
+	}
+	if int64(n) != item.Size {
+		return io.ErrShortWrite
+	}
+	if timing != nil {
+		timing.write = time.Since(started)
+		started = time.Now()
+	}
+	err = f.Sync()
+	if timing != nil {
+		timing.sync = time.Since(started)
+		started = time.Now()
+	}
+	return err
+}
+
 // Overlap the next file with pending syncs. Report progress only through
 // the contiguous prefix whose sync AND close have both succeeded.
 func (op *operation) receiveBundle(s spec, conn net.Conn) error {
 	var pending []syncResult
+	var trace *bundleTiming
 	var f *os.File
 	var i int
 	var pos int64
 	collect := func(wait bool) error {
 		for len(pending) > 0 {
 			head := pending[0]
-			if !wait && len(pending) < 8 && len(head.done) == 0 {
+			if !wait && len(pending) < pendingFiles && len(head.done) == 0 {
 				break
 			}
 			pending = pending[1:]
-			if err := <-head.done; err != nil {
+			var started time.Time
+			if trace != nil {
+				started = time.Now()
+			}
+			err := <-head.done
+			if trace != nil {
+				trace.wait += time.Since(started)
+			}
+			if err != nil {
 				return err
 			}
 			op.bytes.Add(head.size)
@@ -137,6 +236,35 @@ func (op *operation) receiveBundle(s spec, conn net.Conn) error {
 			<-p.done
 		}
 	}()
+	// Independent files can open, write and sync concurrently. Only the
+	// ordered collector advances durable progress, even on failure or cancel.
+	if fitsSmallWindow(s.Files) {
+		trace = newBundleTiming(len(s.Files))
+		for i, item := range s.Files {
+			if err := collect(false); err != nil {
+				return err
+			}
+			select {
+			case <-op.stop:
+				return invalid
+			default:
+			}
+			b := smallBlocks.Get().(*smallFileBlock)
+			conn.SetReadDeadline(time.Now().Add(20 * time.Second))
+			if _, err := io.ReadFull(conn, b[:item.Size]); err != nil {
+				releaseSmall(b)
+				return err
+			}
+			p := syncResult{item.Size, make(chan error, 1)}
+			pending = append(pending, p)
+			go func() { p.done <- op.saveSmall(item, b, trace.file(i)) }()
+		}
+		if err := collect(true); err != nil {
+			return err
+		}
+		trace.report()
+		return nil
+	}
 	// Keep buffered byte progress separate from the durable prefix.
 	pipe := &operation{stop: op.stop}
 	err := pipe.receiveRange(s.Length, func(b []byte) error {
@@ -156,22 +284,9 @@ func (op *operation) receiveBundle(s spec, conn net.Conn) error {
 					return err
 				}
 				var err error
-				f, err = openTransfer(item.Path, os.O_WRONLY|os.O_CREATE)
+				f, err = openBundleOutput(item.Path)
 				if err != nil {
 					return err
-				}
-				// Retry only uncheckpointed regular files in the private staging tree.
-				info, err := f.Stat()
-				if err != nil {
-					return err
-				}
-				if !info.Mode().IsRegular() {
-					return invalid
-				}
-				if info.Size() != 0 {
-					if err = f.Truncate(0); err != nil {
-						return err
-					}
 				}
 			}
 			n := min(int64(len(b)), item.Size-pos)

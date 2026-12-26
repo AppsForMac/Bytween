@@ -3,6 +3,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import queue
 import random
 import secrets
 import shutil
@@ -28,7 +29,12 @@ clock=time.perf_counter
 os.environ['BYTWEEN_LAB']='isolated'
 class Listener:
     def __init__(self,*cmd):
-        self.proc=sp.Popen(cmd,stdin=sp.PIPE,stdout=sp.PIPE,text=True,bufsize=1)
+        env=os.environ.copy()
+        if cmd[0] == binary('Bytween'):
+            env['BYTWEEN_BUNDLE_TIMING']='1'
+        self.bundle=queue.Queue()
+        self.checkpoint=queue.Queue()
+        self.proc=sp.Popen(cmd,env=env,stdin=sp.PIPE,stdout=sp.PIPE,text=True,bufsize=1)
         agents.append(self.proc)
         self.ready=threading.Event()
         self.approval=None
@@ -36,6 +42,10 @@ class Listener:
         assert self.ready.wait(35),cmd[0]
     def read(self):
         for line in self.proc.stdout:
+            if line.startswith('BUNDLE_US '):
+                self.bundle.put(line)
+            if line.startswith('CHECKPOINT_US '):
+                self.checkpoint.put(line)
             if 'Ready' in line:
                 self.ready.set()
             if 'Accept? Y/N' in line:
@@ -134,6 +144,8 @@ def transfer(tool,src,expected,trial,size):
     else:
         server=servers[tool]
         server.approval=None
+        if tool=='Bytween':
+            assert server.bundle.empty() and server.checkpoint.empty()
         cmd=[binary(tool),'send']
         if tool=='WireFerry':
             cmd += [address,'41817']
@@ -164,6 +176,27 @@ def transfer(tool,src,expected,trial,size):
             os.fsync(f.fileno())
     sync=clock()-tick
     counters=usage.finish()
+    if tool=='Bytween' and len(files)>1:
+        # Read diagnostics after both clocks. The reader thread is shared
+        # with the approval prompt, so no extra traffic goes over the wire.
+        for key,channel,fields in [
+            ('bundle_us',server.bundle,'files elapsed wait open write sync close'),
+            ('checkpoint_us',server.checkpoint,'files batches journal tail'),
+        ]:
+            if key=='bundle_us' and size>65536:
+                continue
+            traces=diagnostics[key]=[]
+            for _ in range(diagnostics['native_ranges']):
+                try:
+                    parts=channel.get(timeout=2).split()[1:]
+                except queue.Empty:
+                    print('Missing receiver diagnostic',key,flush=True)
+                    break
+                traces.append(dict(zip(fields.split(),map(int,parts),strict=True)))
+            # Traces are unordered within one transfer. Never assign a late
+            # result to the following trial.
+            assert channel.empty()
+
     assert {p.relative_to(target).as_posix():digest(p) for p in files}==expected,tool
     shutil.rmtree(target)
     if tool=='croc': target.mkdir()

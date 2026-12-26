@@ -15,6 +15,11 @@ import 'journal.dart';
 import 'models.dart';
 import 'peer_diagnostics.dart';
 
+/// Optional local observer for native bundle checkpoint latency. Durations
+/// include queueing, and may overlap other bundles or unfinished writes.
+void Function(int files, int batches, int journalUs, int tailUs)?
+onBundleCheckpoint;
+
 const maxBundleFileBytes = 2 * 1024 * 1024;
 const maxBundleBytes = 16 * 1024 * 1024;
 const maxBundleFiles = 32;
@@ -920,6 +925,10 @@ class Receiver {
       Object? ackError;
       final written = <int, int>{};
 
+      final observe = workerHost == null ? null : onBundleCheckpoint;
+      var journalUs = 0;
+      var batches = 0;
+
       void acknowledgeReady() {
         if (acking != null || ackError != null || upload.interrupted) return;
         final batch = <int>[];
@@ -939,6 +948,7 @@ class Receiver {
                 (Platform.isLinux ? 1024 : 512) * 1024) {
           return;
         }
+        final clock = observe == null ? null : (Stopwatch()..start());
         acking =
             Future.wait([
                   for (final index in batch)
@@ -946,6 +956,10 @@ class Receiver {
                 ])
                 .then<void>(
                   (_) {
+                    if (clock != null) {
+                      journalUs += clock.elapsedMicroseconds;
+                      batches++;
+                    }
                     acked += batch.length;
                     for (final index in batch) {
                       job.offsets[index] = job.entries[index].size;
@@ -1022,6 +1036,7 @@ class Receiver {
           response.write(' ');
           await response.flush();
           final success = await task;
+          final tail = observe == null ? null : (Stopwatch()..start());
           if (success) advance(length - synced);
           while (acking != null) {
             await acking;
@@ -1035,6 +1050,12 @@ class Receiver {
           if (!success || acked != order.length) {
             throw const TransferException('Incomplete file bundle');
           }
+          observe?.call(
+            order.length,
+            batches,
+            journalUs,
+            tail!.elapsedMicroseconds,
+          );
           return {'completed': order};
         } finally {
           abort = true;

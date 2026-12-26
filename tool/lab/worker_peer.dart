@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:bytween/core/range_worker.dart';
 
+import 'package:bytween/core/receiver.dart';
 import 'package:bytween/core/sender.dart';
 
 import 'peer.dart' as peer;
@@ -13,6 +14,12 @@ Future<void> main(List<String> args) async {
   final phases = <String, int>{};
   if (args.first == 'send') {
     onSetupPhase = (phase) => phases[phase] = clock.elapsedMicroseconds;
+  }
+  if (args.first == 'receive' &&
+      Platform.environment['BYTWEEN_BUNDLE_TIMING'] == '1') {
+    onBundleCheckpoint = (files, batches, journal, tail) {
+      stdout.writeln('CHECKPOINT_US $files $batches $journal $tail');
+    };
   }
   await peer.runLab(
     args,

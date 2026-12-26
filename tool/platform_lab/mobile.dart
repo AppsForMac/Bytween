@@ -19,6 +19,18 @@ Future<void> main() async {
   runApp(const SizedBox.shrink());
   final path = '${Directory.systemTemp.path}/metrics';
   try {
+    // Both variants wait for simctl to finish launching and for the app
+    // to draw its first frame before the same warm-up and timed trials.
+    await WidgetsBinding.instance.endOfFrame;
+    final gate = File('$path.go');
+    final launch = Stopwatch()..start();
+    while (!await gate.exists() ||
+        WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed) {
+      if (launch.elapsed > const Duration(minutes: 2)) {
+        throw StateError('Simulator launch did not settle');
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+    }
     await measure(File('$path.jsonl'));
     await File('$path.done').writeAsString('OK');
   } catch (error, stack) {
@@ -91,7 +103,19 @@ Future<void> measure(File results) async {
           high = max(high, ProcessInfo.currentRss);
         });
         watch = Stopwatch()..start();
-        final peer = await probePeer(host, server.port!, pin: id.pin);
+        final Peer peer;
+        try {
+          peer = await probePeer(host, server.port!, pin: id.pin);
+        } catch (error, stack) {
+          sample.cancel();
+          Error.throwWithStackTrace(
+            StateError(
+              'Probe failed for $count x $size, trial $trial, '
+              'after ${watch.elapsedMilliseconds} ms: $error',
+            ),
+            stack,
+          );
+        }
         final probe = watch.elapsedMicroseconds;
         final job = await sender.create(
           peer,

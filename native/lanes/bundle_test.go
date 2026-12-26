@@ -2,6 +2,8 @@ package main
 
 import (
 	"bytes"
+	"io"
+	"net"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -107,5 +109,121 @@ func TestBundleRejected(t *testing.T) {
 	s.Length--
 	if validBundle(s) {
 		t.Fatal("incorrect byte count")
+	}
+}
+
+func smallPair(t *testing.T) (spec, spec) {
+	t.Helper()
+	s, d := pair(t)
+	dir := t.TempDir()
+	s.Path, d.Path = "", ""
+	s.Offset, d.Offset = 0, 0
+	s.Length = 0
+	for i := range 32 {
+		n := 1 + (i*7213)%smallFileBytes
+		if i%4 == 0 {
+			n = smallFileBytes
+		}
+		name := filepath.Join(dir, strconv.Itoa(i))
+		if err := os.WriteFile(name, bytes.Repeat([]byte{byte(i + 1)}, n), 0600); err != nil {
+			t.Fatal(err)
+		}
+		info, err := os.Stat(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		s.Files = append(s.Files, bundleFile{Path: name, Size: int64(n), Modified: info.ModTime().UnixMilli()})
+		d.Files = append(d.Files, bundleFile{Path: name + ".out", Size: int64(n)})
+		s.Length += int64(n)
+	}
+	d.Length = s.Length
+	if !validBundle(s) || !validBundle(d) || !fitsSmallWindow(d.Files) {
+		t.Fatal("small fixture")
+	}
+	return s, d
+}
+
+func TestSmallBundleWindow(t *testing.T) {
+	s, d := smallPair(t)
+	if fitsSmallWindow([]bundleFile{{Size: 1}, {Size: smallFileBytes + 1}}) {
+		t.Fatal("oversize file")
+	}
+	if err := os.WriteFile(d.Files[1].Path, make([]byte, smallFileBytes+1), 0600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("BYTWEEN_BUNDLE_TIMING", "1")
+	if a, b := runPair(t, s, d); a != nil || b != nil {
+		t.Fatal(a, b)
+	}
+	for i, item := range d.Files {
+		got, err := os.ReadFile(item.Path)
+		if err != nil || !bytes.Equal(got, bytes.Repeat([]byte{byte(i + 1)}, int(item.Size))) {
+			t.Fatalf("file %d: %v", i, err)
+		}
+	}
+}
+
+func TestSmallBundleFailedPrefix(t *testing.T) {
+	s, d := smallPair(t)
+	// An alias midway through the window must never be truncated or counted.
+	if err := os.Link(s.Files[0].Path, d.Files[3].Path); err != nil {
+		t.Fatal(err)
+	}
+	op := &operation{stop: make(chan struct{})}
+	r, w := net.Pipe()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		defer w.Close()
+		_, _ = io.Copy(w, bytes.NewReader(make([]byte, s.Length)))
+	}()
+	err := op.receiveBundle(d, r)
+	r.Close()
+	<-done
+	if err == nil || op.bytes.Load() != d.Files[0].Size+d.Files[1].Size+d.Files[2].Size {
+		t.Fatalf("failure crossed gap: %d %v", op.bytes.Load(), err)
+	}
+	got, err := os.ReadFile(s.Files[0].Path)
+	if err != nil || !bytes.Equal(got, bytes.Repeat([]byte{1}, smallFileBytes)) {
+		t.Fatal("modified alias")
+	}
+	if err := os.Remove(d.Files[3].Path); err != nil {
+		t.Fatal(err)
+	}
+	// A retry may encounter files written beyond the durable prefix.
+	s.Length -= op.bytes.Load()
+	d.Length = s.Length
+	s.Files, d.Files = s.Files[3:], d.Files[3:]
+	if a, b := runPair(t, s, d); a != nil || b != nil {
+		t.Fatal(a, b)
+	}
+	for i, item := range d.Files {
+		got, err := os.ReadFile(item.Path)
+		if err != nil || !bytes.Equal(got, bytes.Repeat([]byte{byte(i + 4)}, int(item.Size))) {
+			t.Fatalf("bad retry file %d: %v", i, err)
+		}
+	}
+}
+
+func TestSmallBundleTruncationAndStop(t *testing.T) {
+	_, d := smallPair(t)
+	for _, cancel := range []bool{false, true} {
+		op := &operation{stop: make(chan struct{})}
+		r, w := net.Pipe()
+		if cancel {
+			close(op.stop)
+		}
+		go func() {
+			defer w.Close()
+			_, _ = w.Write(make([]byte, smallFileBytes-1))
+		}()
+		err := op.receiveBundle(d, r)
+		r.Close()
+		if err == nil || op.bytes.Load() != 0 {
+			t.Fatal("accepted incomplete file")
+		}
+		if _, e := os.Stat(d.Files[0].Path); !os.IsNotExist(e) {
+			t.Fatal("opened incomplete input")
+		}
 	}
 }
