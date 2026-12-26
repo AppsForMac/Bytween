@@ -6,19 +6,19 @@ bundle=io.github.appsformac.bytween
 root=$PWD
 mkdir -p build/stable/tool/platform_lab
 git archive d81d4b967b7259db728a39bf8ff2385c30cc2976 | tar -x -C build/stable
-cp tool/platform_lab/mobile.dart build/stable/tool/platform_lab/
+cp tool/platform_lab/{mobile,probe}.dart build/stable/tool/platform_lab/
 for variant in candidate stable; do
   cd "$root"
   if [[ $variant == stable ]]; then cd build/stable; fi
-  # On both disposable checkouts retain the underlying probe exception in
-  # the failure message. No timeout, retry or successful code path changes.
+  # Preserve typed probe timeouts for the same bounded retry policy on
+  # both disposable builds. Do not change identity checks or deadlines.
   python3 - <<'PYCODE'
 from pathlib import Path
 p = Path('lib/core/sender.dart')
 s = p.read_text()
-message = "'No reply from $host:$port."
-assert s.count(message) == 1
-p.write_text(s.replace(message, "'${error.runtimeType} ($error): No reply from $host:$port."))
+guard = 'if (error is! SocketException && error is! TimeoutException) rethrow;'
+assert s.count(guard) == 1
+p.write_text(s.replace(guard, 'if (error is! SocketException) rethrow;'))
 PYCODE
   flutter pub get --enforce-lockfile
   flutter build ios --simulator --debug -t tool/platform_lab/mobile.dart --dart-define=PLATFORM_LAB=true
@@ -30,7 +30,13 @@ PYCODE
   data=$(xcrun simctl get_app_container "$id" "$bundle" data)
   touch "$data/tmp/metrics.go"
   for ((n=0;n<240;n++)); do
-    if [[ -f "$data/tmp/metrics.error" ]]; then cat "$data/tmp/metrics.error"; exit 1; fi
+    if [[ -f "$data/tmp/metrics.error" ]]; then
+      if [[ -f "$data/tmp/metrics.jsonl" ]]; then
+        cp "$data/tmp/metrics.jsonl" "$root/ios-$variant-partial.jsonl"
+      fi
+      cat "$data/tmp/metrics.error"
+      exit 1
+    fi
     if [[ -f "$data/tmp/metrics.done" ]]; then break; fi
     sleep 2
   done

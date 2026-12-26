@@ -644,7 +644,11 @@ class Sender {
               },
               worker: (response) async {
                 final lanes = readLanes(response.headers, parts);
-                if (lanes == null || channels.stopping) return false;
+                if (channels.stopping) return false;
+                if (lanes == null) {
+                  onWorkerFailure?.call('noEndpoints');
+                  return false;
+                }
                 final worker = await RangeGroup.open(
                   file: source,
                   documentFd: documentFd,
@@ -656,7 +660,10 @@ class Sender {
                   parts: parts,
                   targets: lanes,
                 );
-                if (worker == null) return false;
+                if (worker == null) {
+                  onWorkerFailure?.call('localOpen');
+                  return false;
+                }
                 return worker.finish(() => channels.stopping, (n) {
                   queued += n;
                   if (job.addTransferBytes(index, n)) _progress();
@@ -664,6 +671,11 @@ class Sender {
               },
             );
             if (reply['unavailable'] == true && !channels.stopping) {
+              onWorkerFailure?.call(
+                reply['deadline'] == true
+                    ? 'receiverDeadlineFallback'
+                    : 'fallback',
+              );
               workers = false;
               job.removeTransferBytes(index, queued);
               queued = 0;

@@ -13,6 +13,7 @@ import '../core/models.dart';
 import '../core/pickup.dart';
 import '../core/receiver.dart';
 import '../core/sender.dart';
+import 'clipboard_text.dart';
 import 'connect_device.dart';
 import 'desktop_dock.dart';
 import 'device.dart';
@@ -251,7 +252,9 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     unawaited(
       action(() async {
         try {
-          final shared = await app.takeSharedItems();
+          final shared = await app.takeSharedItems(
+            onText: (text) => addText(initial: text),
+          );
           if (shared == null || !mounted) return;
           if (shared.isEmpty) return;
           final paths = await app.stageMac(shared);
@@ -405,6 +408,27 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
       await showMyQrSheet(context, app);
     } finally {
       _openingSheet = false;
+    }
+  }
+
+  Future<void> addText({String initial = ''}) async {
+    if (!mounted || working) return;
+    setState(() => working = true);
+    try {
+      final text = await composeClipboardText(context, initial: initial);
+      if (!mounted || text == null) return;
+      final path = await stageClipboardText(app.journal, text);
+      if (!mounted) {
+        await app.removeUnusedImport(path);
+        return;
+      }
+      setState(() {
+        page = sendPageIndex;
+        _viewedDevice = null;
+        items.add(path);
+      });
+    } finally {
+      if (mounted) setState(() => working = false);
     }
   }
 
@@ -1275,6 +1299,12 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
           icon: const Icon(Icons.create_new_folder_outlined),
           label: const Text('Add folder'),
         ),
+        if (!widget.tv)
+          OutlinedButton.icon(
+            icon: const Icon(Icons.content_paste_outlined),
+            label: const Text('Add text'),
+            onPressed: working ? null : () => action(() => addText()),
+          ),
       ],
     );
     final dropTarget = AnimatedContainer(

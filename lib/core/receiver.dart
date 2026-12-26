@@ -952,7 +952,16 @@ class Receiver {
         acking =
             Future.wait([
                   for (final index in batch)
-                    journal.acknowledge(job, index, job.entries[index].size),
+                    if (Platform.isWindows &&
+                        workerHost != null &&
+                        order.length >= 16)
+                      journal.acknowledgeBundle(
+                        job,
+                        index,
+                        job.entries[index].size,
+                      )
+                    else
+                      journal.acknowledge(job, index, job.entries[index].size),
                 ])
                 .then<void>(
                   (_) {
@@ -1371,7 +1380,9 @@ class Receiver {
           }
           response.write(' ');
           await response.flush();
-          if (!await task) return {'unavailable': true};
+          if (!await task) {
+            return {'unavailable': true, if (worker.timedOut) 'deadline': true};
+          }
         } finally {
           abort = true;
           await task;

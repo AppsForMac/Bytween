@@ -52,7 +52,13 @@ class MainActivity : FlutterActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        if (!openTransfers()) channel?.invokeMethod("shareAvailable", null)
+        // Flutter plugins handle notification actions in super.onNewIntent.
+        // Only a real share should ask Dart to consume the current intent.
+        if (intent.action == Intent.ACTION_SEND || intent.action == Intent.ACTION_SEND_MULTIPLE) {
+            channel?.invokeMethod("shareAvailable", null)
+        } else {
+            openTransfers()
+        }
     }
 
     private fun openTransfers(): Boolean {
@@ -153,8 +159,15 @@ class MainActivity : FlutterActivity() {
                     val documents = File(requireNotNull(call.argument<String>("documents")))
                     documentAction(result) {
                         val uris = selectedUris(shared, fromShare = true)
-                        if (uris.isNotEmpty()) mapOf("paths" to importFiles(uris, target, documents))
-                        else null
+                        when {
+                            uris.isNotEmpty() -> mapOf("paths" to importFiles(uris, target, documents))
+                            shared.action == Intent.ACTION_SEND && shared.type?.startsWith("text/") == true -> {
+                                val text = shared.getCharSequenceExtra(Intent.EXTRA_TEXT)
+                                    ?: shared.clipData?.let { if (it.itemCount > 0) it.getItemAt(0).text else null }
+                                text?.toString()?.let { mapOf("text" to it) }
+                            }
+                            else -> null
+                        }
                     }
                     return@setMethodCallHandler
                 }

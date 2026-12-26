@@ -20,6 +20,8 @@
 
 **Pick up where you left off.** Pause a large video, queue another file or resume after a connection drops. Search your transfer history by file or device.
 
+**Share clipboard text.** On phones and computers, choose **Add text**, type or paste up to 64 KiB, then choose **Add to transfer** and send. Android also accepts text from the system Share menu. On the receiving device, open **Transfers → Copy text**, review it and choose **Copy to clipboard**. Bytween sends an encrypted transfer and saves the text as a regular UTF-8 `.txt` file, so older versions can open it too. The file stays in the receiving folder. Clipboard sharing is manual.
+
 **Use the TV remote.** Review an incoming request, accept it and export the files to Downloads. Open the video in your preferred player.
 
 <p align="center">

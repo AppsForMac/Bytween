@@ -34,6 +34,7 @@ class Listener:
             env['BYTWEEN_BUNDLE_TIMING']='1'
         self.bundle=queue.Queue()
         self.checkpoint=queue.Queue()
+        self.journal=queue.Queue()
         self.proc=sp.Popen(cmd,env=env,stdin=sp.PIPE,stdout=sp.PIPE,text=True,bufsize=1)
         agents.append(self.proc)
         self.ready=threading.Event()
@@ -44,6 +45,8 @@ class Listener:
         for line in self.proc.stdout:
             if line.startswith('BUNDLE_US '):
                 self.bundle.put(line)
+            if line.startswith('JOURNAL_US '):
+                self.journal.put(line)
             if line.startswith('CHECKPOINT_US '):
                 self.checkpoint.put(line)
             if 'Ready' in line:
@@ -145,7 +148,7 @@ def transfer(tool,src,expected,trial,size):
         server=servers[tool]
         server.approval=None
         if tool=='Bytween':
-            assert server.bundle.empty() and server.checkpoint.empty()
+            assert server.bundle.empty() and server.checkpoint.empty() and server.journal.empty()
         cmd=[binary(tool),'send']
         if tool=='WireFerry':
             cmd += [address,'41817']
@@ -197,6 +200,16 @@ def transfer(tool,src,expected,trial,size):
             # result to the following trial.
             assert channel.empty()
 
+        # One physical journal write can serve multiple concurrent bundles.
+        records=0
+        batches=diagnostics['journal_batches_us']=[]
+        while records<len(files):
+            parts=server.journal.get(timeout=2).split()[1:]
+            entry=dict(zip(('records','wait','flush','elapsed'),map(int,parts),strict=True))
+            assert entry['records']>0 and entry['elapsed']>=entry['flush']>=0 and entry['wait']>=0
+            records+=entry['records']
+            batches.append(entry)
+        assert records==len(files) and server.journal.empty()
     assert {p.relative_to(target).as_posix():digest(p) for p in files}==expected,tool
     shutil.rmtree(target)
     if tool=='croc': target.mkdir()

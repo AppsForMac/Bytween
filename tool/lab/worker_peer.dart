@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:bytween/core/journal.dart';
 import 'package:bytween/core/range_worker.dart';
 
 import 'package:bytween/core/receiver.dart';
@@ -17,6 +18,9 @@ Future<void> main(List<String> args) async {
   }
   if (args.first == 'receive' &&
       Platform.environment['BYTWEEN_BUNDLE_TIMING'] == '1') {
+    onJournalBatch = (records, wait, flush, elapsed) {
+      stdout.writeln('JOURNAL_US $records $wait $flush $elapsed');
+    };
     onBundleCheckpoint = (files, batches, journal, tail) {
       stdout.writeln('CHECKPOINT_US $files $batches $journal $tail');
     };

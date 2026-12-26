@@ -62,6 +62,20 @@ func listen(ip string, port int) (*net.TCPListener, error) {
 	return net.ListenTCP("tcp4", &net.TCPAddr{IP: net.ParseIP(ip), Port: port})
 }
 
+// A busy mobile peer may be scheduling multiple encrypted lanes. Keep the
+// ticket and handshake bounded, separately from the payload idle timeout.
+const setupTimeout = 10 * time.Second
+
+func failureStatus(err error, bundleStarted bool) int64 {
+	if bundleStarted {
+		return -3 // Never fall back after a bundle has started writing.
+	}
+	if errors.Is(err, os.ErrDeadlineExceeded) {
+		return -4
+	}
+	return -2
+}
+
 func start(s spec) (int64, error) {
 	if s.FD != 0 && (!documentLeases || s.FD < 3 || s.Files != nil || s.Path != "" || s.Plain || s.Cert != "") {
 		return 0, invalid
@@ -97,12 +111,7 @@ func start(s spec) (int64, error) {
 		done := make(chan struct{})
 		defer close(done)
 		if err := op.transfer(s, ln, done); err != nil {
-			if op.bundleStarted {
-				// Do not retry rejected paths or failed disk writes on the portable path.
-				op.status.Store(-3)
-			} else {
-				op.status.Store(-2)
-			}
+			op.status.Store(failureStatus(err, op.bundleStarted))
 		} else {
 			op.status.Store(-1)
 		}
@@ -123,7 +132,7 @@ func (op *operation) transfer(s spec, ln *net.TCPListener, done <-chan struct{})
 			case <-done:
 			}
 		}()
-		ln.SetDeadline(time.Now().Add(5 * time.Second))
+		ln.SetDeadline(time.Now().Add(setupTimeout))
 		conn, err = ln.Accept()
 		if err != nil {
 			return err
@@ -134,7 +143,7 @@ func (op *operation) transfer(s spec, ln *net.TCPListener, done <-chan struct{})
 			return invalid
 		}
 	} else {
-		conn, err = net.DialTimeout("tcp4", net.JoinHostPort(s.Host, strconv.Itoa(s.Port)), 4*time.Second)
+		conn, err = net.DialTimeout("tcp4", net.JoinHostPort(s.Host, strconv.Itoa(s.Port)), setupTimeout)
 		if err != nil {
 			return err
 		}
@@ -153,7 +162,7 @@ func (op *operation) transfer(s spec, ln *net.TCPListener, done <-chan struct{})
 		case <-done:
 		}
 	}()
-	raw.SetDeadline(time.Now().Add(6 * time.Second))
+	raw.SetDeadline(time.Now().Add(setupTimeout))
 	var mac hash.Hash
 	var batch *batchConn
 	if s.Plain {

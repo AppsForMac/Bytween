@@ -13,6 +13,8 @@ import 'package:bytween/core/sender.dart';
 import 'package:crypto/crypto.dart';
 import 'package:flutter/widgets.dart';
 
+import 'probe.dart';
+
 Future<void> main() async {
   if (!const bool.fromEnvironment('PLATFORM_LAB')) throw StateError('Lab only');
   WidgetsFlutterBinding.ensureInitialized();
@@ -103,15 +105,19 @@ Future<void> measure(File results) async {
           high = max(high, ProcessInfo.currentRss);
         });
         watch = Stopwatch()..start();
+        var firstTimeoutUs = 0;
         final Peer peer;
         try {
-          peer = await probePeer(host, server.port!, pin: id.pin);
+          peer = await simulatorProbe(
+            () => probePeer(host, server.port!, pin: id.pin),
+            () => firstTimeoutUs = watch.elapsedMicroseconds,
+          );
         } catch (error, stack) {
           sample.cancel();
           Error.throwWithStackTrace(
             StateError(
               'Probe failed for $count x $size, trial $trial, '
-              'after ${watch.elapsedMilliseconds} ms: $error',
+              'after ${watch.elapsedMilliseconds} ms (first timeout at ${firstTimeoutUs}us): $error',
             ),
             stack,
           );
@@ -164,6 +170,7 @@ Future<void> measure(File results) async {
           'trial': trial,
           'approved_us': approval,
           'probe_us': probe,
+          'first_probe_timeout_us': firstTimeoutUs,
           'reported_us': watch.elapsedMicroseconds,
           'extra_sync_us': flush.elapsedMicroseconds,
           'sampled_rss_bytes': high,

@@ -44,6 +44,8 @@ _Bindings? _load() {
 
 final _bindings = _load();
 int completedWorkerRanges = 0;
+// Optional diagnostics contain only a stage and a result, never a ticket.
+void Function(String cause)? onWorkerFailure;
 bool get hasRangeWorkers => _bindings != null;
 
 bool get hasDocumentWorkers =>
@@ -55,6 +57,7 @@ class RangeWorker {
   RangeWorker._(this.id);
   final int id;
   bool bundleFailed = false;
+  bool timedOut = false;
   int get port => id & 65535;
   static int _next = 0;
   static RangeWorker? open({
@@ -148,7 +151,18 @@ class RangeWorker {
         if (n < 0) {
           done = true;
           bundleFailed = n == -3;
-          if (n == -1) completedWorkerRanges++;
+          timedOut = n == -4;
+          if (n == -1) {
+            completedWorkerRanges++;
+          } else {
+            onWorkerFailure?.call(
+              n == -4
+                  ? 'deadline'
+                  : n == -3
+                  ? 'bundle'
+                  : 'lane',
+            );
+          }
           return n == -1;
         }
         if (n > previous) {
@@ -224,6 +238,7 @@ List<LaneEndpoint>? readLanes(HttpHeaders headers, int parts) {
 // partial allocation failure cancel already-open listeners before returning.
 class RangeGroup {
   final _workers = <RangeWorker>[];
+  bool get timedOut => _workers.any((worker) => worker.timedOut);
   final endpoints = <LaneEndpoint>[];
   static Future<RangeGroup?> open({
     required File file,

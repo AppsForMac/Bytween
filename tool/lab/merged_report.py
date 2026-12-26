@@ -91,6 +91,7 @@ def audit(raw, sha):
                 if host == IOS:
                     tool, sec = engines[0], r['reported_us']/1e6
                     check(0 < r['probe_us'] <= r['approved_us'], file, case)
+                    check(0 <= r.get('first_probe_timeout_us', 0) <= r['probe_us'], file, 'timeout')
                     synced, setup = sec+r['extra_sync_us']/1e6, r['approved_us']/1e6
                 else:
                     tool, sec, synced, setup = r['engine'], r['reported'], r['synced'], r['setup']
@@ -124,6 +125,7 @@ def audit(raw, sha):
             if mode == 'tls' and i:
                 route = {'photos': {'workerBundle': 4}, 'medium': {'short': 4},
                          'large': {}, 'big': {}}.get(case, {'bundle': 4})
+                check(r.get('worker_failures', []) == [], case, 'worker failure')
                 check(r['uploads'] == route and r['baseline'] is False, case, 'route')
                 check(r['workers'] == {'photos': 4, 'large': 4, 'big': 8}.get(case, 0),
                       case, 'workers')
@@ -285,6 +287,20 @@ def main(raw, out, sha, run, attempt):
     data, paths = audit(raw, sha)
     results, pairs, github, reddit = render(data, f'{REPO}/actions/runs/{run}',
                                            f'{REPO}/tree/{sha}', int(attempt))
+    retries = []
+    for build in ('candidate', 'stable'):
+        for line in (raw/'metrics-iOS'/f'ios-{build}.jsonl').read_text().splitlines():
+            r = json.loads(line)
+            if r.get('first_probe_timeout_us'):
+                trial = f"trial {r['trial']}" if r['trial'] else 'warm-up'
+                retries.append(f"{build} {r['files']} × {r['size']} bytes, {trial} "
+                               f"({r['first_probe_timeout_us']/1e6:.3f} s before retry)")
+    disclosure = ('\nBoth iOS simulator builds allowed one reconnect on a device probe timeout. '
+                  'The original attempt stayed on the clock. '
+                  + ('Recorded retries include ' + ', '.join(retries) + '.' if retries else
+                     'No retry was recorded.') + '\n')
+    github += disclosure
+    reddit += disclosure
     out.mkdir(parents=True, exist_ok=False)
     for file, rows in [('measurements.csv', results), ('comparisons.csv', pairs)]:
         with (out/file).open('w', newline='') as f:

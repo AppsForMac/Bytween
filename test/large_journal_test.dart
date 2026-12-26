@@ -30,6 +30,55 @@ void main() {
   tearDown(() async {
     await root.delete(recursive: true);
   });
+  test(
+    'concurrent bundle records share a flush and replay after restart',
+    () async {
+      final incoming = Job(
+        id: secret(),
+        token: secret(),
+        peer: job.peer,
+        encrypted: true,
+        incoming: true,
+        entries: List.generate(16, (i) => Entry('file-$i', 1024)),
+        state: JobState.paused,
+        created: DateTime.now(),
+      );
+      await journal.write(incoming);
+      final counts = <int>[];
+      onJournalBatch = (count, wait, flush, total) {
+        expect(wait, greaterThanOrEqualTo(0));
+        expect(total, greaterThanOrEqualTo(flush));
+        counts.add(count);
+      };
+      addTearDown(() => onJournalBatch = null);
+      await Future.wait([
+        for (var i = 0; i < 16; i++)
+          journal.acknowledgeBundle(incoming, i, 1024),
+      ]);
+      expect(counts, [16]);
+      expect((await journal.read()).single.offsets, List.filled(16, 1024));
+    },
+  );
+
+  test(
+    'a failed grouped append fails every caller and releases the queue',
+    () async {
+      final obstruction = await Directory(
+        '${root.path}/transfers/in-${job.id}.offsets',
+      ).create();
+      await Future.wait([
+        for (var i = 0; i < 8; i++)
+          expectLater(
+            journal.acknowledgeBundle(job, i, 1024),
+            throwsA(isA<FileSystemException>()),
+          ),
+      ]);
+      await obstruction.delete();
+      await journal.acknowledgeBundle(job, 0, 1024);
+      expect(await File(obstruction.path).length(), 16);
+    },
+  );
+
   File record() => File('${root.path}/transfers/out-${job.id}.json');
   test(
     'large records stay compatible, retain Unicode and preserve saved progress',

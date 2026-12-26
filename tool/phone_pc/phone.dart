@@ -40,6 +40,8 @@ Future<void> main() async {
   void count(String route) =>
       uploads.update(route, (n) => n + 1, ifAbsent: () => 1);
   onUploadAcknowledged = count;
+  final failures = <String>[];
+  onWorkerFailure = failures.add;
   Job? active;
   int? ready, dataDone;
   void record() {
@@ -83,6 +85,7 @@ Future<void> main() async {
               ..sort();
         connections.clear();
         uploads.clear();
+        failures.clear();
         ready = dataDone = null;
         j.writes = j.writeUs = 0;
         timer
@@ -111,6 +114,7 @@ Future<void> main() async {
             'baseline': baseline,
             'connect_us': connections,
             'uploads': uploads,
+            if (!baseline) 'worker_failures': failures,
             'scan_us': scanned,
             'created_us': created,
             'ready_us': ready,

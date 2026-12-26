@@ -20,6 +20,8 @@ Report the median and full range. Five rounds, or three on TV, give limited evid
 | Linux to Android TV emulator | croc plus two unranked diagnostics | Same sizes as Linux, with 1 GiB on a separate runner | 3 |
 | iOS simulator, debug loopback | 1.0.2 only | Desktop sizes except 256 MiB | 5 |
 
+Both iOS builds can reconnect once on a timed-out, read-only device probe. The original attempt stays on the clock. Report every nonzero `first_probe_timeout_us`, including warm-ups. Identity errors, rejected offers and payloads are never retried by the harness. Incomplete runs stay separate. Android verifies file contents even if a worker-count mismatch subsequently disqualifies the trial. The candidate records worker failures and fallbacks in `worker_failures`.
+
 Linux, desktop, TV and iOS exclude trial zero for each tool and workload. Android excludes one 1 MiB warm-up per tool and runner. Android uses separate compact, medium and large jobs. The limited Linux link applies 100 Mbit/s, 10 ms delay and 0.1% loss in each direction. Synthetic binary files stand in for photos and documents.
 
 ## Differences that affect interpretation

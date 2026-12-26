@@ -45,6 +45,12 @@ Future<void> _writeLargeRecord(String path, Job job) => Isolate.run(
   debugName: 'Save transfer',
 );
 
+// Lab only. No paths, file contents or transfer identifiers are exposed.
+void Function(int records, int waitUs, int flushUs, int elapsedUs)?
+onJournalBatch;
+
+final _queueClock = Stopwatch()..start();
+
 class Journal {
   Journal(this.root, this.received);
 
@@ -67,7 +73,10 @@ class Journal {
   }
 
   final _checkpointWrites =
-      <String, List<({int index, int offset, Completer<void> result})>>{};
+      <
+        String,
+        List<({int index, int offset, int queued, Completer<void> result})>
+      >{};
 
   Directory get _records => Directory(p.join(root.path, 'transfers'));
   Directory get imports => Directory(p.join(root.path, 'imports'));
@@ -273,6 +282,12 @@ class Journal {
   Future<void> acknowledge(Job job, int index, int offset) =>
       _recordCheckpoint(job, index, offset);
 
+  // On Windows, a short rendezvous lets other already-synced bundles
+  // join a single journal write. Only an idle queue waits. Every caller
+  // still awaits the same flush and close barrier, including the tail.
+  Future<void> acknowledgeBundle(Job job, int index, int offset) =>
+      _recordCheckpoint(job, index, offset, join: true);
+
   Future<void> acknowledgeChunk(Job job, int index, int end) =>
       _recordCheckpoint(job, index | _chunkRecord | _layout(job), end);
 
@@ -284,27 +299,50 @@ class Journal {
     job.completedChunks.remove(index);
   }
 
-  Future<void> _recordCheckpoint(Job job, int index, int offset) {
+  Future<void> _recordCheckpoint(
+    Job job,
+    int index,
+    int offset, {
+    bool join = false,
+  }) {
     final queue = _checkpointWrites.putIfAbsent(job.id, () => []);
     final result = Completer<void>();
-    queue.add((index: index, offset: offset, result: result));
-    if (queue.length == 1) unawaited(_flushCheckpoints(job, queue));
+    queue.add((
+      index: index,
+      offset: offset,
+      queued: onJournalBatch == null ? 0 : _queueClock.elapsedMicroseconds,
+      result: result,
+    ));
+    if (queue.length == 1) {
+      unawaited(_flushCheckpoints(job, queue, join));
+    }
     return result.future;
   }
 
   Future<void> _flushCheckpoints(
     Job job,
-    List<({int index, int offset, Completer<void> result})> queue,
+    List<({int index, int offset, int queued, Completer<void> result})> queue,
+    bool join,
   ) async {
     final file = _checkpoints(job);
+    final observe = job.entries.length > 1 ? onJournalBatch : null;
+    final clock = observe == null ? null : (Stopwatch()..start());
+
+    if (join) await Future<void>.delayed(const Duration(milliseconds: 2));
     while (queue.isNotEmpty) {
       var count = queue.length;
+      final start = clock?.elapsedMicroseconds ?? 0;
+      final waitUs = observe == null
+          ? 0
+          : _queueClock.elapsedMicroseconds - queue.first.queued;
+      var syncUs = 0;
       try {
         final handle = await file.open(mode: FileMode.append);
         try {
           final previousLength = await handle.length();
           // Concurrent uploads share one flush after each payload is durable.
           count = queue.length;
+
           final bytes = Uint8List(count * 16);
           for (var i = 0; i < count; i++) {
             final payload = Uint8List.sublistView(bytes, i * 16, (i + 1) * 16);
@@ -315,7 +353,9 @@ class Journal {
           }
           try {
             await handle.writeFrom(bytes);
+            final before = clock?.elapsedMicroseconds ?? 0;
             await handle.flush();
+            syncUs = (clock?.elapsedMicroseconds ?? 0) - before;
           } catch (_) {
             await handle.truncate(previousLength);
             rethrow;
@@ -332,6 +372,11 @@ class Journal {
         }
       }
       queue.removeRange(0, count);
+      if (observe != null && clock != null) {
+        final elapsed = clock.elapsedMicroseconds - start;
+        // Diagnostics must never strand pending checkpoint completions.
+        Zone.current.runGuarded(() => observe(count, waitUs, syncUs, elapsed));
+      }
     }
     _checkpointWrites.remove(job.id);
   }

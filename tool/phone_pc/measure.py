@@ -123,14 +123,6 @@ def measure(mode, name, rep, f=None):
     assert not list(output.iterdir())
     assert (mode == "shareme") == (f is not None)
     r = fetch(f, name) if mode == "shareme" else send(mode, name)
-    if mode == "tls" and rep:
-        if name == "photos":
-            assert r["workers"] == 4 and r["uploads"] == {"workerBundle": 4}, (name, r)
-        elif name in ("medium", "batch", "batch64", "docs"):
-            route = "short" if name == "medium" else "bundle"
-            assert r["workers"] == 0 and r["uploads"] == {route: 4}, (name, r)
-        else:
-            assert r["workers"] == (4 if name == "large" else 8), (name, r)
     t = now()
     files = sorted(p for p in output.rglob("*") if p.is_file())
     for p in files:
@@ -143,6 +135,16 @@ def measure(mode, name, rep, f=None):
         len(files) == len(expected[name])
         and {p.name: digest(p) for p in files} == expected[name]
     )
+    # Validate the actual files even on a rejected transport sample.
+    if mode == "tls" and rep:
+        assert r["worker_failures"] == [], (name, "SHA-256 verified, worker failure", r)
+        if name == "photos":
+            assert r["workers"] == 4 and r["uploads"] == {"workerBundle": 4}, (name, "SHA-256 verified, unexpected transport", r)
+        elif name in ("medium", "batch", "batch64", "docs"):
+            route = "short" if name == "medium" else "bundle"
+            assert r["workers"] == 0 and r["uploads"] == {route: 4}, (name, "SHA-256 verified, unexpected transport", r)
+        else:
+            assert r["workers"] == (4 if name == "large" else 8), (name, "SHA-256 verified, unexpected transport", r)
     row = dict(
         r,
         mode=mode,

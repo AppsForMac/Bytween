@@ -67,6 +67,14 @@ func runPair(t *testing.T, s, d spec) (error, error) {
 	return err, <-result
 }
 
+func TestFailureStatus(t *testing.T) {
+	timeout := &net.OpError{Op: "read", Err: os.ErrDeadlineExceeded}
+	if failureStatus(timeout, false) != -4 || failureStatus(invalid, false) != -2 ||
+		failureStatus(timeout, true) != -3 || failureStatus(invalid, true) != -3 {
+		t.Fatal("timeout classification must never make a failed bundle retryable")
+	}
+}
+
 func TestRange(t *testing.T) {
 	for _, plain := range []bool{false, true} {
 		s, d := pair(t)
