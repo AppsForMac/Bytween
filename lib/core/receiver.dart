@@ -7,6 +7,7 @@ import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart' as crypto;
 
+import 'bundle_writes.dart';
 import 'identity.dart';
 import 'tls_transport.dart';
 import 'writeback.dart';
@@ -923,8 +924,6 @@ class Receiver {
       // the files acknowledged so far, as before.
       final order = bundle.toList();
       final flushed = <int>{};
-      final saving = <Future<void>>[];
-      var waited = 0;
       var acked = 0;
       Future<void>? acking;
       Object? ackError;
@@ -936,12 +935,7 @@ class Receiver {
 
       void acknowledgeReady() {
         if (acking != null || ackError != null || upload.interrupted) return;
-        final batch = <int>[];
-        while (acked + batch.length < order.length &&
-            batch.length < max(1, order.length ~/ 2) &&
-            flushed.contains(order[acked + batch.length])) {
-          batch.add(order[acked + batch.length]);
-        }
+        final batch = readyFiles(order, acked, flushed);
         if (batch.isEmpty) return;
         // Avoid opening and syncing the journal for each tiny file. Bound
         // the checkpoint lag by both file count and bytes. Larger desktop
@@ -1129,19 +1123,18 @@ class Receiver {
         acknowledgeReady();
       }
 
+      final writes = BundleWrites(_bundleFlushWindow, maxBundleFileBytes);
       try {
-        var queuedBytes = 0;
         for (final index in order) {
           upload.checkInterrupted();
           if (ackError case final error?) throw error;
           final size = job.entries[index].size;
           // Bound both open files and their combined payload per connection.
-          while (saving.length - waited >= _bundleFlushWindow ||
-              queuedBytes + size > maxBundleFileBytes) {
+          while (!writes.fits(size)) {
             releaseWrites();
-            await saving[waited];
-            queuedBytes -= job.entries[order[waited++]].size;
+            await writes.changed;
             upload.checkInterrupted();
+            if (ackError case final error?) throw error;
           }
           final pending = BytesBuilder(copy: false);
           while (pending.length < size) {
@@ -1163,16 +1156,17 @@ class Receiver {
             blockOffset += count;
           }
           upload.checkInterrupted();
-          final saved = save(index, pending.takeBytes(), flushGate(size));
-          saved.ignore();
-          saving.add(saved);
-          queuedBytes += size;
+          writes.start(
+            size,
+            () => save(index, pending.takeBytes(), flushGate(size)),
+          );
         }
         releaseWrites();
         if (blockOffset != block.length || await body.moveNext()) {
           throw const TransferException('Incorrect upload length');
         }
-        await Future.wait(saving);
+        await writes.settle();
+        writes.check();
         while (acking != null) {
           await acking;
         }
@@ -1184,9 +1178,7 @@ class Receiver {
         return {'completed': order};
       } finally {
         releaseWrites();
-        await Future.wait(
-          saving.map((saved) => saved.catchError((Object _) {})),
-        );
+        await writes.settle();
         while (acking != null) {
           await acking;
         }

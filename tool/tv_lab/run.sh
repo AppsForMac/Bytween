@@ -20,11 +20,18 @@ trap cleanup EXIT
 sleep 3
 kill -0 "$emu" || exit 1
 timeout 180 bash -c 'until [[ $(adb shell getprop sys.boot_completed 2>/dev/null | tr -d "\r") == 1 ]]; do sleep 3; done'
-# sys.boot_completed can precede package manager readiness after ADB reconnects.
-timeout 60 bash -c 'until adb shell pm list features | grep leanback; do sleep 2; done'
-adb shell getprop ro.build.fingerprint
-adb shell df -h /data
-adb shell input keyevent 82
+# ADB can reconnect after boot_completed and the first package-manager
+# response. Verify the whole guest preflight before installing anything.
+# Only these idempotent setup checks are retried, never a transfer.
+timeout 60 bash -c '
+  set -o pipefail
+  until timeout 8 adb shell pm list features | grep leanback &&
+        timeout 8 adb shell getprop ro.build.fingerprint &&
+        timeout 8 adb shell df -h /data &&
+        timeout 8 adb shell input keyevent 82; do
+    echo "TV guest not ready, checking again" >&2
+    sleep 2
+  done'
 adb install -r -t build/app/outputs/flutter-apk/app-profile.apk
 adb shell pm grant io.github.appsformac.bytween android.permission.POST_NOTIFICATIONS
 adb push build/lab/croc /data/local/tmp/croc

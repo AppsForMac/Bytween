@@ -1,2 +1,16 @@
 /android/gradlew text eol=lf
 /android/gradlew.bat text eol=crlf
+
+# Keep the application source distribution independent of the measurement lab.
+# A full checkout retains the workflows, input data and reproduction scripts.
+/docs/benchmarks export-ignore
+/tool/lab export-ignore
+/tool/phone_pc export-ignore
+/tool/tv_lab export-ignore
+/tool/platform_lab/desktop.py export-ignore
+/tool/platform_lab/mobile.dart export-ignore
+/tool/platform_lab/ios.sh export-ignore
+/.github/workflows/*-lab.yml export-ignore
+/.github/workflows/merged-benchmark.yml export-ignore
+/.github/workflows/platform-metrics.yml export-ignore
+/.github/workflows/speed.yml export-ignore

@@ -44,11 +44,11 @@ For small files, each receiving connection can overlap up to 16 file writes (32 
 
 ## Optional parallel workers
 
-The design follows [croc’s concurrent writes at explicit offsets](https://github.com/schollz/croc/blob/v11.7.2/src/croc/croc.go#L3889-L3891). Bytween uses its own [worker implementation](../native/lanes/main.go) and protocol. It does not depend on a croc relay or interoperate with croc.
+The [native workers](../native/lanes/main.go) write disjoint ranges at explicit offsets. Only a continuous sequence of durable ranges advances the restart position.
 
-1. Updated Linux and Android builds with a loaded worker library advertise `rangeWorker: 1`. The sender must already have approval. Direct peers normally use up to four lanes. See below for optional split ranges and wider desktop transfers. A single file can be split into ranges and different files can be written concurrently. Reverse connections and peers missing the extension stay on the existing transport.
+1. Linux, Windows, macOS and Android builds with a loaded worker library advertise `rangeWorker: 1`. The sender must already have approval. Direct peers normally use up to four lanes. See below for optional split ranges and wider desktop transfers. A single file can be split into ranges and different files can be written concurrently. Reverse connections and peers missing the extension stay on the existing transport.
 2. The pinned HTTPS request to `/v1/worker` carries the existing job credentials, file index, range and ordering mode. The receiver validates the request under its normal file lock. It chooses the file from the accepted manifest. A remote peer cannot name an arbitrary destination.
-3. The receiver returns a temporary TCP port and a fresh random ticket inside the existing HTTPS response headers. The listener accepts a single connection from the same IPv4 address with a five-second connection deadline. Encrypted jobs require TLS 1.3 and the exact device certificate fingerprint before sending the ticket or file data. The receiver checks the ticket before writing. If the separate connection is unavailable, the sender can retry the range over the normal encrypted upload path.
+3. The receiver returns a temporary TCP port and a fresh random ticket inside the existing HTTPS response headers. The listener accepts a single connection from the same IPv4 address with a ten-second connection deadline. Encrypted jobs require TLS 1.3 and the exact device certificate fingerprint before sending the ticket or file data. The receiver checks the ticket before writing. If the separate connection is unavailable, the sender can retry the range over the normal encrypted upload path.
 4. Each worker transfers a bounded byte range in blocks of up to 256 KiB. The receiver waits for its file flush and journal update before returning a final offset in the HTTPS response body. A header alone never confirms delivery. A reconnect checks whether old writes are still finishing before fetching the latest offsets. An incomplete range is retried from the saved position.
 
 The CI-only clear-payload test uses a separate approved plaintext job. Large clear ranges authenticate the bytes with a one-use HMAC-SHA256 key delivered over the encrypted control channel. They offer no confidentiality. The test sender also disables TLS bundling for small clear files. The public app keeps encryption enabled. Do not expose the test harness to a shared network.
@@ -81,12 +81,10 @@ peer checks, TLS requirements and checkpoint format stay the same.
   SHA-256/P-256 ECDSA offers through Go's standard library. Old libraries
   retain the Dart implementation. The authenticated certificate and curve
   checks remain mandatory. An invalid native signature is final.
-- File selection inspects eight sibling paths at a time, then emits entries
-  in selection order. Folder traversal remains depth first.
+- File selection keeps up to eight inspections active across a window of
+  32 siblings. Results preserve selection order and depth-first traversal.
 
-The test driver in tool/lab/profile_offers.dart checks both directions
-of signature compatibility. Its microsecond measurements cover offer
-processing only. They cannot predict end-to-end transfer speed.
+- Development checks exercise both directions of signature compatibility.
 - A direct sender can reuse the idle HTTPS connection from a successful
   certificate-pinned device check, once, for up to two seconds. The handoff
   requires the exact returned peer object. An unpinned discovery, a reverse

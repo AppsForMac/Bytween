@@ -1,5 +1,7 @@
 # Build and release Bytween
 
+The downloadable source archive includes the app, tests, licenses and platform build scripts. The measurement tools, raw trial data and comparison workflows are available in a full Git checkout. They are unnecessary for building the app.
+
 Use Flutter 3.50.1 with its bundled Dart SDK. The [native workflow](../.github/workflows/native.yml) records the CI hosts, tool versions and package commands. Follow the [Flutter setup guide](https://docs.flutter.dev/get-started/install) for your host and target.
 
 ```sh

@@ -2,9 +2,8 @@ import 'dart:async';
 
 import 'models.dart';
 
-// Like croc's requestedChunkQueue, workers claim offsets on demand. All
-// claims run synchronously on the sender isolate. Keep the receiver's bound
-// on uncommitted ranges, but slide it on each contiguous acknowledgement.
+// Workers claim offsets synchronously on the sender isolate. Only a
+// contiguous acknowledgement moves the window of uncommitted ranges.
 class ChunkQueue {
   ChunkQueue(this.job, this.index) : _next = job.offsets[index];
 

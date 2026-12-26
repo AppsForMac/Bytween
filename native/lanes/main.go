@@ -1,6 +1,5 @@
-// Bytween bulk transport. Like croc, use independent concurrent workers
-// reading and writing at explicit offsets. The Dart owner still controls
-// consent, job state, range ordering, fsync, checkpoints and publication.
+// Workers read and write disjoint file ranges at explicit offsets.
+// Dart owns consent, job state, checkpoint ordering and publication.
 package main
 
 import (
