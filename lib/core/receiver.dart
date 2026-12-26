@@ -20,6 +20,11 @@ import 'peer_diagnostics.dart';
 void Function(int files, int batches, int journalUs, int tailUs)?
 onBundleCheckpoint;
 
+/// Timings of one successful single-file range. Parallel ranges overlap.
+/// The worker interval includes negotiation, network I/O and native writes.
+void Function(int parts, int bytes, int workerUs, int flushUs, int journalUs)?
+onRangeCheckpoint;
+
 const maxBundleFileBytes = 2 * 1024 * 1024;
 const maxBundleBytes = 16 * 1024 * 1024;
 const maxBundleFiles = 32;
@@ -1310,14 +1315,23 @@ class Receiver {
         ? Writeback.start(file, offset)
         : null;
     var durable = offset;
+    final observe = workerHost != null && job.entries.length == 1
+        ? onRangeCheckpoint
+        : null;
+    final clock = observe == null ? null : Stopwatch();
+    var workerUs = 0, flushUs = 0, journalUs = 0;
     Future<void> checkpoint(int cursor) async {
       await handle.flush();
+      if (clock != null) flushUs = clock.elapsedMicroseconds - workerUs;
       if (parallel) {
         await journal.acknowledgeChunk(job, index, cursor);
         job.recordChunk(index, cursor);
       } else {
         await journal.acknowledge(job, index, cursor);
         job.offsets[index] = cursor;
+      }
+      if (clock != null) {
+        journalUs = clock.elapsedMicroseconds - workerUs - flushUs;
       }
       final committed = cursor - durable;
       job.removeTransferBytes(index, committed);
@@ -1354,6 +1368,7 @@ class Receiver {
                 parts != rangeParts(job, length, parallel: parallel))) {
           throw const TransferException('Invalid worker count');
         }
+        clock?.start();
         final worker = await RangeGroup.open(
           file: file,
           host: workerHost,
@@ -1393,7 +1408,13 @@ class Receiver {
         }
         if (inFlight < length) job.addTransferBytes(index, length - inFlight);
         inFlight = length;
+        workerUs = clock?.elapsedMicroseconds ?? 0;
         await checkpoint(offset + length);
+        if (observe != null) {
+          Zone.current.runGuarded(
+            () => observe(parts, length, workerUs, flushUs, journalUs),
+          );
+        }
         return {'offset': offset + length};
       }
       try {

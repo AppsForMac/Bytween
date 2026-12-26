@@ -21,6 +21,15 @@ func (item bundleFile) source() (*os.File, error) {
 // opened handle. Each worker has an independent seek position and allows
 // sibling ranges and Dart's durable checkpoint handle to coexist.
 func openTransfer(path string, flags int) (*os.File, error) {
+	return openChecked(path, flags, false)
+}
+
+// Use the same open handle and metadata for validation and length.
+// Never truncate until the regular-file and single-link checks pass.
+func openChecked(path string, flags int, clearExisting bool) (*os.File, error) {
+	if flags&os.O_TRUNC != 0 || (clearExisting && flags&os.O_WRONLY == 0) {
+		return nil, invalid
+	}
 	path = filepath.Clean(path)
 	volume := filepath.VolumeName(path)
 	if !filepath.IsAbs(path) || len(volume) != 2 || volume[1] != ':' || strings.Contains(path[2:], ":") || !filepath.IsLocal(path[3:]) {
@@ -50,5 +59,12 @@ func openTransfer(path string, flags int) (*os.File, error) {
 		syscall.CloseHandle(h)
 		return nil, invalid
 	}
-	return os.NewFile(uintptr(h), path), nil
+	f := os.NewFile(uintptr(h), path)
+	if clearExisting && (info.FileSizeHigh != 0 || info.FileSizeLow != 0) {
+		if err := f.Truncate(0); err != nil {
+			f.Close()
+			return nil, err
+		}
+	}
+	return f, nil
 }

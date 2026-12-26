@@ -10,6 +10,15 @@ import (
 const documentLeases = true
 
 func openTransfer(path string, flags int) (*os.File, error) {
+	return openChecked(path, flags, false)
+}
+
+// Use the same open handle and metadata for validation and length.
+// Never truncate until the regular-file and single-link checks pass.
+func openChecked(path string, flags int, clearExisting bool) (*os.File, error) {
+	if flags&os.O_TRUNC != 0 || (clearExisting && flags&os.O_WRONLY == 0) {
+		return nil, invalid
+	}
 	f, err := os.OpenFile(path, flags|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0600)
 	if err != nil {
 		return nil, err
@@ -22,6 +31,12 @@ func openTransfer(path string, flags int) (*os.File, error) {
 				return nil, e
 			}
 			return nil, invalid
+		}
+		if clearExisting && info.Size() != 0 {
+			if err := f.Truncate(0); err != nil {
+				f.Close()
+				return nil, err
+			}
 		}
 	}
 	return f, nil

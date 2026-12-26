@@ -34,9 +34,18 @@ def until(fn, seconds=40):
     capture('timeout')
     raise TimeoutError(fn)
 
+# Keep the cable and guest ports fixed. Let ADB reserve a free loopback
+# listener atomically, independent of other processes on the hosted runner.
+forwards={}
 def forward(port):
-    call('adb','forward',f'tcp:{port}',f'tcp:{port}')
-    sp.Popen(['socat',f'TCP4-LISTEN:{port},bind=10.71.0.2,reuseaddr,fork',f'TCP4:127.0.0.1:{port}'])
+    if port in forwards:
+        return forwards[port]
+    local=int(call('adb','forward','tcp:0',f'tcp:{port}'))
+    if not 0<local<65536:
+        raise RuntimeError('Invalid ADB listener')
+    sp.Popen(['socat',f'TCP4-LISTEN:{port},bind=10.71.0.2,reuseaddr,fork',f'TCP4:127.0.0.1:{local}'])
+    forwards[port]=local
+    return local
 
 prefix=['sudo','-n','ip','netns','exec','bt-tx','setpriv','--reuid',str(os.getuid()),'--regid',str(os.getgid()),'--clear-groups','env','BYTWEEN_LAB=isolated']
 def tx(mode,path='src/tree'):
@@ -204,7 +213,7 @@ def delivery(name,path,checks):
         # Keep nc's stdin open until the archive has been received.
         port=next(archive_ports)
         # Rebind only the guest side, keeping the same single host proxy.
-        call('adb','forward','tcp:47777',f'tcp:{port}')
+        call('adb','forward',f'tcp:{forwards[47777]}',f'tcp:{port}')
         receiver=sp.Popen(guest(f'cd output && nc -l -s 127.0.0.1 -p {port} | tar xf -'), stdin=sp.PIPE)
         time.sleep(.4)
         start=time.perf_counter()

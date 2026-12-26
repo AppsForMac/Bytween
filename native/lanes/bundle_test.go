@@ -144,14 +144,96 @@ func smallPair(t *testing.T) (spec, spec) {
 }
 
 func TestSmallWriteLimit(t *testing.T) {
-	for platform, want := range map[string]int{"darwin": 2, "windows": 8, "linux": 8, "android": 8} {
-		n := smallWriteLimit(platform)
-		if n != want || n*smallFileBytes > 2*blockBytes {
-			t.Fatalf("%s: %d files, want %d within two blocks", platform, n, want)
+	for _, platform := range []string{"darwin", "windows", "linux", "android"} {
+		w := newSmallWindow(platform)
+		want := pendingFiles
+		if platform == "windows" {
+			want *= 2
+		}
+		if w.results != want || smallFileBytes != 64<<10 || pendingFiles*smallFileBytes > 2*blockBytes {
+			t.Fatal("incorrect limits", platform)
+		}
+		stop := make(chan struct{})
+		n := pendingFiles
+		if platform == "darwin" {
+			n = 2
+		}
+		for range n {
+			if !w.acquire(stop) {
+				t.Fatal("unavailable slot")
+			}
+		}
+		w.written()
+		switch platform {
+		case "darwin":
+			if len(w.writers) != 1 || cap(w.writers) != 2 || w.handles != nil {
+				t.Fatal("writer blocked through sync")
+			}
+		case "windows":
+			if len(w.handles) != n || cap(w.handles) != n || w.writers != nil {
+				t.Fatal("handle released before close")
+			}
+		default:
+			if w.handles != nil || w.writers != nil {
+				t.Fatal("extra gate")
+			}
+		}
+		w.closed()
+		if !w.acquire(stop) {
+			t.Fatal("no reuse")
+		}
+		close(stop)
+		if w.acquire(stop) {
+			t.Fatal("ignored cancellation")
+		}
+		for range n {
+			w.written()
+			w.closed()
 		}
 	}
-	if smallFileBytes != 64<<10 {
-		t.Fatal("changed small-file eligibility")
+}
+
+func TestSmallWindowCleanup(t *testing.T) {
+	for _, platform := range []string{"darwin", "windows"} {
+		w := newSmallWindow(platform)
+		op := &operation{stop: make(chan struct{})}
+		path := filepath.Join(t.TempDir(), "stage")
+		if err := os.WriteFile(path, []byte("stale tail"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		for i, name := range []string{filepath.Dir(path), path, path} {
+			if !w.acquire(op.stop) {
+				t.Fatal("no slot")
+			}
+			if i == 2 {
+				close(op.stop)
+			}
+			b := smallBlocks.Get().(*smallFileBlock)
+			b[0] = 42
+			err := op.saveSmall(bundleFile{Path: name, Size: 1}, b, nil, w)
+			if (err == nil) != (i == 1) || len(w.writers)+len(w.handles) != 0 || op.bytes.Load() != 0 {
+				t.Fatalf("%s case %d: %v", platform, i, err)
+			}
+		}
+		if got, err := os.ReadFile(path); err != nil || !bytes.Equal(got, []byte{42}) {
+			t.Fatal("stale data", got, err)
+		}
+	}
+}
+
+func TestSmallWindowCancellation(t *testing.T) {
+	for _, platform := range []string{"darwin", "windows"} {
+		w := newSmallWindow(platform)
+		stop := make(chan struct{})
+		for range cap(w.writers) + cap(w.handles) {
+			w.acquire(stop)
+		}
+		done := make(chan bool, 1)
+		go func() { done <- w.acquire(stop) }()
+		close(stop)
+		if <-done {
+			t.Fatal("cancelled waiter acquired slot")
+		}
 	}
 }
 

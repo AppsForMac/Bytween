@@ -273,9 +273,25 @@ Future<List<Entry>> buildManifest(
     final names = <String>{};
     final window = <(String, String)>[];
     Future<void> drain() async {
-      final items = await Future.wait(
-        window.map((pair) => inspect(pair.$1, pair.$2)),
-      );
+      // A slow metadata lookup needn't stall all eight workers. The
+      // window bounds lookahead, while indexed results preserve input order.
+      final items = List<Entry?>.filled(window.length, null);
+      var next = 0;
+      Future<void> worker() async {
+        while (next < window.length) {
+          final index = next++;
+          final pair = window[index];
+          try {
+            items[index] = await inspect(pair.$1, pair.$2);
+          } catch (_) {
+            // Stop assigning new paths and settle outstanding inspections.
+            next = window.length;
+            rethrow;
+          }
+        }
+      }
+
+      await Future.wait(List.generate(min(8, window.length), (_) => worker()));
       window.clear();
       for (final item in items.whereType<Entry>()) {
         if (entries.length >= maxEntries) {
@@ -292,7 +308,7 @@ Future<List<Entry>> buildManifest(
     await for (final path in paths) {
       final name = uniqueName(cleanName(p.basename(p.normalize(path))), names);
       window.add((path, '$prefix$name'));
-      if (window.length == 8) await drain();
+      if (window.length == 32) await drain();
     }
     if (window.isNotEmpty) await drain();
   }

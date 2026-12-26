@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:bytween/core/models.dart';
@@ -37,6 +38,64 @@ void main() {
       expect(list.map((e) => e.source), paths);
       expect(list[1].path, 'item (2).dat');
       expect(list.last.path, 'item (18).dat');
+    },
+  );
+
+  test(
+    'manifest fills free slots without crossing the lookahead bound',
+    () async {
+      final dir = await Directory.systemTemp.createTemp('rolling');
+      addTearDown(() => dir.delete(recursive: true));
+      final files = [for (var i = 0; i < 35; i++) File('${dir.path}/$i')];
+      await Future.wait(files.map((f) => f.create()));
+      final paths = files.map((f) => f.path).toList();
+      final first = Completer<void>();
+      final lastInWindow = Completer<void>();
+      final started = <String>{};
+      final pending = buildManifest(
+        paths,
+        statSource: (path) async {
+          started.add(path);
+          if (path == paths.first) await first.future;
+          if (path == paths[31]) lastInWindow.complete();
+          return File(path).stat();
+        },
+      );
+      try {
+        await lastInWindow.future.timeout(const Duration(seconds: 5));
+        expect(started, isNot(contains(paths[32])));
+      } finally {
+        first.complete();
+      }
+      expect((await pending).map((e) => e.source), paths);
+    },
+  );
+
+  test(
+    'manifest failure settles in-flight workers and stops assigning paths',
+    () async {
+      final dir = await Directory.systemTemp.createTemp('failed-metadata');
+      addTearDown(() => dir.delete(recursive: true));
+      final f = await File('${dir.path}/item').create();
+      var started = 0, active = 0;
+      await expectLater(
+        buildManifest(
+          List.filled(40, f.path),
+          statSource: (path) async {
+            if (++started == 1) throw const FileSystemException('unavailable');
+            active++;
+            try {
+              await Future<void>.delayed(Duration.zero);
+              return await f.stat();
+            } finally {
+              active--;
+            }
+          },
+        ),
+        throwsA(isA<FileSystemException>()),
+      );
+      expect(started, lessThanOrEqualTo(8));
+      expect(active, 0);
     },
   );
 

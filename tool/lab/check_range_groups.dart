@@ -65,8 +65,27 @@ Future<void> main() async {
         await buildManifest([file.path]),
         encrypted: true,
       );
+      var sockets = 0, received = 0;
+      var valid = true;
+      onRangeCheckpoint = (parts, bytes, worker, flush, journal) {
+        sockets += parts;
+        received += bytes;
+        valid =
+            valid &&
+            parts > 0 &&
+            bytes > 0 &&
+            worker > 0 &&
+            flush >= 0 &&
+            journal >= 0;
+      };
       final before = completedWorkerRanges;
       await sender.run(job);
+      onRangeCheckpoint = null;
+      if (!valid || sockets != workers || received != (mib << 20) + tail) {
+        throw StateError(
+          'Incomplete range diagnostics: $sockets sockets, $received bytes',
+        );
+      }
       final incoming = receiver.jobs[job.id]!;
       final copy = File('${destination.destination(incoming).path}/input.bin');
       if (job.state != JobState.complete ||

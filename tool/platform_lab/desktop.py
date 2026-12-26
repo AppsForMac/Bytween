@@ -32,6 +32,7 @@ class Listener:
         env=os.environ.copy()
         if cmd[0] == binary('Bytween'):
             env['BYTWEEN_BUNDLE_TIMING']='1'
+        self.ranges=queue.Queue()
         self.bundle=queue.Queue()
         self.checkpoint=queue.Queue()
         self.journal=queue.Queue()
@@ -43,6 +44,8 @@ class Listener:
         assert self.ready.wait(35),cmd[0]
     def read(self):
         for line in self.proc.stdout:
+            if line.startswith('RANGE_US '):
+                self.ranges.put(line)
             if line.startswith('BUNDLE_US '):
                 self.bundle.put(line)
             if line.startswith('JOURNAL_US '):
@@ -115,6 +118,22 @@ def croc_failure(error, sender, count, size, trial):
     return RuntimeError(f'croc receiver={receiver} reason={reason} '
                         f'sender={status if status is not None else "running"} '
                         f'files={count} bytes_each={size} trial={trial}')
+
+
+def range_timings(channel,workers,size):
+    # A request can use multiple sockets. Check both independently so a
+    # missing or duplicated trace cannot roll over to the next transfer.
+    traces=[]
+    sockets=total=0
+    while sockets<workers:
+        values=channel.get(timeout=2).split()[1:]
+        row=dict(zip(('parts','bytes','worker','flush','journal'),map(int,values),strict=True))
+        assert min(row.values())>=0 and row['parts']>0 and row['bytes']>0
+        sockets+=row['parts']
+        total+=row['bytes']
+        traces.append(row)
+    assert sockets==workers and total==size and channel.empty()
+    return traces
 
 
 def transfer(tool,src,expected,trial,size):
@@ -211,6 +230,8 @@ def transfer(tool,src,expected,trial,size):
             batches.append(entry)
         assert records==len(files) and server.journal.empty()
     assert {p.relative_to(target).as_posix():digest(p) for p in files}==expected,tool
+    if tool=='Bytween' and len(files)==1:
+        diagnostics['range_us']=range_timings(server.ranges,diagnostics['native_ranges'],size)
     shutil.rmtree(target)
     if tool=='croc': target.mkdir()
     sample=dict(platform=sys.platform,engine=tool,trial=trial,files=len(files),size=size,

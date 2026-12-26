@@ -111,41 +111,71 @@ type syncResult struct {
 }
 
 // Retry only uncheckpointed regular files in the private staging tree.
-// openTransfer checks for links on the handle before any truncation.
+// openChecked checks for links on the handle before any truncation.
 func openBundleOutput(path string) (*os.File, error) {
-	f, err := openTransfer(path, os.O_WRONLY|os.O_CREATE)
-	if err != nil {
-		return nil, err
-	}
-	info, err := f.Stat()
-	if err == nil {
-		if !info.Mode().IsRegular() {
-			err = invalid
-		} else if info.Size() != 0 {
-			err = f.Truncate(0)
-		}
-	}
-	if err != nil {
-		f.Close()
-		return nil, err
-	}
-	return f, nil
+	return openChecked(path, os.O_WRONLY|os.O_CREATE, true)
 }
 
 const pendingFiles = 8
 
-// File creation in a single directory can contend across parallel lanes
-// on macOS. Leave a second writer to overlap the first writer's full sync.
-// Keep the size threshold and the streaming path independent of this limit.
-func smallWriteLimit(platform string) int {
-	if platform == "darwin" {
-		return 2
-	}
-	return pendingFiles
+// An ordered result is just a size and a completion channel. Don't tie
+// buffer or file availability to the slowest earlier sync in the group.
+type smallWindow struct {
+	writers chan struct{}
+	handles chan struct{}
+	results int
 }
 
-// The eight outstanding whole files fit the same two-block byte budget as
-// the streaming pipeline. Each buffer belongs to one writer until it exits.
+func newSmallWindow(platform string) smallWindow {
+	switch platform {
+	case "darwin":
+		// At most two simultaneous creates/writes per lane, while up to
+		// eight handles can be finishing sync/close in bundle order.
+		return smallWindow{writers: make(chan struct{}, 2), results: pendingFiles}
+	case "windows":
+		// Reuse any of eight closed slots even if an earlier file is
+		// blocked in FlushFileBuffers. Never open a ninth file per lane.
+		return smallWindow{handles: make(chan struct{}, pendingFiles), results: 2 * pendingFiles}
+	default:
+		return smallWindow{results: pendingFiles}
+	}
+}
+
+func (w smallWindow) acquire(stop <-chan struct{}) bool {
+	select {
+	case <-stop:
+		return false
+	default:
+	}
+	slots := w.writers
+	if slots == nil {
+		slots = w.handles
+	}
+	if slots == nil {
+		return true
+	}
+	select {
+	case slots <- struct{}{}:
+		return true
+	case <-stop:
+		return false
+	}
+}
+
+func (w smallWindow) written() {
+	if w.writers != nil {
+		<-w.writers
+	}
+}
+
+func (w smallWindow) closed() {
+	if w.handles != nil {
+		<-w.handles
+	}
+}
+
+// At most eight outstanding payloads fit the streaming two-block budget.
+// Recycle plaintext as soon as Write returns, before a potentially slow sync.
 const smallFileBytes = 2 * blockBytes / pendingFiles
 
 type smallFileBlock [smallFileBytes]byte
@@ -166,8 +196,14 @@ func releaseSmall(b *smallFileBlock) {
 	smallBlocks.Put(b)
 }
 
-func (op *operation) saveSmall(item bundleFile, b *smallFileBlock, timing *fileTiming) (err error) {
-	defer releaseSmall(b)
+func (op *operation) saveSmall(item bundleFile, b *smallFileBlock, timing *fileTiming, window smallWindow) (err error) {
+	defer window.closed()
+	defer func() {
+		if b != nil {
+			releaseSmall(b)
+			window.written()
+		}
+	}()
 	select {
 	case <-op.stop:
 		return invalid
@@ -199,6 +235,11 @@ func (op *operation) saveSmall(item bundleFile, b *smallFileBlock, timing *fileT
 	}
 	if timing != nil {
 		timing.write = time.Since(started)
+	}
+	releaseSmall(b)
+	b = nil
+	window.written()
+	if timing != nil {
 		started = time.Now()
 	}
 	err = f.Sync()
@@ -251,26 +292,34 @@ func (op *operation) receiveBundle(s spec, conn net.Conn) error {
 	// Independent files can open, write and sync concurrently. Only the
 	// ordered collector advances durable progress, even on failure or cancel.
 	if fitsSmallWindow(s.Files) {
-		limit = smallWriteLimit(runtime.GOOS)
+		window := newSmallWindow(runtime.GOOS)
+		limit = window.results
 		trace = newBundleTiming(len(s.Files))
 		for i, item := range s.Files {
 			if err := collect(false); err != nil {
 				return err
 			}
-			select {
-			case <-op.stop:
+			started := time.Time{}
+			if trace != nil {
+				started = time.Now()
+			}
+			if !window.acquire(op.stop) {
 				return invalid
-			default:
+			}
+			if trace != nil {
+				trace.wait += time.Since(started)
 			}
 			b := smallBlocks.Get().(*smallFileBlock)
 			conn.SetReadDeadline(time.Now().Add(20 * time.Second))
 			if _, err := io.ReadFull(conn, b[:item.Size]); err != nil {
 				releaseSmall(b)
+				window.written()
+				window.closed()
 				return err
 			}
 			p := syncResult{item.Size, make(chan error, 1)}
 			pending = append(pending, p)
-			go func() { p.done <- op.saveSmall(item, b, trace.file(i)) }()
+			go func() { p.done <- op.saveSmall(item, b, trace.file(i), window) }()
 		}
 		if err := collect(true); err != nil {
 			return err
