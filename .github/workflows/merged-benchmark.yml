@@ -1,0 +1,64 @@
+name: Merged transfer benchmark
+on:
+  push:
+    branches: [main]
+    paths: [docs/benchmarks/merged-protocol.md]
+permissions:
+  contents: read
+jobs:
+  inclusion:
+    runs-on: ubuntu-24.04
+    outputs:
+      first: ${{ steps.check.outputs.first }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: check
+        name: Only the push introducing this benchmark protocol
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: |
+          set -euo pipefail
+          git cat-file -e "$BEFORE^{commit}"
+          marker=docs/benchmarks/merged-protocol.md
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          if [[ -f "$marker" ]] && ! git cat-file -e "$BEFORE:$marker" 2>/dev/null; then
+            echo first=true >> "$GITHUB_OUTPUT"
+          fi
+  transfers:
+    needs: inclusion
+    if: needs.inclusion.outputs.first == 'true'
+    uses: ./.github/workflows/speed.yml
+  platforms:
+    needs: inclusion
+    if: needs.inclusion.outputs.first == 'true'
+    uses: ./.github/workflows/platform-metrics.yml
+  television:
+    needs: inclusion
+    if: needs.inclusion.outputs.first == 'true'
+    uses: ./.github/workflows/tv-lab.yml
+  evidence:
+    needs: [transfers, platforms, television]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          path: build/incoming
+      - name: Audit all trials and generate review drafts
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          python3 -B tool/lab/test_merged_report.py
+          python3 tool/lab/merged_report.py build/incoming build/review "$GITHUB_SHA" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT"
+          echo 'Coverage and integrity checks passed. Review the benchmark-review archive and all attempts before sharing.' >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: benchmark-review-${{ github.sha }}-${{ github.run_attempt }}
+          path: build/review
+          if-no-files-found: error
+          retention-days: 30

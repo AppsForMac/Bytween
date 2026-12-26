@@ -306,6 +306,14 @@ if os.getenv('SPEED_TEST'):
         check(server.ready.wait(12),server.tail)
     relay=sp.Popen(endpoint('rx', CROC,'relay'),stdout=sp.DEVNULL,stderr=sp.DEVNULL)
     time.sleep(1)
+    if os.getenv('INCLUDE_LOCALSEND') == 'true':
+        # All five tools see the same payloads and traffic shaping on this host.
+        # The rotation moves three places each round, visiting every position.
+        TOOLS += ('LocalSend',)
+        Path('LocalSend').mkdir()
+        receivers['LocalSend'] = Receiver(LS, '--alias', 'Target', '--destination', str(WORK / 'LocalSend'))
+        time.sleep(1)
+        check(receivers['LocalSend'].proc.poll() is None, 'LocalSend startup failed')
     for count,size in [(1,128*MIB),(1,512*MIB),(128,65536),(4,64*MIB),(1,1024*MIB)]:
         compare('uncapped',count,size)
     shape('delay','10ms','rate','100mbit','loss','0.1%')

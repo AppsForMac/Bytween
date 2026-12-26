@@ -1,5 +1,6 @@
 name: TV transfer lab
 on:
+  workflow_call:
   workflow_dispatch:
   push:
     branches: [perf/stream-v1]
@@ -47,7 +48,7 @@ jobs:
           if [[ ! -s "$ANDROID_AVD_HOME/lab.ini" ]]; then
             ini=$(find "$HOME" -name lab.ini -print -quit)
             test -s "$ini"
-            export ANDROID_AVD_HOME="$(dirname "$ini")"
+            ANDROID_AVD_HOME="$(dirname "$ini")"
           fi
           echo "ANDROID_AVD_HOME=$ANDROID_AVD_HOME" >> "$GITHUB_ENV"
           cat "$ANDROID_AVD_HOME/lab.ini"
@@ -64,7 +65,7 @@ jobs:
             build/app/outputs/flutter-apk/app-profile.apk
             build/lab/lib/libbytween_lanes.so
             build/lab/send
-          key: tv-aot-v1-${{ hashFiles('lib/**','native/lanes/**','tool/tv_lab/*.dart','tool/tv_lab/build.sh','tool/build-lanes.sh','android/**','pubspec*') }}
+          key: tv-aot-v1-${{ github.ref == 'refs/heads/main' && format('{0}-', github.sha) || '' }}${{ hashFiles('lib/**','native/lanes/**','tool/tv_lab/*.dart','tool/tv_lab/build.sh','tool/build-lanes.sh','android/**','pubspec*') }}
       - name: Compile the sender and a disposable AOT TV test APK
         if: steps.binaries.outputs.cache-hit != 'true'
         run: bash tool/tv_lab/build.sh

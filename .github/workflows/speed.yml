@@ -1,5 +1,6 @@
 name: Encrypted transfer comparison
 on:
+  workflow_call:
   push:
     branches: [perf/stream-v1]
 permissions:
@@ -11,6 +12,7 @@ jobs:
     env:
       LANE_TEST: 1
       SPEED_TEST: 1
+      INCLUDE_LOCALSEND: ${{ github.ref == 'refs/heads/main' }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -52,7 +54,16 @@ jobs:
           curl -fsSL --retry 3 -o croc.tar.gz https://github.com/schollz/croc/releases/download/v11.7.2/croc_v11.7.2_Linux-64bit.tar.gz
           echo "dbd52fdb8095a6a3219fa68775209bf7c98a8531c6b463aadff553f7319e19a7  croc.tar.gz" | sha256sum -c -
           tar -xzf croc.tar.gz croc
-      - name: Rotate four senders and verify every output
+      - name: Verify LocalSend CLI for the merged comparison
+        if: github.ref == 'refs/heads/main'
+        working-directory: build/lab
+        run: |
+          curl -fsSL --retry 3 -o cli.tar.gz https://github.com/localsend/localsend/releases/download/v1.19.1/LocalSend-CLI-1.19.1-linux-x86-64.tar.gz
+          echo "25c1c91cfb2f13cbe316441f087887174dad9891975d4005306af12461d590b2  cli.tar.gz" | sha256sum -c -
+          tar -xzf cli.tar.gz
+          find . -name localsend-cli -type f -exec install -m 755 {} ls-cli \;
+          ./ls-cli --version
+      - name: Rotate senders and verify every output
         run: |
           set -o pipefail
           bash tool/lab/run.sh | tee build/results.log

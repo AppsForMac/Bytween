@@ -1,5 +1,6 @@
 name: Additional platform measurements
 on:
+  workflow_call:
   push:
     branches: [perf/stream-v1]
 permissions:
