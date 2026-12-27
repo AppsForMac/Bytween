@@ -123,14 +123,31 @@ const pendingFiles = 8
 // Every file still has its own Sync and Close before durable progress.
 type flushSlots chan struct{}
 
-// Bound metadata work across simultaneous bundles on macOS. A worker
-// releases this slot before writing and never holds it during sync.
-var smallOpens = func() chan struct{} {
-	if runtime.GOOS == "darwin" {
-		return make(chan struct{}, 2)
+// These limits are shared across connections. Keep the per-connection
+// buffers, handles and ordered result windows independent of disk capacity.
+type bundleGates struct {
+	opens            chan struct{}
+	flushes, streams flushSlots
+}
+
+func newBundleGates(platform string) bundleGates {
+	switch platform {
+	case "darwin":
+		// Allow an open per active lane in a four-lane transfer. Release
+		// before writing, with at most two writers on any one lane.
+		return bundleGates{opens: make(chan struct{}, 4)}
+	case "windows":
+		// Two windows of small files can sync concurrently. Larger
+		// streaming bundles still share at most one window between them.
+		return bundleGates{
+			flushes: make(flushSlots, 2*pendingFiles),
+			streams: make(flushSlots, pendingFiles),
+		}
 	}
-	return nil
-}()
+	return bundleGates{}
+}
+
+var bundleDisk = newBundleGates(runtime.GOOS)
 
 func openSmall(stop <-chan struct{}, item bundleFile, gate chan struct{}, timing *fileTiming) (*os.File, error) {
 	if gate != nil {
@@ -153,12 +170,13 @@ func openSmall(stop <-chan struct{}, item bundleFile, gate chan struct{}, timing
 	return openBundleOutput(item.Path)
 }
 
-var diskFlushes = func() flushSlots {
-	if runtime.GOOS == "windows" {
-		return make(flushSlots, pendingFiles)
-	}
-	return nil
-}()
+// Acquire the narrower gate first so a waiting stream cannot reserve a
+// shared slot. Release both on cancellation or a failed sync.
+func (g bundleGates) flushStream(stop <-chan struct{}, syncFile func() error) error {
+	return g.streams.flush(stop, func() error {
+		return g.flushes.flush(stop, syncFile)
+	})
+}
 
 func (slots flushSlots) flush(stop <-chan struct{}, syncFile func() error) error {
 	if slots == nil {
@@ -270,7 +288,7 @@ func (op *operation) saveSmall(item bundleFile, b *smallFileBlock, timing *fileT
 	default:
 	}
 	started := timing.start()
-	f, err := openSmall(op.stop, item, smallOpens, timing)
+	f, err := openSmall(op.stop, item, bundleDisk.opens, timing)
 	if err != nil {
 		return err
 	}
@@ -302,9 +320,9 @@ func (op *operation) saveSmall(item bundleFile, b *smallFileBlock, timing *fileT
 	if timing != nil {
 		started = time.Now()
 	}
-	err = diskFlushes.flush(op.stop, func() error {
+	err = bundleDisk.flushes.flush(op.stop, func() error {
 		if timing != nil {
-			if diskFlushes != nil {
+			if bundleDisk.flushes != nil {
 				timing.queued = time.Since(started)
 			}
 			if directOutput {
@@ -433,7 +451,7 @@ func (op *operation) receiveBundle(s spec, conn net.Conn) error {
 				p := syncResult{item.Size, make(chan error, 1)}
 				pending = append(pending, p)
 				go func(file *os.File) {
-					err := diskFlushes.flush(op.stop, file.Sync)
+					err := bundleDisk.flushStream(op.stop, file.Sync)
 					if e := file.Close(); err == nil {
 						err = e
 					}
