@@ -3,35 +3,15 @@ package main
 import (
 	"bufio"
 	"bytes"
+	"io"
 	"net"
 	"os"
 	"path/filepath"
-	"syscall"
 	"testing"
 	"time"
 )
 
-func TestPayloadAlignment(t *testing.T) {
-	for _, c := range []struct {
-		off, size int64
-		ok        bool
-	}{
-		{0, 0, false}, {-4096, 4096, false}, {0, 4095, false}, {1, 4096, false},
-		{4096, 4097, false}, {4096, 8192, true}, {0, blockBytes, true},
-	} {
-		if wholePages(c.off, c.size) != c.ok {
-			t.Fatal(c)
-		}
-	}
-	for _, e := range []error{nil, os.ErrClosed, syscall.Errno(5), syscall.Errno(112)} {
-		if unsupportedDirect(e) {
-			t.Fatal("unsafe retry", e)
-		}
-	}
-	if !unsupportedDirect(&os.PathError{Err: syscall.Errno(87)}) {
-		t.Fatal("missing aligned IO fallback")
-	}
-}
+const pageBytes = 4096
 
 func TestPayloadRangesPreserveNeighbours(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "ranges")
@@ -40,19 +20,19 @@ func TestPayloadRangesPreserveNeighbours(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, c := range []struct{ off, n int }{{pageBytes, blockBytes}, {13, 471}, {pageBytes * 2, 4096}} {
-		f, err := openPayload(path, os.O_WRONLY, false, int64(c.off), int64(c.n))
+		f, err := openTransfer(path, os.O_WRONLY)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if !wholePages(int64(c.off), int64(c.n)) && f.direct {
-			t.Fatal("unaligned direct handle")
+		if directOutput {
+			t.Fatal("expected a buffered handle")
 		}
-		b := payloadBuffer(c.n)
+		b := make([]byte, c.n)
 		for i := range b {
 			b[i] = byte(i + 17)
 		}
 		copy(want[c.off:], b)
-		n, err := f.put(b, int64(c.off))
+		n, err := f.WriteAt(b, int64(c.off))
 		if err != nil || n != len(b) {
 			t.Fatal(n, err)
 		}
@@ -76,7 +56,7 @@ func TestPayloadRejectsHardlink(t *testing.T) {
 	if err := os.Link(path, path+".alias"); err != nil {
 		t.Skip(err)
 	}
-	if f, err := openPayload(path+".alias", os.O_WRONLY|os.O_CREATE, true, 0, pageBytes); err == nil {
+	if f, err := openBundleOutput(path + ".alias"); err == nil {
 		f.Close()
 		t.Fatal("opened aliased payload")
 	}
@@ -92,17 +72,17 @@ func TestOpenSlotsReleaseAndCancel(t *testing.T) {
 	close(stop)
 	path := filepath.Join(t.TempDir(), "out")
 	item := bundleFile{Path: path, Size: 14}
-	if _, err := openSmall(stop, item, gate); err != invalid {
+	if _, err := openSmall(stop, item, gate, nil); err != invalid {
 		t.Fatal("ignored cancellation")
 	}
 	if _, err := os.Stat(path); !os.IsNotExist(err) {
 		t.Fatal("created file despite cancellation")
 	}
 	<-gate
-	if _, err := openSmall(nil, bundleFile{Path: path + "/missing"}, gate); err == nil || len(gate) != 0 {
+	if _, err := openSmall(nil, bundleFile{Path: path + "/missing"}, gate, nil); err == nil || len(gate) != 0 {
 		t.Fatal("must release on failure")
 	}
-	f, err := openSmall(nil, item, gate)
+	f, err := openSmall(nil, item, gate, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -130,5 +110,130 @@ func TestRecordReaderDoesNotWaitForFullBuffer(t *testing.T) {
 	b.Close()
 	if n, err := c.Read(data); n != 0 || err == nil {
 		t.Fatal("missed closed peer")
+	}
+}
+
+func TestCoalescedRangeAndFallback(t *testing.T) {
+	for _, tc := range []struct {
+		size, stride int
+		busy         bool
+	}{
+		{2*writeBytes + 37, writeBytes, false},
+		{2 * writeBytes, writeBytes, false},
+		{2*writeBytes - 1, blockBytes, false},
+		{2*writeBytes + 37, blockBytes, true},
+	} {
+		pool := newWritePool(1)
+		if tc.busy {
+			<-pool // A different lane already owns the only pair.
+		}
+		data := make([]byte, tc.size)
+		for i := range data {
+			data[i] = byte(i/blockBytes + 1)
+		}
+		src := bytes.NewReader(data)
+		var got bytes.Buffer
+		op := &operation{}
+		calls := 0
+		err := op.receiveFileRange(pool, int64(len(data)), func(b []byte) error {
+			if len(b) > blockBytes {
+				return invalid
+			}
+			_, err := io.ReadFull(src, b)
+			return err
+		}, func(b []byte) error {
+			if len(b) != min(tc.stride, tc.size-got.Len()) {
+				return invalid
+			}
+			calls++
+			_, err := got.Write(b)
+			return err
+		}, nil)
+		if err != nil || calls != (tc.size+tc.stride-1)/tc.stride || op.bytes.Load() != int64(tc.size) || !bytes.Equal(data, got.Bytes()) {
+			t.Fatal(tc, calls, err, op.bytes.Load())
+		}
+		if !tc.busy && tc.stride == writeBytes {
+			checkReleased(t, pool)
+		} else if !tc.busy && <-pool != nil {
+			t.Fatal("small range allocated a large buffer")
+		}
+	}
+}
+
+func TestCoalescedEncryptedResume(t *testing.T) {
+	// Exercise the Windows pipeline on every host using real TLS and file
+	// handles. This test owns the pool until both workers have returned.
+	saved := windowsWrites
+	windowsWrites = newWritePool(1)
+	defer func() { windowsWrites = saved }()
+	s, d := pair(t)
+	s.Length = 2*writeBytes + 47
+	d.Length = s.Length
+	data := make([]byte, s.Offset+s.Length+19)
+	for i := range data {
+		data[i] = byte(i%251 + 1)
+	}
+	want := bytes.Repeat([]byte{0x5a}, len(data))
+	if err := os.WriteFile(s.Path, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(d.Path, want, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if a, b := runPair(t, s, d); a != nil || b != nil {
+		t.Fatal(a, b)
+	}
+	checkReleased(t, windowsWrites)
+	copy(want[s.Offset:s.Offset+s.Length], data[s.Offset:])
+	got, err := os.ReadFile(d.Path)
+	if err != nil || !bytes.Equal(want, got) {
+		t.Fatal("range or neighbouring bytes damaged", err)
+	}
+}
+
+func checkReleased(t *testing.T, pool writePool) {
+	t.Helper()
+	if len(pool) != 1 {
+		t.Fatal("lost buffer pair")
+	}
+	p := <-pool
+	if p == nil || *p != (writePair{}) {
+		t.Fatal("plaintext retained")
+	}
+	pool <- p
+}
+
+func TestCoalescedFailureAndCancellation(t *testing.T) {
+	pool := newWritePool(1)
+	for _, reason := range []string{"short", "disk", "stop"} {
+		op := &operation{stop: make(chan struct{})}
+		reads := 0
+		err := op.receiveFileRange(pool, 3*writeBytes, func(b []byte) error {
+			reads++
+			b[0] = 1
+			if reads == 2 && reason == "stop" {
+				close(op.stop)
+			}
+			if reads == 6 && reason == "short" {
+				return io.ErrUnexpectedEOF
+			}
+			return nil
+		}, func([]byte) error {
+			if reason == "disk" {
+				return io.ErrShortWrite
+			}
+			return nil
+		}, nil)
+		want, progress := invalid, int64(0)
+		if reason == "short" {
+			want, progress = io.ErrUnexpectedEOF, writeBytes
+		}
+		if reason == "disk" {
+			want = io.ErrShortWrite
+		}
+		if err != want || op.bytes.Load() != progress {
+			t.Fatal(reason, err, op.bytes.Load())
+		}
+		checkReleased(t, pool)
 	}
 }

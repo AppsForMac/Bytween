@@ -9,8 +9,8 @@ import (
 // Optional local diagnostics. These totals include overlapping work. No
 // paths, peer identifiers or transfer secrets are recorded.
 type fileTiming struct {
-	open, write, sync, close, queued time.Duration
-	direct                           int
+	open, write, sync, close, queued, openWait time.Duration
+	direct                                     int
 }
 
 func (t *fileTiming) start() time.Time {
@@ -45,11 +45,12 @@ func (t *bundleTiming) report() {
 	var total fileTiming
 	for _, v := range t.files {
 		total.open += v.open
+		total.openWait += v.openWait
 		total.write += v.write
 		total.sync += v.sync
 		total.close += v.close
 		total.queued += v.queued
 		total.direct += v.direct
 	}
-	fmt.Printf("BUNDLE_US %d %d %d %d %d %d %d %d %d\n", len(t.files), time.Since(t.start).Microseconds(), t.wait.Microseconds(), total.open.Microseconds(), total.write.Microseconds(), total.sync.Microseconds(), total.close.Microseconds(), total.queued.Microseconds(), total.direct)
+	fmt.Printf("BUNDLE_US %d %d %d %d %d %d %d %d %d %d\n", len(t.files), time.Since(t.start).Microseconds(), t.wait.Microseconds(), total.open.Microseconds(), total.write.Microseconds(), total.sync.Microseconds(), total.close.Microseconds(), total.queued.Microseconds(), total.direct, total.openWait.Microseconds())
 }

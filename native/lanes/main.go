@@ -248,16 +248,16 @@ func (op *operation) transfer(s spec, ln *net.TCPListener, done <-chan struct{})
 	if receiving {
 		flag = os.O_WRONLY
 	}
-	var f outputFile
+	var f *os.File
 	if s.FD != 0 {
 		if receiving || s.Plain || s.FD < 3 || s.Path != "" {
 			return invalid
 		}
 		// Duplicate only the sender's local document lease. ReadAt shares
 		// neither a seek cursor nor ownership with another worker.
-		f.File, err = (bundleFile{FD: s.FD}).source()
+		f, err = (bundleFile{FD: s.FD}).source()
 	} else {
-		f, err = openPayload(s.Path, flag, false, s.Offset, s.Length)
+		f, err = openTransfer(s.Path, flag)
 	}
 	if err != nil {
 		return err
@@ -271,14 +271,15 @@ func (op *operation) transfer(s spec, ln *net.TCPListener, done <-chan struct{})
 	if err != nil || !info.Mode().IsRegular() {
 		return invalid
 	}
+	var writes int64
 	if receiving {
 		var pos, submitted int64
-		err = op.receiveRange(s.Length, func(block []byte) error {
+		err = op.receiveFileRange(windowsWrites, s.Length, func(block []byte) error {
 			raw.SetDeadline(time.Now().Add(20 * time.Second))
 			_, e := io.ReadFull(conn, block)
 			return e
 		}, func(block []byte) error {
-			if n, e := f.put(block, s.Offset+pos); e != nil {
+			if n, e := f.WriteAt(block, s.Offset+pos); e != nil {
 				return e
 			} else if n != len(block) {
 				return io.ErrShortWrite
@@ -286,9 +287,10 @@ func (op *operation) transfer(s spec, ln *net.TCPListener, done <-chan struct{})
 			if mac != nil {
 				mac.Write(block)
 			}
+			writes++
 			pos += int64(len(block))
 			if !s.Plain && s.Length >= 2<<20 && (pos-submitted >= 2<<20 || pos == s.Length) {
-				submitPages(f.File, s.Offset+submitted, pos-submitted)
+				submitPages(f, s.Offset+submitted, pos-submitted)
 				submitted = pos
 			}
 			return nil
@@ -313,7 +315,7 @@ func (op *operation) transfer(s spec, ln *net.TCPListener, done <-chan struct{})
 		}
 	}
 	if receiving && os.Getenv("BYTWEEN_BUNDLE_TIMING") == "1" {
-		fmt.Printf("OUTPUT_IO %d %t\n", s.Length, f.direct)
+		fmt.Printf("OUTPUT_IO %d %t %d\n", s.Length, directOutput, writes)
 	}
 	// File and journal flush follow in Dart. Only its HTTPS response is an ack.
 	return nil

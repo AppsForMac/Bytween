@@ -56,9 +56,4 @@ func (item bundleFile) source() (*os.File, error) {
 	return os.NewFile(uintptr(fd), "document"), nil
 }
 
-func openPayload(path string, flags int, clear bool, offset, length int64) (outputFile, error) {
-	f, err := openChecked(path, flags, clear)
-	return outputFile{File: f}, err
-}
-
-func payloadBuffer(length int) []byte { return make([]byte, length) }
+const directOutput = false

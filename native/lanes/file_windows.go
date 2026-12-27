@@ -5,8 +5,13 @@ import (
 	"path/filepath"
 	"strings"
 	"syscall"
-	"unsafe"
 )
+
+// Let the system combine adjacent writes. The checkpoint owner still
+// flushes the file before acknowledging it. Keep diagnostics tied to the
+// actual flags passed to CreateFile.
+const transferAttrs = syscall.FILE_ATTRIBUTE_NORMAL | syscall.FILE_FLAG_OPEN_REPARSE_POINT
+const directOutput = transferAttrs&0x20000000 != 0 // FILE_FLAG_NO_BUFFERING
 
 // Android document leases are not Windows file handles.
 const documentLeases = false
@@ -28,10 +33,6 @@ func openTransfer(path string, flags int) (*os.File, error) {
 // Use the same open handle and metadata for validation and length.
 // Never truncate until the regular-file and single-link checks pass.
 func openChecked(path string, flags int, clearExisting bool) (*os.File, error) {
-	return openWithAttrs(path, flags, clearExisting, 0)
-}
-
-func openWithAttrs(path string, flags int, clearExisting bool, extra uint32) (*os.File, error) {
 	if flags&os.O_TRUNC != 0 || (clearExisting && flags&os.O_WRONLY == 0) {
 		return nil, invalid
 	}
@@ -53,7 +54,7 @@ func openWithAttrs(path string, flags int, clearExisting bool, extra uint32) (*o
 	if flags&os.O_CREATE != 0 {
 		mode = syscall.OPEN_ALWAYS
 	}
-	h, err := syscall.CreateFile(name, access, syscall.FILE_SHARE_READ|syscall.FILE_SHARE_WRITE, nil, mode, syscall.FILE_ATTRIBUTE_NORMAL|syscall.FILE_FLAG_OPEN_REPARSE_POINT|extra, 0)
+	h, err := syscall.CreateFile(name, access, syscall.FILE_SHARE_READ|syscall.FILE_SHARE_WRITE, nil, mode, transferAttrs, 0)
 	if err != nil {
 		return nil, err
 	}
@@ -72,25 +73,4 @@ func openWithAttrs(path string, flags int, clearExisting bool, extra uint32) (*o
 		}
 	}
 	return f, nil
-}
-
-// Use unbuffered IO only for complete aligned payloads. No metadata or
-// checkpoint file uses this path. Both handles get identical link checks.
-func openPayload(path string, flags int, clear bool, offset, length int64) (outputFile, error) {
-	const noBuffering = 0x20000000 // FILE_FLAG_NO_BUFFERING
-	if flags&os.O_WRONLY != 0 && wholePages(offset, length) {
-		f, err := openWithAttrs(path, flags, clear, noBuffering)
-		if err == nil || !unsupportedDirect(err) {
-			return outputFile{File: f, direct: err == nil}, err
-		}
-	}
-	f, err := openChecked(path, flags, clear)
-	return outputFile{File: f}, err
-}
-
-// Slice within the allocation so the Go runtime retains its backing storage.
-func payloadBuffer(length int) []byte {
-	b := make([]byte, length+pageBytes-1)
-	skip := int(-uintptr(unsafe.Pointer(&b[0])) & (pageBytes - 1))
-	return b[skip : skip+length : skip+length]
 }

@@ -132,21 +132,25 @@ var smallOpens = func() chan struct{} {
 	return nil
 }()
 
-func openSmall(stop <-chan struct{}, item bundleFile, gate chan struct{}) (outputFile, error) {
+func openSmall(stop <-chan struct{}, item bundleFile, gate chan struct{}, timing *fileTiming) (*os.File, error) {
 	if gate != nil {
+		started := timing.start()
 		select {
 		case <-stop:
-			return outputFile{}, invalid
+			return nil, invalid
 		case gate <- struct{}{}:
 			defer func() { <-gate }()
+			if timing != nil {
+				timing.openWait = time.Since(started)
+			}
 		}
 		select {
 		case <-stop:
-			return outputFile{}, invalid
+			return nil, invalid
 		default:
 		}
 	}
-	return openPayload(item.Path, os.O_WRONLY|os.O_CREATE, true, 0, item.Size)
+	return openBundleOutput(item.Path)
 }
 
 var diskFlushes = func() flushSlots {
@@ -245,7 +249,7 @@ func fitsSmallWindow(files []bundleFile) bool {
 	return len(files) > 0
 }
 
-var smallBlocks = sync.Pool{New: func() any { return (*smallFileBlock)(payloadBuffer(smallFileBytes)) }}
+var smallBlocks = sync.Pool{New: func() any { return new(smallFileBlock) }}
 
 func releaseSmall(b *smallFileBlock) {
 	clear(b[:])
@@ -266,7 +270,7 @@ func (op *operation) saveSmall(item bundleFile, b *smallFileBlock, timing *fileT
 	default:
 	}
 	started := timing.start()
-	f, err := openSmall(op.stop, item, smallOpens)
+	f, err := openSmall(op.stop, item, smallOpens, timing)
 	if err != nil {
 		return err
 	}
@@ -282,7 +286,7 @@ func (op *operation) saveSmall(item bundleFile, b *smallFileBlock, timing *fileT
 		timing.open = time.Since(started)
 		started = time.Now()
 	}
-	n, err := f.put(b[:item.Size], 0)
+	n, err := f.WriteAt(b[:item.Size], 0)
 	if err != nil {
 		return err
 	}
@@ -303,7 +307,7 @@ func (op *operation) saveSmall(item bundleFile, b *smallFileBlock, timing *fileT
 			if diskFlushes != nil {
 				timing.queued = time.Since(started)
 			}
-			if f.direct {
+			if directOutput {
 				timing.direct = 1
 			}
 		}

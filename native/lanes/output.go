@@ -1,56 +1,65 @@
 package main
 
-import (
-	"errors"
-	"os"
-	"syscall"
-)
+import "runtime"
 
-const pageBytes = 4096
+// Coalesce four network blocks into one positional write on Windows.
+// A file lane can borrow a pair without waiting. Saturation falls back
+// to the regular pipeline, so a slow disk cannot stall unrelated lanes.
+// Allocate lazily, with a hard limit of eight MiB across the library.
+const writeBytes = 4 * blockBytes
 
-// Workers receive whole pages only on the direct path. Never pad a tail or
-// round a write into a neighbouring range. All paths keep the sync barrier.
-func wholePages(offset, length int64) bool {
-	return offset >= 0 && length >= pageBytes && (offset|length)%pageBytes == 0
+type writePair [2][writeBytes]byte
+type writePool chan *writePair
+
+func newWritePool(n int) writePool {
+	p := make(writePool, n)
+	for range n {
+		p <- nil
+	}
+	return p
 }
 
-type outputFile struct {
-	*os.File
-	direct bool
-}
+var windowsWrites = func() writePool {
+	if runtime.GOOS == "windows" {
+		return newWritePool(4)
+	}
+	return nil
+}()
 
-// Some volumes accept a direct handle but reject the first aligned write.
-// Retry only an unsupported zero-byte operation, on the very same file.
-// Disk, permission and partial-write failures must reach the owner.
-func (f *outputFile) put(block []byte, offset int64) (int, error) {
-	n, err := f.WriteAt(block, offset)
-	if !f.direct || n != 0 || !unsupportedDirect(err) {
-		return n, err
+func (op *operation) receiveFileRange(pool writePool, length int64, read func([]byte) error, write func([]byte) error, interrupt func()) error {
+	if pool == nil || length < 2*writeBytes {
+		return op.receiveRange(length, read, write, interrupt)
 	}
-	old, statErr := f.Stat()
-	if statErr != nil {
-		return 0, statErr
+	var pair *writePair
+	select {
+	case pair = <-pool:
+		if pair == nil {
+			pair = new(writePair)
+		}
+	default:
+		return op.receiveRange(length, read, write, interrupt)
 	}
-	replacement, openErr := openTransfer(f.Name(), os.O_WRONLY)
-	if openErr != nil {
-		return 0, openErr
+	defer func() {
+		clear(pair[0][:])
+		clear(pair[1][:])
+		pool <- pair
+	}()
+	// Keep the original per-block deadline and cancellation cadence.
+	// Never extend a partial final write into the next worker's range.
+	fill := func(b []byte, _ int64) error {
+		for len(b) > 0 {
+			select {
+			case <-op.stop:
+				return invalid
+			default:
+			}
+			n := min(len(b), blockBytes)
+			if err := read(b[:n]); err != nil {
+				return err
+			}
+			b = b[n:]
+		}
+		return nil
 	}
-	current, statErr := replacement.Stat()
-	if statErr != nil || !os.SameFile(old, current) {
-		replacement.Close()
-		return 0, invalid
-	}
-	if closeErr := f.Close(); closeErr != nil {
-		replacement.Close()
-		return 0, closeErr
-	}
-	f.File = replacement
-	f.direct = false
-	return f.WriteAt(block, offset)
-}
-
-// Windows ERROR_INVALID_FUNCTION, ERROR_NOT_SUPPORTED and ERROR_INVALID_PARAMETER.
-// Only interpreted for a Windows direct handle.
-func unsupportedDirect(err error) bool {
-	return errors.Is(err, syscall.Errno(87)) || errors.Is(err, syscall.Errno(50)) || errors.Is(err, syscall.Errno(1))
+	return op.pumpBuffers(pair[0][:], pair[1][:], length, fill, write, interrupt)
 }

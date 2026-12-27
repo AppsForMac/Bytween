@@ -207,7 +207,7 @@ def transfer(tool,src,expected,trial,size):
         # Read diagnostics after both clocks. The reader thread is shared
         # with the approval prompt, so no extra traffic goes over the wire.
         for key,channel,fields in [
-            ('bundle_us',server.bundle,'files elapsed wait open write sync close queued direct'),
+            ('bundle_us',server.bundle,'files elapsed wait open write sync close queued direct open_wait'),
             ('checkpoint_us',server.checkpoint,'files batches journal tail'),
         ]:
             if key=='bundle_us' and size>65536:
@@ -238,9 +238,10 @@ def transfer(tool,src,expected,trial,size):
     if tool=='Bytween' and len(files)==1:
         outputs=diagnostics['output_io']=[]
         for _ in range(diagnostics['native_ranges']):
-            _,amount,direct=server.outputs.get(timeout=2).split()
+            _,amount,direct,writes=server.outputs.get(timeout=2).split()
             assert direct in ('true','false') and int(amount)>0
-            outputs.append(dict(bytes=int(amount),direct=direct=='true'))
+            assert 0<int(writes)<=int(amount)
+            outputs.append(dict(bytes=int(amount),direct=direct=='true',writes=int(writes)))
         assert sum(o['bytes'] for o in outputs)==size and server.outputs.empty()
         diagnostics['range_us']=range_timings(server.ranges,diagnostics['native_ranges'],size)
     shutil.rmtree(target)

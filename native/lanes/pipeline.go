@@ -11,7 +11,7 @@ const blockBytes = 256 << 10
 
 type payloadBlock [blockBytes]byte
 
-var blocks = sync.Pool{New: func() any { return (*payloadBlock)(payloadBuffer(blockBytes)) }}
+var blocks = sync.Pool{New: func() any { return new(payloadBlock) }}
 
 func releaseBlock(b *payloadBlock) {
 	clear(b[:])
@@ -35,19 +35,23 @@ func (op *operation) receiveRange(length int64, read func([]byte) error, write f
 	return op.pumpRange(length, func(buf []byte, _ int64) error { return read(buf) }, write, interrupt)
 }
 
-// The unbuffered handoff is intentional. Once a writer accepts B it has
-// finished using A, so only then may the reader fill A again.
 func (op *operation) pumpRange(length int64, read func([]byte, int64) error, write func([]byte) error, interrupt func()) error {
 	a, b := blocks.Get().(*payloadBlock), blocks.Get().(*payloadBlock)
 	defer releaseBlock(a)
 	defer releaseBlock(b)
+	return op.pumpBuffers(a[:], b[:], length, read, write, interrupt)
+}
+
+// The unbuffered handoff is intentional. Once a writer accepts B it has
+// finished using A, so only then may the reader fill A again.
+func (op *operation) pumpBuffers(a, b []byte, length int64, read func([]byte, int64) error, write func([]byte) error, interrupt func()) error {
 	ready := make(chan []byte)
 	quit := make(chan struct{})
 	result := make(chan error, 1)
 	go func() {
 		defer close(ready)
 		for pos := int64(0); pos < length; {
-			buf := a[:min(int64(blockBytes), length-pos)]
+			buf := a[:min(int64(len(a)), length-pos)]
 			if err := read(buf, pos); err != nil {
 				result <- err
 				return
