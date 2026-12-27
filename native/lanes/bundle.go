@@ -118,6 +118,36 @@ func openBundleOutput(path string) (*os.File, error) {
 
 const pendingFiles = 8
 
+// Each bundle can have several files ready at once. Bound outstanding
+// Windows flushes across all lanes without serializing reads or writes.
+// Every file still has its own Sync and Close before durable progress.
+type flushSlots chan struct{}
+
+var diskFlushes = func() flushSlots {
+	if runtime.GOOS == "windows" {
+		return make(flushSlots, pendingFiles)
+	}
+	return nil
+}()
+
+func (slots flushSlots) flush(stop <-chan struct{}, syncFile func() error) error {
+	if slots == nil {
+		return syncFile()
+	}
+	select {
+	case slots <- struct{}{}:
+		defer func() { <-slots }()
+	case <-stop:
+		return invalid
+	}
+	select {
+	case <-stop:
+		return invalid
+	default:
+		return syncFile()
+	}
+}
+
 // An ordered result is just a size and a completion channel. Don't tie
 // buffer or file availability to the slowest earlier sync in the group.
 type smallWindow struct {
@@ -242,7 +272,7 @@ func (op *operation) saveSmall(item bundleFile, b *smallFileBlock, timing *fileT
 	if timing != nil {
 		started = time.Now()
 	}
-	err = f.Sync()
+	err = diskFlushes.flush(op.stop, f.Sync)
 	if timing != nil {
 		timing.sync = time.Since(started)
 		started = time.Now()
@@ -363,7 +393,7 @@ func (op *operation) receiveBundle(s spec, conn net.Conn) error {
 				p := syncResult{item.Size, make(chan error, 1)}
 				pending = append(pending, p)
 				go func(file *os.File) {
-					err := file.Sync()
+					err := diskFlushes.flush(op.stop, file.Sync)
 					if e := file.Close(); err == nil {
 						err = e
 					}

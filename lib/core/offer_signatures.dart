@@ -7,6 +7,14 @@ import 'package:ffi/ffi.dart';
 
 import 'native_transport.dart';
 
+typedef _Verifier = int Function(
+  Pointer<Uint8>,
+  int,
+  Pointer<Uint8>,
+  Pointer<Uint8>,
+  int,
+);
+
 // An older range library can still provide file workers without these symbols.
 final offerSignatures = OfferSignatures.load(nativeTransport);
 
@@ -17,23 +25,22 @@ class OfferSignatures {
             Int32 Function(Pointer<Utf8>, Pointer<Uint8>, Pointer<Uint8>),
             int Function(Pointer<Utf8>, Pointer<Uint8>, Pointer<Uint8>)
           >('BytweenSignOffer'),
-      _verify = lib
-          .lookupFunction<
-            Int32 Function(
-              Pointer<Uint8>,
-              Int32,
-              Pointer<Uint8>,
-              Pointer<Uint8>,
-              Int32,
-            ),
-            int Function(
-              Pointer<Uint8>,
-              int,
-              Pointer<Uint8>,
-              Pointer<Uint8>,
-              int,
-            )
-          >('BytweenVerifyOffer');
+      _verify = _lookup(lib, 'BytweenVerifyOffer'),
+      _verifyCertificate = lib.providesSymbol('BytweenVerifyCertificateOffer')
+          ? _lookup(lib, 'BytweenVerifyCertificateOffer')
+          : null;
+
+  static _Verifier _lookup(DynamicLibrary lib, String name) =>
+      lib.lookupFunction<
+        Int32 Function(
+          Pointer<Uint8>,
+          Int32,
+          Pointer<Uint8>,
+          Pointer<Uint8>,
+          Int32,
+        ),
+        int Function(Pointer<Uint8>, int, Pointer<Uint8>, Pointer<Uint8>, int)
+      >(name);
 
   static OfferSignatures? load(DynamicLibrary? lib) {
     if (lib == null) return null;
@@ -45,8 +52,8 @@ class OfferSignatures {
   }
 
   final int Function(Pointer<Utf8>, Pointer<Uint8>, Pointer<Uint8>) _sign;
-  final int Function(Pointer<Uint8>, int, Pointer<Uint8>, Pointer<Uint8>, int)
-  _verify;
+  final _Verifier _verify;
+  final _Verifier? _verifyCertificate;
 
   // DER encoding of a P-256 signature takes at most 72 bytes.
   static const _max = 72;
@@ -67,27 +74,39 @@ class OfferSignatures {
   });
 
   bool? verify(Uint8List der, Uint8List message, String encoded) =>
-      using((arena) {
-        final signature = base64.decode(encoded);
-        if (signature.isEmpty ||
-            signature.length > _max ||
-            der.isEmpty ||
-            der.length > 4096) {
-          return false;
-        }
-        Pointer<Uint8> copy(List<int> bytes) {
-          final buf = arena<Uint8>(bytes.length);
-          buf.asTypedList(bytes.length).setAll(0, bytes);
-          return buf;
-        }
+      _check(_verify, der, message, encoded);
 
-        final result = _verify(
-          copy(der),
-          der.length,
-          copy(crypto.sha256.convert(message).bytes),
-          copy(signature),
-          signature.length,
-        );
-        return result == -1 ? null : result == 1;
-      });
+  bool? verifyCertificate(Uint8List der, Uint8List message, String encoded) {
+    final verifier = _verifyCertificate;
+    return verifier == null ? null : _check(verifier, der, message, encoded);
+  }
+
+  bool? _check(
+    _Verifier verifier,
+    Uint8List der,
+    Uint8List message,
+    String encoded,
+  ) => using((arena) {
+    final signature = base64.decode(encoded);
+    if (signature.isEmpty ||
+        signature.length > _max ||
+        der.isEmpty ||
+        der.length > 4096) {
+      return false;
+    }
+    Pointer<Uint8> copy(List<int> bytes) {
+      final buf = arena<Uint8>(bytes.length);
+      buf.asTypedList(bytes.length).setAll(0, bytes);
+      return buf;
+    }
+
+    final result = verifier(
+      copy(der),
+      der.length,
+      copy(crypto.sha256.convert(message).bytes),
+      copy(signature),
+      signature.length,
+    );
+    return result == -1 ? null : result == 1;
+  });
 }

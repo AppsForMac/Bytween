@@ -29,13 +29,18 @@ class ChunkQueue {
   Future<void> drain(
     int concurrency,
     bool Function() stopped,
-    Future<void> Function(int start, int end) transfer,
-  ) async {
+    Future<void> Function(int start, int end) transfer, {
+    StorageWindow? storage,
+  }) async {
     Completer<void>? changed;
     var failed = false;
     var active = 0;
     Future<void> worker() async {
       while (!failed && !stopped()) {
+        if (storage != null && active >= storage.limit) {
+          await (changed ??= Completer<void>()).future;
+          continue;
+        }
         final range = claim();
         if (range == null) {
           if (_next >= job.entries[index].size) return;
@@ -58,5 +63,25 @@ class ChunkQueue {
     }
 
     await Future.wait([for (var i = 0; i < concurrency; i++) worker()]);
+  }
+}
+
+/// Reduces new work when storage falls behind. Already issued requests run
+/// to completion. A missing hint preserves the original negotiated limit.
+class StorageWindow {
+  StorageWindow(this.maximum) : limit = maximum, assert(maximum > 0);
+  final int maximum;
+  int limit;
+  int _fast = 0;
+
+  void observe(Object? busy) {
+    if (busy is! bool || maximum <= 2) return;
+    if (busy) {
+      _fast = 0;
+      limit = (limit ~/ 2).clamp(2, maximum);
+    } else if (limit < maximum && ++_fast >= limit) {
+      _fast = 0;
+      limit++;
+    }
   }
 }

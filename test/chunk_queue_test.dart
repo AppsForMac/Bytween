@@ -72,4 +72,51 @@ void main() {
     });
     expect(count, 2);
   });
+
+  test('storage feedback backs off and recovers within negotiated limits', () {
+    final pressure = StorageWindow(4);
+    for (final value in [null, 1, 'true']) {
+      pressure.observe(value);
+    }
+    expect(pressure.limit, 4);
+    pressure.observe(true);
+    pressure.observe(true);
+    expect(pressure.limit, 2);
+    pressure.observe(false);
+    expect(pressure.limit, 2);
+    pressure.observe(false);
+    expect(pressure.limit, 3);
+    for (var i = 0; i < 10; i++) {
+      pressure.observe(false);
+    }
+    expect(pressure.limit, 4);
+    final single = StorageWindow(1)..observe(true);
+    expect(single.limit, 1);
+  });
+
+  test(
+    'slow storage drains started ranges and throttles only new work',
+    () async {
+      final job = fresh();
+      final storage = StorageWindow(4);
+      var active = 0, peak = 0;
+      final seen = <int>{};
+      await ChunkQueue(job, 0)
+          .drain(4, () => false, (start, end) async {
+            expect(seen.add(start), isTrue);
+            active++;
+            if (start >= 4 * chunk) expect(active, lessThanOrEqualTo(2));
+            if (active > peak) peak = active;
+            await Future<void>.delayed(Duration.zero);
+            storage.observe(true);
+            job.recordChunk(0, end);
+            active--;
+          }, storage: storage)
+          .timeout(const Duration(seconds: 3));
+      expect(peak, 4);
+      expect(active, 0);
+      expect(seen.length, 37);
+      expect(job.offsets[0], job.total);
+    },
+  );
 }

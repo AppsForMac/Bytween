@@ -1,5 +1,13 @@
 # Release history
 
+## 1.2.0 (unreleased)
+
+- Share text directly and preview it before copying. Received text is saved as a text file. The clipboard is never shared automatically.
+- Accept incoming transfers on Android without opening a second app window. Send text from the Android share menu.
+- Add native encrypted file transfers on Windows and supported Macs. Keep the portable transfer path available when native support is unavailable.
+- Limit concurrent disk flushes on Windows and reduce buffering for iOS batches. Large encrypted transfers can adjust to a busy Windows receiver.
+- Keep sender verification, receiver approval and durable resume checkpoints in place during parallel transfers.
+
 ## 1.0.2
 
 - Use a compatibility renderer on NVIDIA Shield TV to address reported pixelation and distorted colours. Physical Shield confirmation is pending.

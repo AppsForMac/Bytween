@@ -33,7 +33,9 @@ Future<void> main() async {
       }
       await Future<void>.delayed(const Duration(milliseconds: 100));
     }
-    await measure(File('$path.jsonl'));
+    final group = int.parse(await gate.readAsString());
+    if (group != 0 && group != 1) throw StateError('Unexpected group');
+    await measure(File('$path.jsonl'), group);
     await File('$path.done').writeAsString('OK');
   } catch (error, stack) {
     await File('$path.error').writeAsString('$error\n$stack');
@@ -41,7 +43,7 @@ Future<void> main() async {
   }
 }
 
-Future<void> measure(File results) async {
+Future<void> measure(File results, int group) async {
   final root = await Directory.systemTemp.createTemp('isolated');
   final id = Identity.generate();
   final inbox = Journal(
@@ -75,6 +77,7 @@ Future<void> measure(File results) async {
     final sender = Sender(outbox, () => 'Lab', Identity.generate(), () {});
     final rng = Random(129);
     final block = Uint8List(1 << 20);
+    var workload = 0;
     for (final (count, size) in [
       (1, 8 << 20),
       (1, 64 << 20),
@@ -97,6 +100,8 @@ Future<void> measure(File results) async {
         inputs.add(f.path);
         checks[name] = await sha256.bind(f.openRead()).single;
       }
+      // Consume the same seeded inputs before selecting this boot's cases.
+      if (workload++ % 2 != group) continue;
       for (var trial = 0; trial <= 5; trial++) {
         approval = 0;
         final before = ProcessInfo.currentRss;
@@ -165,6 +170,7 @@ Future<void> measure(File results) async {
         }
         if (outstanding.isNotEmpty) throw StateError('Missing files');
         final row = {
+          'group': group,
           'files': count,
           'size': size,
           'trial': trial,

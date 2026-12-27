@@ -172,3 +172,14 @@ also release waiting files. Each file still gets its own flush. On native
 transfers, the receiver can read and decrypt the next block while the
 current one is written. A failed write interrupts and drains the reader
 before returning either buffer to the pool.
+
+### Storage feedback
+
+After a successful encrypted parallel worker upload for a single file, a Windows
+receiver can include an optional boolean `storageBusy` alongside the acknowledged
+offset for ranges of at least 32 MiB. It signals a file flush lasting at least
+80 ms and at least a third of the worker interval. It discloses no exact timings.
+The sender can reduce concurrency for new requests, with a floor of two when
+the negotiated maximum exceeds two. It gradually restores capacity on clear
+signals. Unknown and missing hints have no effect. The offset, file flush,
+journal acknowledgement and restart format are unchanged.

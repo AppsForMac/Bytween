@@ -28,6 +28,14 @@ func BytweenVerifyOffer(der *C.uchar, n C.int, digest, sig *C.uchar, m C.int) C.
 	return C.int(verifyOffer(C.GoBytes(unsafe.Pointer(der), n), C.GoBytes(unsafe.Pointer(digest), 32), C.GoBytes(unsafe.Pointer(sig), m)))
 }
 
+//export BytweenVerifyCertificateOffer
+func BytweenVerifyCertificateOffer(der *C.uchar, n C.int, digest, sig *C.uchar, m C.int) C.int {
+	if der == nil || digest == nil || sig == nil || n < 1 || n > 4096 || m < 1 || m > 72 {
+		return 0
+	}
+	return C.int(verifyCertificateOffer(C.GoBytes(unsafe.Pointer(der), n), C.GoBytes(unsafe.Pointer(digest), 32), C.GoBytes(unsafe.Pointer(sig), m)))
+}
+
 //export BytweenDocumentRanges
 func BytweenDocumentRanges() C.int { return 1 }
 

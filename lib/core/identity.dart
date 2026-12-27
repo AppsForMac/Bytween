@@ -104,7 +104,16 @@ class Identity {
     Map<String, dynamic> offer,
   ) {
     try {
-      if (certificatePin(certificate) != offer['pin']) return false;
+      final der = CryptoUtils.getBytesFromPEMString(certificate);
+      if (digest(der) != offer['pin']) return false;
+      // Parse the same pinned bytes once in the native library when available.
+      // A signature mismatch is final. Older libraries retain the Dart parser.
+      final verified = offerSignatures?.verifyCertificate(
+        der,
+        signed,
+        signature,
+      );
+      if (verified != null) return verified;
       final metadata = X509Utils.x509CertificateFromPem(certificate);
       final key = metadata.tbsCertificate!.subjectPublicKeyInfo;
       if (key.algorithm != '1.2.840.10045.2.1' ||

@@ -590,6 +590,7 @@ class Sender {
       onUpdate();
 
       final workerPlain = workers && !job.encrypted;
+      final storage = StorageWindow(concurrency);
       Future<void> sendRange(
         int index,
         File source,
@@ -751,6 +752,7 @@ class Sender {
             'Receiver returned an invalid acknowledgement',
           );
         }
+        if (parallel && job.encrypted) storage.observe(result['storageBusy']);
         if (shortHttps && parallel) onUploadAcknowledged?.call('short');
         if (parallel) {
           job.recordChunk(index, end);
@@ -781,7 +783,13 @@ class Sender {
           // Keep queued reads bounded even with four 16 MiB photo bundles.
           // Release each completed future instead of retaining its payload.
           final largest = indexes.map((i) => job.entries[i].size).reduce(max);
-          final readAhead = (4 * uploadBlockSize ~/ largest).clamp(1, 8);
+          // Keep the four simultaneous iOS uploads within a smaller
+          // read-ahead budget. Send a full large file as soon as it is read.
+          final blockSize = Platform.isIOS ? 256 * 1024 : uploadBlockSize;
+          final readAhead = (4 * blockSize ~/ largest).clamp(
+            1,
+            Platform.isIOS ? 4 : 8,
+          );
           final reads = <Future<Uint8List>>[];
           var nextRead = 0;
           final block = BytesBuilder(copy: false);
@@ -796,7 +804,7 @@ class Sender {
               final bytes = await reads.removeAt(0);
               block.add(bytes);
               blockFiles[indexes[i]] = bytes.length;
-              if (block.length >= uploadBlockSize || i == indexes.length - 1) {
+              if (block.length >= blockSize || i == indexes.length - 1) {
                 for (final MapEntry(:key, :value) in blockFiles.entries) {
                   queued.update(
                     key,
@@ -1151,6 +1159,7 @@ class Sender {
                 rethrow;
               }
             },
+            storage: storage,
           );
           if (!channels.stopping) await _validateSource(entry, source);
         } finally {

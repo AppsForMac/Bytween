@@ -1,4 +1,6 @@
 import 'dart:async';
+import 'dart:math';
+import 'dart:typed_data';
 
 /// A single producer owns the stream. Every completed save returns its own
 /// file and byte budget, even when an earlier file is still flushing.
@@ -66,4 +68,39 @@ List<int> readyFiles(List<int> order, int acknowledged, Set<int> flushed) {
     end++;
   }
   return order.sublist(acknowledged, end);
+}
+
+/// Copy fragments directly into their final bounded allocation. Holding views
+/// of many TLS records until the last fragment arrives can retain whole records
+/// and require a second file-sized allocation at the end.
+class BundleBuffer {
+  BundleBuffer(this.size);
+
+  final int size;
+  int length = 0;
+  Uint8List? _bytes;
+
+  int append(Uint8List block, int offset) {
+    final count = min(size - length, block.length - offset);
+    if (count <= 0) return 0;
+    if (count == size &&
+        offset == 0 &&
+        block.lengthInBytes == size &&
+        block.buffer.lengthInBytes == size) {
+      _bytes = block;
+    } else {
+      (_bytes ??= Uint8List(
+        size,
+      )).setRange(length, length + count, block, offset);
+    }
+    length += count;
+    return count;
+  }
+
+  Uint8List takeBytes() {
+    if (length != size || _bytes == null) throw StateError('Incomplete file');
+    final result = _bytes!;
+    _bytes = null;
+    return result;
+  }
 }

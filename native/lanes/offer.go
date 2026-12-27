@@ -32,6 +32,24 @@ func verifyOffer(der, digest, sig []byte) int {
 	if err != nil || !ok || pub.Curve != elliptic.P256() {
 		return -1
 	}
+	return verifySignature(pub, digest, sig)
+}
+
+// The caller checks the full certificate pin before passing these exact DER
+// bytes. Never accept a bare public key in place of a device certificate.
+func verifyCertificateOffer(der, digest, sig []byte) int {
+	cert, err := x509.ParseCertificate(der)
+	if err != nil {
+		return -1
+	}
+	pub, ok := cert.PublicKey.(*ecdsa.PublicKey)
+	if !ok || pub.Curve != elliptic.P256() {
+		return 0
+	}
+	return verifySignature(pub, digest, sig)
+}
+
+func verifySignature(pub *ecdsa.PublicKey, digest, sig []byte) int {
 	if len(digest) == 32 && ecdsa.VerifyASN1(pub, digest, sig) {
 		return 1
 	}

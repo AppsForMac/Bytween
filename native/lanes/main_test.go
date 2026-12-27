@@ -270,3 +270,28 @@ func TestRejectAliasedOutputBeforeWrite(t *testing.T) {
 		}
 	}
 }
+
+func TestCertificateOffer(t *testing.T) {
+	_, d := pair(t)
+	_, other := pair(t)
+	cert, _ := pem.Decode([]byte(d.Cert))
+	different, _ := pem.Decode([]byte(other.Cert))
+	digest := sha256.Sum256([]byte("signed offer"))
+	sig, err := signOffer([]byte(d.Key), digest[:])
+	if err != nil || verifyCertificateOffer(cert.Bytes, digest[:], sig) != 1 {
+		t.Fatal("valid certificate offer failed")
+	}
+	parsed, err := x509.ParseCertificate(cert.Bytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if verifyCertificateOffer(different.Bytes, digest[:], sig) != 0 ||
+		verifyCertificateOffer(parsed.RawSubjectPublicKeyInfo, digest[:], sig) != -1 ||
+		verifyCertificateOffer(cert.Bytes, digest[:], nil) != 0 {
+		t.Fatal("did not reject incorrect certificate or signature")
+	}
+	digest[0] ^= 1
+	if verifyCertificateOffer(cert.Bytes, digest[:], sig) != 0 {
+		t.Fatal("accepted changed offer")
+	}
+}

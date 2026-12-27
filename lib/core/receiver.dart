@@ -35,7 +35,11 @@ const maxBundleFiles = 32;
 const maxBundleFilesAdvertised = 256;
 
 /// Bundle file handles that may wait for their flush at the same time.
-int get _bundleFlushWindow => Platform.isLinux ? 32 : 16;
+int get _bundleFlushWindow => Platform.isLinux
+    ? 32
+    : Platform.isIOS
+    ? 4
+    : 16;
 
 /// Requests in flight that read a body before the caller is authenticated
 /// (offers): at most this many per
@@ -1136,7 +1140,7 @@ class Receiver {
             upload.checkInterrupted();
             if (ackError case final error?) throw error;
           }
-          final pending = BytesBuilder(copy: false);
+          final pending = BundleBuffer(size);
           while (pending.length < size) {
             upload.checkInterrupted();
             if (blockOffset == block.length) {
@@ -1146,14 +1150,7 @@ class Receiver {
               block = body.current;
               blockOffset = 0;
             }
-            final count = min(
-              size - pending.length,
-              block.length - blockOffset,
-            );
-            pending.add(
-              Uint8List.sublistView(block, blockOffset, blockOffset + count),
-            );
-            blockOffset += count;
+            blockOffset += pending.append(block, blockOffset);
           }
           upload.checkInterrupted();
           writes.start(
@@ -1310,7 +1307,16 @@ class Receiver {
     final observe = workerHost != null && job.entries.length == 1
         ? onRangeCheckpoint
         : null;
-    final clock = observe == null ? null : Stopwatch();
+    // Only a pressure indication goes on the authenticated control channel.
+    // Do not send disk timings, paths or device information to the peer.
+    final feedback =
+        Platform.isWindows &&
+        workerHost != null &&
+        parallel &&
+        job.encrypted &&
+        job.entries.length == 1 &&
+        length >= parallelChunkSize;
+    final clock = observe == null && !feedback ? null : Stopwatch();
     var workerUs = 0, flushUs = 0, journalUs = 0;
     Future<void> checkpoint(int cursor) async {
       await handle.flush();
@@ -1407,7 +1413,11 @@ class Receiver {
             () => observe(parts, length, workerUs, flushUs, journalUs),
           );
         }
-        return {'offset': offset + length};
+        return {
+          'offset': offset + length,
+          if (feedback)
+            'storageBusy': flushUs >= 80000 && flushUs * 3 >= workerUs,
+        };
       }
       try {
         // Plaintext ranges are verified on a worker isolate, so hashing

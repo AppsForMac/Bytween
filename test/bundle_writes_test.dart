@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:typed_data';
 
 import 'package:bytween/core/bundle_writes.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -74,4 +75,24 @@ void main() {
       expect(readyFiles(order, 32, flushed), isEmpty);
     },
   );
+
+  test('bundle fragments do not retain or consume the next file', () {
+    final input = Uint8List.fromList([9, 1, 2, 3, 4, 5]);
+    final first = BundleBuffer(3);
+    expect(first.append(input, 1), 3);
+    final second = BundleBuffer(4);
+    expect(second.append(input, 4), 2);
+    expect(second.takeBytes, throwsStateError);
+    input.fillRange(0, input.length, 0);
+    expect(first.takeBytes(), [1, 2, 3]);
+    expect(first.takeBytes, throwsStateError);
+    expect(second.append(Uint8List.fromList([6, 7, 8]), 0), 2);
+    expect(second.takeBytes(), [4, 5, 6, 7]);
+  });
+
+  test('an exact payload reuses its backing allocation', () {
+    final input = Uint8List.fromList([1, 2, 3]);
+    final file = BundleBuffer(3)..append(input, 0);
+    expect(file.takeBytes(), same(input));
+  });
 }

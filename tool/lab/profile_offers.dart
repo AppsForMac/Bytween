@@ -50,6 +50,18 @@ void main(List<String> args) {
               algorithm: algorithm,
             ) ||
             native.verify(der, message, original) != true ||
+            native.verifyCertificate(
+                  CryptoUtils.getBytesFromPEMString(id.certificate),
+                  message,
+                  original,
+                ) !=
+                true ||
+            native.verifyCertificate(
+                  CryptoUtils.getBytesFromPEMString(peer.certificate),
+                  message,
+                  original,
+                ) !=
+                false ||
             native.verify(der, Identity.signedBytes(id.pin, body), original) !=
                 false) {
           throw StateError('Native and portable signatures differ');
