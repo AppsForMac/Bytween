@@ -952,50 +952,46 @@ class Receiver {
           return;
         }
         final clock = observe == null ? null : (Stopwatch()..start());
-        acking =
-            Future.wait([
-                  for (final index in batch)
-                    if (Platform.isWindows &&
-                        workerHost != null &&
-                        order.length >= 16)
-                      journal.acknowledgeBundle(
-                        job,
-                        index,
-                        job.entries[index].size,
-                      )
-                    else
-                      journal.acknowledge(job, index, job.entries[index].size),
-                ])
-                .then<void>(
-                  (_) {
-                    if (clock != null) {
-                      journalUs += clock.elapsedMicroseconds;
-                      batches++;
-                    }
-                    acked += batch.length;
-                    for (final index in batch) {
-                      job.offsets[index] = job.entries[index].size;
-                      job.removeTransferBytes(
-                        index,
-                        written.remove(index) ?? 0,
-                      );
-                    }
-                    job.state = JobState.receiving;
-                    if (_active) _watch(job);
-                    if (onProgress == null) {
-                      onUpdate();
-                    } else {
-                      _progress();
-                    }
-                  },
-                  onError: (Object error) {
-                    ackError = error;
-                  },
-                )
-                .whenComplete(() {
-                  acking = null;
-                  acknowledgeReady();
-                });
+        final saved = Platform.isWindows && workerHost != null
+            ? journal.acknowledgeBundle(
+                job,
+                batch,
+                activeBundles: _uploads[job.id]!.values
+                    .where((item) => item.bundle != null && !item.interrupted)
+                    .length,
+              )
+            : Future.wait([
+                for (final index in batch)
+                  journal.acknowledge(job, index, job.entries[index].size),
+              ]);
+        acking = saved
+            .then<void>(
+              (_) {
+                if (clock != null) {
+                  journalUs += clock.elapsedMicroseconds;
+                  batches++;
+                }
+                acked += batch.length;
+                for (final index in batch) {
+                  job.offsets[index] = job.entries[index].size;
+                  job.removeTransferBytes(index, written.remove(index) ?? 0);
+                }
+                job.state = JobState.receiving;
+                if (_active) _watch(job);
+                if (onProgress == null) {
+                  onUpdate();
+                } else {
+                  _progress();
+                }
+              },
+              onError: (Object error) {
+                ackError = error;
+              },
+            )
+            .whenComplete(() {
+              acking = null;
+              acknowledgeReady();
+            });
       }
 
       if (workerHost != null) {

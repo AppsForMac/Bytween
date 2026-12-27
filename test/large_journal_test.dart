@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -52,8 +53,13 @@ void main() {
       };
       addTearDown(() => onJournalBatch = null);
       await Future.wait([
-        for (var i = 0; i < 16; i++)
-          journal.acknowledgeBundle(incoming, i, 1024),
+        for (var i = 0; i < 16; i += 4)
+          journal.acknowledgeBundle(incoming, [
+            i,
+            i + 1,
+            i + 2,
+            i + 3,
+          ], activeBundles: 4),
       ]);
       expect(counts, [16]);
       expect((await journal.read()).single.offsets, List.filled(16, 1024));
@@ -69,15 +75,66 @@ void main() {
       await Future.wait([
         for (var i = 0; i < 8; i++)
           expectLater(
-            journal.acknowledgeBundle(job, i, 1024),
+            journal.acknowledgeBundle(job, [i], activeBundles: 8),
             throwsA(isA<FileSystemException>()),
           ),
       ]);
       await obstruction.delete();
-      await journal.acknowledgeBundle(job, 0, 1024);
+      await journal.acknowledgeBundle(job, [0], activeBundles: 1);
       expect(await File(obstruction.path).length(), 16);
     },
   );
+
+  test('only the last ready bundle releases an idle journal early', () async {
+    final timers = <Timer>[];
+    await runZoned(
+      () async {
+        final first = journal.acknowledgeBundle(job, [
+          0,
+          1,
+          2,
+          3,
+        ], activeBundles: 3);
+        expect(timers.single.isActive, isTrue);
+        final second = journal.acknowledgeBundle(job, [4], activeBundles: 3);
+        expect(timers.single.isActive, isTrue);
+        final third = journal.acknowledgeBundle(job, [5, 6], activeBundles: 3);
+        expect(timers.single.isActive, isFalse);
+        await Future.wait([first, second, third]);
+        await journal.acknowledgeBundle(job, [7], activeBundles: 1);
+        expect(timers, hasLength(1));
+      },
+      zoneSpecification: ZoneSpecification(
+        createTimer: (self, parent, zone, duration, callback) {
+          final timer = parent.createTimer(zone, duration, callback);
+          if (duration == const Duration(milliseconds: 2)) timers.add(timer);
+          return timer;
+        },
+      ),
+    );
+    expect(
+      await File('${root.path}/transfers/in-${job.id}.offsets').length(),
+      8 * 16,
+    );
+  });
+
+  test('missing siblings time out without delaying another job', () async {
+    final other = Job.fromJson({...job.toJson(), 'id': secret()});
+    final counts = <int>[];
+    onJournalBatch = (count, wait, flush, total) => counts.add(count);
+    addTearDown(() => onJournalBatch = null);
+    await Future.wait([
+      journal.acknowledgeBundle(job, [0, 1], activeBundles: 4),
+      journal.acknowledgeBundle(other, [0], activeBundles: 1),
+    ]).timeout(const Duration(seconds: 5));
+    expect(counts, unorderedEquals([1, 2]));
+    for (final (item, n) in [(job, 2), (other, 1)]) {
+      expect(
+        await File('${root.path}/transfers/in-${item.id}.offsets').length(),
+        n * 16,
+      );
+    }
+  });
 
   File record() => File('${root.path}/transfers/out-${job.id}.json');
   test(

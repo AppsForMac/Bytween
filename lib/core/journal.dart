@@ -51,6 +51,26 @@ onJournalBatch;
 
 final _queueClock = Stopwatch()..start();
 
+// Only the first write on an idle queue may wait. A stalled or cancelled
+// sibling cannot extend the original deadline. Opening this gate only starts
+// the append, never the acknowledgement.
+class _BundleJoin {
+  _BundleJoin() {
+    _deadline = Timer(const Duration(milliseconds: 2), () => ready.complete());
+  }
+
+  final ready = Completer<void>();
+  late final Timer _deadline;
+  int _arrivals = 1;
+
+  void arrive(int activeBundles) {
+    if (!ready.isCompleted && ++_arrivals >= activeBundles) {
+      _deadline.cancel();
+      ready.complete();
+    }
+  }
+}
+
 class Journal {
   Journal(this.root, this.received);
 
@@ -282,11 +302,28 @@ class Journal {
   Future<void> acknowledge(Job job, int index, int offset) =>
       _recordCheckpoint(job, index, offset);
 
-  // On Windows, a short rendezvous lets other already-synced bundles
-  // join a single journal write. Only an idle queue waits. Every caller
-  // still awaits the same flush and close barrier, including the tail.
-  Future<void> acknowledgeBundle(Job job, int index, int offset) =>
-      _recordCheckpoint(job, index, offset, join: true);
+  // A native bundle submits its entire synced and closed prefix together.
+  // Each upload has only one such submission outstanding. Count submissions,
+  // not files, so a single large batch cannot open the gate by itself.
+  final _joining = <String, _BundleJoin>{};
+
+  Future<void> acknowledgeBundle(
+    Job job,
+    List<int> batch, {
+    required int activeBundles,
+  }) async {
+    if (batch.isEmpty) return;
+    _joining[job.id]?.arrive(activeBundles);
+    await Future.wait([
+      for (final index in batch)
+        _recordCheckpoint(
+          job,
+          index,
+          job.entries[index].size,
+          join: activeBundles > 1,
+        ),
+    ]);
+  }
 
   Future<void> acknowledgeChunk(Job job, int index, int end) =>
       _recordCheckpoint(job, index | _chunkRecord | _layout(job), end);
@@ -328,7 +365,11 @@ class Journal {
     final observe = job.entries.length > 1 ? onJournalBatch : null;
     final clock = observe == null ? null : (Stopwatch()..start());
 
-    if (join) await Future<void>.delayed(const Duration(milliseconds: 2));
+    if (join) {
+      final group = _joining[job.id] = _BundleJoin();
+      await group.ready.future;
+      _joining.remove(job.id);
+    }
     while (queue.isNotEmpty) {
       var count = queue.length;
       final start = clock?.elapsedMicroseconds ?? 0;
