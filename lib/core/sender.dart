@@ -37,6 +37,8 @@ void Function(int tcpUs, int tlsUs)? onTransportReady;
 void Function(String route)? onUploadAcknowledged;
 // Elapsed times only. The opt-in lab callback receives no peer or file data.
 void Function(String phase)? onSetupPhase;
+void Function(int active, int limit)? onRangeClaim;
+void Function(bool busy, int limit)? onStorageReply;
 
 Future<ConnectionTask<Socket>> connectMobile(Peer peer, Uri uri) async {
   if (uri.scheme != 'https' ||
@@ -119,11 +121,27 @@ HttpClient _takeClient(Peer peer, SecureSocket? connected) {
   return client;
 }
 
-Future<Peer> probePeer(String host, int port, {String? pin}) async {
+Future<Peer> probePeer(String host, int port, {String? pin}) =>
+    _probe(host, port, pin: pin);
+
+/// Recheck the live endpoint, including both the certificate and the device
+/// response. Only the identical peer can hand over its idle HTTPS session.
+/// An invitation, another peer object or a changed address gets a new socket.
+Future<Peer> recheckPeer(Peer peer) =>
+    _probe(peer.host, peer.port, pin: peer.pin, previous: peer);
+
+Future<Peer> _probe(
+  String host,
+  int port, {
+  String? pin,
+  Peer? previous,
+}) async {
   if (!isLocal(host) || port < 1 || port > 65535) {
     throw const TransferException('Enter a local IPv4 address and valid port.');
   }
-  final client = _client();
+  final reuse =
+      previous != null && previous.invite == null && _probed[previous] != null;
+  final client = reuse ? _takeClient(previous, null) : _client();
   var handedOff = false;
   var identityMismatch = false;
   client.badCertificateCallback = (certificate, address, _) {
@@ -167,6 +185,10 @@ Future<Peer> probePeer(String host, int port, {String? pin}) async {
         403,
       );
     }
+    // Retry only a stale, read-only probe, never an offer or an upload.
+    if (reuse && (error is SocketException || error is HttpException)) {
+      return probePeer(host, port, pin: pin);
+    }
     if (error is! SocketException && error is! TimeoutException) rethrow;
     throw TransferException(
       'No reply from $host:$port. Check that Receive is on in My QR and that '
@@ -185,7 +207,7 @@ Future<Peer> probeNearbyPeer(Peer primary, Iterable<Peer> alternatives) async {
       if (peer.pin == primary.pin) (peer.host, peer.port),
   }.take(maxDiscoveryAddresses + 1).toList();
   if (addresses.length == 1) {
-    return probePeer(primary.host, primary.port, pin: primary.pin);
+    return recheckPeer(primary);
   }
 
   final result = Completer<Peer>();
@@ -193,19 +215,22 @@ Future<Peer> probeNearbyPeer(Peer primary, Iterable<Peer> alternatives) async {
   TransferException? identityError;
   for (final (host, port) in addresses) {
     unawaited(
-      probePeer(host, port, pin: primary.pin).then<void>(
-        (peer) {
-          if (!result.isCompleted) result.complete(peer);
-        },
-        onError: (Object error, StackTrace stack) {
-          if (error is TransferException && error.status == 403) {
-            identityError = error;
-          }
-          if (++failures == addresses.length && !result.isCompleted) {
-            result.completeError(identityError ?? error, stack);
-          }
-        },
-      ),
+      (host == primary.host && port == primary.port
+              ? recheckPeer(primary)
+              : probePeer(host, port, pin: primary.pin))
+          .then<void>(
+            (peer) {
+              if (!result.isCompleted) result.complete(peer);
+            },
+            onError: (Object error, StackTrace stack) {
+              if (error is TransferException && error.status == 403) {
+                identityError = error;
+              }
+              if (++failures == addresses.length && !result.isCompleted) {
+                result.completeError(identityError ?? error, stack);
+              }
+            },
+          ),
     );
   }
   return result.future;
@@ -279,7 +304,7 @@ class Sender {
       throw const TransferException('Use pairing for invitations.');
     }
     onSetupPhase?.call('begin');
-    final proof = probePeer(target.host, target.port, pin: target.pin);
+    final proof = recheckPeer(target);
     if (onSetupPhase != null) {
       proof.then((_) => onSetupPhase?.call('verified')).ignore();
     }
@@ -752,7 +777,11 @@ class Sender {
             'Receiver returned an invalid acknowledgement',
           );
         }
-        if (parallel && job.encrypted) storage.observe(result['storageBusy']);
+        if (parallel && job.encrypted && result['storageBusy'] is bool) {
+          final busy = result['storageBusy'] as bool;
+          storage.observe(busy);
+          onStorageReply?.call(busy, storage.limit);
+        }
         if (shortHttps && parallel) onUploadAcknowledged?.call('short');
         if (parallel) {
           job.recordChunk(index, end);
@@ -786,8 +815,10 @@ class Sender {
           // Keep the four simultaneous iOS uploads within a smaller
           // read-ahead budget. Send a full large file as soon as it is read.
           final blockSize = Platform.isIOS ? 256 * 1024 : uploadBlockSize;
+          // The first read is consumed by this iteration. On iOS keep
+          // one more in flight while the socket drains a large file.
           final readAhead = (4 * blockSize ~/ largest).clamp(
-            1,
+            Platform.isIOS ? 2 : 1,
             Platform.isIOS ? 4 : 8,
           );
           final reads = <Future<Uint8List>>[];
@@ -1160,6 +1191,7 @@ class Sender {
               }
             },
             storage: storage,
+            onClaim: onRangeClaim,
           );
           if (!channels.stopping) await _validateSource(entry, source);
         } finally {

@@ -1168,6 +1168,60 @@ void main() {
     },
   );
 
+  test(
+    'a live recheck uses the exact peer once and validates every reply',
+    () async {
+      await startReceiver(listen: false);
+      final server = await HttpServer.bindSecure(local, 0, receiverId.context);
+      addTearDown(() => server.close(force: true));
+      final ports = <int>[];
+      server.listen((request) async {
+        ports.add(request.connectionInfo!.remotePort);
+        await request.drain<void>();
+        request.response.write(
+          jsonEncode({
+            'name': 'Test',
+            'pin': ports.length == 4 ? senderId.pin : receiverId.pin,
+          }),
+        );
+        await request.response.close();
+      });
+      final original = await probePeer(local, server.port, pin: receiverId.pin);
+      final fresh = await recheckPeer(original);
+      expect(ports[0], ports[1]);
+      await recheckPeer(original);
+      expect(ports[2], isNot(ports[0]));
+      await expectLater(
+        recheckPeer(fresh),
+        throwsA(
+          isA<TransferException>().having((e) => e.status, 'status', 403),
+        ),
+      );
+      expect(ports[3], ports[0]);
+      expect(ports, hasLength(4));
+    },
+  );
+
+  test('a second peer object cannot borrow an idle connection', () async {
+    await startReceiver(listen: false);
+    final server = await HttpServer.bindSecure(local, 0, receiverId.context);
+    addTearDown(() => server.close(force: true));
+    final ports = <int>[];
+    server.listen((request) async {
+      ports.add(request.connectionInfo!.remotePort);
+      await request.drain<void>();
+      request.response.write(
+        jsonEncode({'name': 'Test', 'pin': receiverId.pin}),
+      );
+      await request.response.close();
+    });
+    final saved = await probePeer(local, server.port, pin: receiverId.pin);
+    await recheckPeer(Peer(saved.name, local, server.port, saved.pin));
+    expect(ports[0], isNot(ports[1]));
+    await recheckPeer(saved);
+    expect(ports[2], ports[0]);
+  });
+
   test('mobile batch workers require compatible peers and large batches', () {
     int minimum(
       Map<String, dynamic> caps, {

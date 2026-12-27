@@ -33,6 +33,7 @@ class Listener:
         if cmd[0] == binary('Bytween'):
             env['BYTWEEN_BUNDLE_TIMING']='1'
         self.ranges=queue.Queue()
+        self.outputs=queue.Queue()
         self.bundle=queue.Queue()
         self.checkpoint=queue.Queue()
         self.journal=queue.Queue()
@@ -44,6 +45,8 @@ class Listener:
         assert self.ready.wait(35),cmd[0]
     def read(self):
         for line in self.proc.stdout:
+            if line.startswith('OUTPUT_IO '):
+                self.outputs.put(line)
             if line.startswith('RANGE_US '):
                 self.ranges.put(line)
             if line.startswith('BUNDLE_US '):
@@ -184,6 +187,8 @@ def transfer(tool,src,expected,trial,size):
             for line in proc.stdout.splitlines():
                 if line.startswith(b'WORKERS OK '):
                     diagnostics['native_ranges']=int(line.split()[-1])
+                if line.startswith(b'WINDOW '):
+                    diagnostics['window']=json.loads(line.split(None,1)[1])
                 if line.startswith(b'SETUP_US '):
                     diagnostics['setup_us']=json.loads(line.split(None,1)[1])
         if tool=='WireFerry':
@@ -202,7 +207,7 @@ def transfer(tool,src,expected,trial,size):
         # Read diagnostics after both clocks. The reader thread is shared
         # with the approval prompt, so no extra traffic goes over the wire.
         for key,channel,fields in [
-            ('bundle_us',server.bundle,'files elapsed wait open write sync close'),
+            ('bundle_us',server.bundle,'files elapsed wait open write sync close queued direct'),
             ('checkpoint_us',server.checkpoint,'files batches journal tail'),
         ]:
             if key=='bundle_us' and size>65536:
@@ -231,6 +236,12 @@ def transfer(tool,src,expected,trial,size):
         assert records==len(files) and server.journal.empty()
     assert {p.relative_to(target).as_posix():digest(p) for p in files}==expected,tool
     if tool=='Bytween' and len(files)==1:
+        outputs=diagnostics['output_io']=[]
+        for _ in range(diagnostics['native_ranges']):
+            _,amount,direct=server.outputs.get(timeout=2).split()
+            assert direct in ('true','false') and int(amount)>0
+            outputs.append(dict(bytes=int(amount),direct=direct=='true'))
+        assert sum(o['bytes'] for o in outputs)==size and server.outputs.empty()
         diagnostics['range_us']=range_timings(server.ranges,diagnostics['native_ranges'],size)
     shutil.rmtree(target)
     if tool=='croc': target.mkdir()

@@ -1127,7 +1127,13 @@ class Receiver {
         acknowledgeReady();
       }
 
-      final writes = BundleWrites(_bundleFlushWindow, maxBundleFileBytes);
+      // Permit the next iOS photo to arrive while the previous one is
+      // flushing. Keep the byte budget fixed per connection and wait for
+      // both sync and close before advancing the acknowledged prefix.
+      final writes = BundleWrites(
+        _bundleFlushWindow,
+        Platform.isIOS ? 2 * maxBundleFileBytes : maxBundleFileBytes,
+      );
       try {
         for (final index in order) {
           upload.checkInterrupted();

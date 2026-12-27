@@ -9,6 +9,7 @@ import (
 	"crypto/tls"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"hash"
 	"io"
 	"net"
@@ -21,6 +22,16 @@ import (
 )
 
 func main() {}
+
+// Read several encrypted records per system call when data is available.
+// A buffered reader returns short data immediately. It never delays a
+// ticket or waits to fill a block. Deadlines and cancellation use raw.
+type recordReader struct {
+	net.Conn
+	input *bufio.Reader
+}
+
+func (c *recordReader) Read(b []byte) (int, error) { return c.input.Read(b) }
 
 // Keep handshake traffic immediate, then combine encrypted TLS records into
 // block writes. The reader and writer of a sending lane share one goroutine.
@@ -118,7 +129,7 @@ func start(s spec) (int64, error) {
 	return id, nil
 }
 
-func (op *operation) transfer(s spec, ln *net.TCPListener, done <-chan struct{}) error {
+func (op *operation) transfer(s spec, ln *net.TCPListener, done <-chan struct{}) (result error) {
 	receiving := ln != nil
 	var conn net.Conn
 	var err error
@@ -176,7 +187,11 @@ func (op *operation) transfer(s spec, ln *net.TCPListener, done <-chan struct{})
 				return err
 			}
 			cfg.Certificates = []tls.Certificate{cert}
-			conn = tls.Server(raw, cfg)
+			transport := raw
+			if s.Length >= blockBytes {
+				transport = &recordReader{Conn: raw, input: bufio.NewReaderSize(raw, 64<<10)}
+			}
+			conn = tls.Server(transport, cfg)
 			var ticket [32]byte
 			if _, err = io.ReadFull(conn, ticket[:]); err != nil {
 				return err
@@ -233,21 +248,25 @@ func (op *operation) transfer(s spec, ln *net.TCPListener, done <-chan struct{})
 	if receiving {
 		flag = os.O_WRONLY
 	}
-	var f *os.File
+	var f outputFile
 	if s.FD != 0 {
 		if receiving || s.Plain || s.FD < 3 || s.Path != "" {
 			return invalid
 		}
 		// Duplicate only the sender's local document lease. ReadAt shares
 		// neither a seek cursor nor ownership with another worker.
-		f, err = (bundleFile{FD: s.FD}).source()
+		f.File, err = (bundleFile{FD: s.FD}).source()
 	} else {
-		f, err = openTransfer(s.Path, flag)
+		f, err = openPayload(s.Path, flag, false, s.Offset, s.Length)
 	}
 	if err != nil {
 		return err
 	}
-	defer f.Close()
+	defer func() {
+		if e := f.Close(); result == nil {
+			result = e
+		}
+	}()
 	info, err := f.Stat()
 	if err != nil || !info.Mode().IsRegular() {
 		return invalid
@@ -259,7 +278,7 @@ func (op *operation) transfer(s spec, ln *net.TCPListener, done <-chan struct{})
 			_, e := io.ReadFull(conn, block)
 			return e
 		}, func(block []byte) error {
-			if n, e := f.WriteAt(block, s.Offset+pos); e != nil {
+			if n, e := f.put(block, s.Offset+pos); e != nil {
 				return e
 			} else if n != len(block) {
 				return io.ErrShortWrite
@@ -269,7 +288,7 @@ func (op *operation) transfer(s spec, ln *net.TCPListener, done <-chan struct{})
 			}
 			pos += int64(len(block))
 			if !s.Plain && s.Length >= 2<<20 && (pos-submitted >= 2<<20 || pos == s.Length) {
-				submitPages(f, s.Offset+submitted, pos-submitted)
+				submitPages(f.File, s.Offset+submitted, pos-submitted)
 				submitted = pos
 			}
 			return nil
@@ -292,6 +311,9 @@ func (op *operation) transfer(s spec, ln *net.TCPListener, done <-chan struct{})
 		} else if _, err = conn.Write(mac.Sum(nil)); err != nil {
 			return err
 		}
+	}
+	if receiving && os.Getenv("BYTWEEN_BUNDLE_TIMING") == "1" {
+		fmt.Printf("OUTPUT_IO %d %t\n", s.Length, f.direct)
 	}
 	// File and journal flush follow in Dart. Only its HTTPS response is an ack.
 	return nil

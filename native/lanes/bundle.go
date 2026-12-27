@@ -123,6 +123,32 @@ const pendingFiles = 8
 // Every file still has its own Sync and Close before durable progress.
 type flushSlots chan struct{}
 
+// Bound metadata work across simultaneous bundles on macOS. A worker
+// releases this slot before writing and never holds it during sync.
+var smallOpens = func() chan struct{} {
+	if runtime.GOOS == "darwin" {
+		return make(chan struct{}, 2)
+	}
+	return nil
+}()
+
+func openSmall(stop <-chan struct{}, item bundleFile, gate chan struct{}) (outputFile, error) {
+	if gate != nil {
+		select {
+		case <-stop:
+			return outputFile{}, invalid
+		case gate <- struct{}{}:
+			defer func() { <-gate }()
+		}
+		select {
+		case <-stop:
+			return outputFile{}, invalid
+		default:
+		}
+	}
+	return openPayload(item.Path, os.O_WRONLY|os.O_CREATE, true, 0, item.Size)
+}
+
 var diskFlushes = func() flushSlots {
 	if runtime.GOOS == "windows" {
 		return make(flushSlots, pendingFiles)
@@ -219,7 +245,7 @@ func fitsSmallWindow(files []bundleFile) bool {
 	return len(files) > 0
 }
 
-var smallBlocks = sync.Pool{New: func() any { return new(smallFileBlock) }}
+var smallBlocks = sync.Pool{New: func() any { return (*smallFileBlock)(payloadBuffer(smallFileBytes)) }}
 
 func releaseSmall(b *smallFileBlock) {
 	clear(b[:])
@@ -240,7 +266,7 @@ func (op *operation) saveSmall(item bundleFile, b *smallFileBlock, timing *fileT
 	default:
 	}
 	started := timing.start()
-	f, err := openBundleOutput(item.Path)
+	f, err := openSmall(op.stop, item, smallOpens)
 	if err != nil {
 		return err
 	}
@@ -256,7 +282,7 @@ func (op *operation) saveSmall(item bundleFile, b *smallFileBlock, timing *fileT
 		timing.open = time.Since(started)
 		started = time.Now()
 	}
-	n, err := f.Write(b[:item.Size])
+	n, err := f.put(b[:item.Size], 0)
 	if err != nil {
 		return err
 	}
@@ -272,7 +298,17 @@ func (op *operation) saveSmall(item bundleFile, b *smallFileBlock, timing *fileT
 	if timing != nil {
 		started = time.Now()
 	}
-	err = diskFlushes.flush(op.stop, f.Sync)
+	err = diskFlushes.flush(op.stop, func() error {
+		if timing != nil {
+			if diskFlushes != nil {
+				timing.queued = time.Since(started)
+			}
+			if f.direct {
+				timing.direct = 1
+			}
+		}
+		return f.Sync()
+	})
 	if timing != nil {
 		timing.sync = time.Since(started)
 		started = time.Now()

@@ -11,7 +11,7 @@ const blockBytes = 256 << 10
 
 type payloadBlock [blockBytes]byte
 
-var blocks = sync.Pool{New: func() any { return new(payloadBlock) }}
+var blocks = sync.Pool{New: func() any { return (*payloadBlock)(payloadBuffer(blockBytes)) }}
 
 func releaseBlock(b *payloadBlock) {
 	clear(b[:])

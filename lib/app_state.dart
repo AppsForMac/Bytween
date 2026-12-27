@@ -239,7 +239,7 @@ class AppState extends ChangeNotifier {
     required bool useDiscoveredAddresses,
   }) async {
     if (!useDiscoveredAddresses) {
-      return noteVerified(await probePeer(peer.host, peer.port, pin: peer.pin));
+      return noteVerified(await recheckPeer(peer));
     }
     return noteVerified(
       await probeNearbyPeer(peer, [

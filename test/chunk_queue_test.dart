@@ -99,23 +99,33 @@ void main() {
     () async {
       final job = fresh();
       final storage = StorageWindow(4);
+      final claims = <(int, int)>[];
       var active = 0, peak = 0;
       final seen = <int>{};
       await ChunkQueue(job, 0)
-          .drain(4, () => false, (start, end) async {
-            expect(seen.add(start), isTrue);
-            active++;
-            if (start >= 4 * chunk) expect(active, lessThanOrEqualTo(2));
-            if (active > peak) peak = active;
-            await Future<void>.delayed(Duration.zero);
-            storage.observe(true);
-            job.recordChunk(0, end);
-            active--;
-          }, storage: storage)
+          .drain(
+            4,
+            () => false,
+            (start, end) async {
+              expect(seen.add(start), isTrue);
+              active++;
+              if (start >= 4 * chunk) expect(active, lessThanOrEqualTo(2));
+              if (active > peak) peak = active;
+              await Future<void>.delayed(Duration.zero);
+              storage.observe(true);
+              job.recordChunk(0, end);
+              active--;
+            },
+            storage: storage,
+            onClaim: (a, l) => claims.add((a, l)),
+          )
           .timeout(const Duration(seconds: 3));
       expect(peak, 4);
       expect(active, 0);
       expect(seen.length, 37);
+      expect(claims.length, seen.length);
+      expect(claims.take(4), [(1, 4), (2, 4), (3, 4), (4, 4)]);
+      expect(claims.skip(4).every((c) => c.$1 <= 2 && c.$2 == 2), isTrue);
       expect(job.offsets[0], job.total);
     },
   );

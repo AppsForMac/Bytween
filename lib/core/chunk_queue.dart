@@ -31,6 +31,7 @@ class ChunkQueue {
     bool Function() stopped,
     Future<void> Function(int start, int end) transfer, {
     StorageWindow? storage,
+    void Function(int active, int limit)? onClaim,
   }) async {
     Completer<void>? changed;
     var failed = false;
@@ -50,6 +51,7 @@ class ChunkQueue {
         }
         active++;
         try {
+          onClaim?.call(active, storage?.limit ?? concurrency);
           await transfer(range.start, range.end);
         } catch (_) {
           failed = true;
