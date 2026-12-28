@@ -67,7 +67,7 @@ Future<void> main() async {
       );
       var sockets = 0, received = 0;
       var valid = true;
-      onRangeCheckpoint = (parts, bytes, worker, flush, journal) {
+      onRangeCheckpoint = (parts, bytes, worker, flush, journal, join) {
         sockets += parts;
         received += bytes;
         valid =
@@ -76,7 +76,9 @@ Future<void> main() async {
             bytes > 0 &&
             worker > 0 &&
             flush >= 0 &&
-            journal >= 0;
+            journal >= 0 &&
+            join >= 0 &&
+            (join == 0 || (Platform.isWindows && bytes >= parallelChunkSize));
       };
       final before = completedWorkerRanges;
       await sender.run(job);

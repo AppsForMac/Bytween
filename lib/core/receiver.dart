@@ -12,6 +12,7 @@ import 'identity.dart';
 import 'tls_transport.dart';
 import 'writeback.dart';
 import 'range_worker.dart';
+import 'range_writes.dart';
 import 'journal.dart';
 import 'models.dart';
 import 'peer_diagnostics.dart';
@@ -23,7 +24,14 @@ onBundleCheckpoint;
 
 /// Timings of one successful single-file range. Parallel ranges overlap.
 /// The worker interval includes negotiation, network I/O and native writes.
-void Function(int parts, int bytes, int workerUs, int flushUs, int journalUs)?
+void Function(
+  int parts,
+  int bytes,
+  int workerUs,
+  int flushUs,
+  int journalUs,
+  int joinUs,
+)?
 onRangeCheckpoint;
 
 const maxBundleFileBytes = 2 * 1024 * 1024;
@@ -137,6 +145,7 @@ class Receiver {
   final _permits = <String, _Permit>{};
   final _plainSessions = <String, ({String ticket, String key})>{};
   final _busy = <String>{};
+  final _rangeWrites = Expando<RangeWrites>();
   final _uploads = <String, Map<(int, int?), _FileUpload>>{};
   final _deadlines = <String, Timer>{};
   final _connected = <HttpServer>{};
@@ -1319,10 +1328,13 @@ class Receiver {
         job.entries.length == 1 &&
         length >= parallelChunkSize;
     final clock = observe == null && !feedback ? null : Stopwatch();
-    var workerUs = 0, flushUs = 0, journalUs = 0;
+    var workerUs = 0, flushUs = 0, journalUs = 0, joinUs = 0;
+    RangeWrites? writing;
     Future<void> checkpoint(int cursor) async {
       await handle.flush();
-      if (clock != null) flushUs = clock.elapsedMicroseconds - workerUs;
+      if (clock != null) {
+        flushUs = clock.elapsedMicroseconds - workerUs - joinUs;
+      }
       if (parallel) {
         await journal.acknowledgeChunk(job, index, cursor);
         job.recordChunk(index, cursor);
@@ -1331,7 +1343,7 @@ class Receiver {
         job.offsets[index] = cursor;
       }
       if (clock != null) {
-        journalUs = clock.elapsedMicroseconds - workerUs - flushUs;
+        journalUs = clock.elapsedMicroseconds - workerUs - joinUs - flushUs;
       }
       final committed = cursor - durable;
       job.removeTransferBytes(index, committed);
@@ -1379,6 +1391,12 @@ class Receiver {
           parts: parts,
         );
         if (worker == null) return {'unavailable': true};
+        // Only full-size, encrypted native ranges of the same Windows
+        // single-file job participate. Never wait on another job or file.
+        if (feedback) {
+          writing = _rangeWrites[job] ??= RangeWrites();
+          writing.start();
+        }
         final response = request.response;
         var abort = false;
         final task = worker.finish(() => abort || upload.interrupted, (n) {
@@ -1409,10 +1427,19 @@ class Receiver {
         if (inFlight < length) job.addTransferBytes(index, length - inFlight);
         inFlight = length;
         workerUs = clock?.elapsedMicroseconds ?? 0;
+        if (writing != null) {
+          final pending = writing.ready();
+          writing = null;
+          if (pending != null) {
+            await pending;
+            upload.checkInterrupted();
+            joinUs = clock!.elapsedMicroseconds - workerUs;
+          }
+        }
         await checkpoint(offset + length);
         if (observe != null) {
           Zone.current.runGuarded(
-            () => observe(parts, length, workerUs, flushUs, journalUs),
+            () => observe(parts, length, workerUs, flushUs, journalUs, joinUs),
           );
         }
         return {
@@ -1469,6 +1496,7 @@ class Receiver {
         rethrow;
       }
     } finally {
+      writing?.leave();
       writeback?.close();
       job.removeTransferBytes(index, inFlight);
       await handle.close();

@@ -23,8 +23,8 @@ Future<void> main(List<String> args) async {
   }
   if (args.first == 'receive' &&
       Platform.environment['BYTWEEN_BUNDLE_TIMING'] == '1') {
-    onRangeCheckpoint = (parts, bytes, worker, flush, journal) {
-      stdout.writeln('RANGE_US $parts $bytes $worker $flush $journal');
+    onRangeCheckpoint = (parts, bytes, worker, flush, journal, join) {
+      stdout.writeln('RANGE_US $parts $bytes $worker $flush $journal $join');
     };
     onJournalBatch = (records, wait, flush, elapsed) {
       stdout.writeln('JOURNAL_US $records $wait $flush $elapsed');
