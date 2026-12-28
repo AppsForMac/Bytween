@@ -48,8 +48,23 @@ Future<void> main() async {
     int first,
     int sent,
     int reply,
+    int open,
+    int source,
+    int consumer,
+    int readyFiles,
   ) {
-    sends.add([n, blocks, firstBytes, first, sent, reply]);
+    sends.add([
+      n,
+      blocks,
+      firstBytes,
+      first,
+      sent,
+      reply,
+      open,
+      source,
+      consumer,
+      readyFiles,
+    ]);
   }
 
   onUploadTiming = trace;

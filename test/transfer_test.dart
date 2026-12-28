@@ -1038,8 +1038,30 @@ void main() {
       journal.fail = false;
       final transfers = <List<int>>[];
       final checkpoints = <List<int>>[];
-      onUploadTiming = (n, b, size, first, sent, reply) =>
-          transfers.add([n, b, size, first, sent, reply]);
+      onUploadTiming =
+          (
+            n,
+            b,
+            size,
+            first,
+            sent,
+            reply,
+            open,
+            source,
+            consumer,
+            readyFiles,
+          ) => transfers.add([
+            n,
+            b,
+            size,
+            first,
+            sent,
+            reply,
+            open,
+            source,
+            consumer,
+            readyFiles,
+          ]);
       onHttpsBundleCheckpoint = (n, b, added, journal, tail) =>
           checkpoints.add([n, b, added, journal, tail]);
       addTearDown(() {
@@ -1060,6 +1082,8 @@ void main() {
       expect(t[1], 1);
       expect(t[2], outgoing.total);
       expect(t[3] <= t[4] && t[4] <= t[5], isTrue);
+      expect(t[7] + t[8], lessThanOrEqualTo(t[4] + 1));
+      expect(t[9], inInclusiveRange(0, 8));
       final folder = destination.destination(incoming);
       for (final file in files) {
         expect(
@@ -1069,6 +1093,97 @@ void main() {
       }
     },
   );
+
+  test('bundle read failure drains pending leases before retry', () async {
+    var approved = false;
+    await startReceiver(
+      onOffer: (offer) {
+        approved = true;
+        offer.decide(true);
+      },
+    );
+    final files = [
+      for (var i = 0; i < 16; i++) await content('prefetch-$i.bin', 4096 + i),
+    ];
+    var fail = true;
+    var opened = 0, closed = 0, peak = 0;
+    var premature = false;
+    final sender = Sender(
+      source,
+      () => 'Phone',
+      senderId,
+      () {},
+      parallelism: 1,
+      openSource: (path) async {
+        if (!approved) premature = true;
+        final ordinal = opened++;
+        peak = max(peak, opened - closed);
+        if (fail && ordinal == 0) {
+          throw const FileSystemException('Source unavailable');
+        }
+        return (
+          file: File(path),
+          close: () async {
+            await Future<void>.delayed(const Duration(milliseconds: 2));
+            closed++;
+          },
+        );
+      },
+    );
+    final job = await sender.create(
+      peer,
+      await buildManifest(files.map((f) => f.path).toList()),
+      encrypted: true,
+    );
+    await sender.run(job);
+    expect(job.state, JobState.interrupted);
+    expect(opened, inInclusiveRange(2, 8));
+    expect(closed, opened - 1);
+    expect(receiver.jobs[job.id]!.completedFiles, 0);
+    expect(premature, isFalse);
+    fail = false;
+    opened = closed = peak = 0;
+    await sender.run(job);
+    expect(job.state, JobState.complete, reason: job.error);
+    expect(peak, inInclusiveRange(2, 8));
+    expect(closed, files.length);
+    expect(opened, closed);
+    final folder = destination.destination(receiver.jobs[job.id]!);
+    for (final f in files) {
+      expect(
+        await File(p.join(folder.path, p.basename(f.path))).readAsBytes(),
+        await f.readAsBytes(),
+      );
+    }
+  });
+
+  test('declined bundle never starts source prefetch', () async {
+    await startReceiver(accept: false);
+    var opened = 0;
+    final files = [
+      for (var i = 0; i < 12; i++) await content('declined-$i.bin', 256 + i),
+    ];
+    final sender = Sender(
+      source,
+      () => 'Phone',
+      senderId,
+      () {},
+      parallelism: 1,
+      openSource: (path) async {
+        opened++;
+        return (file: File(path), close: null);
+      },
+    );
+    final job = await sender.create(
+      peer,
+      await buildManifest(files.map((f) => f.path).toList()),
+      encrypted: true,
+    );
+    await sender.run(job);
+    expect(offers, 1);
+    expect(opened, 0);
+    expect(job.state, isNot(JobState.complete));
+  });
 
   test('a paused file bundle resumes at complete file boundaries', () async {
     Future<void>? paused;

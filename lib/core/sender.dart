@@ -12,7 +12,7 @@ import 'identity.dart';
 import 'tls_transport.dart';
 import 'range_worker.dart';
 import 'journal.dart';
-import 'file_blocks.dart' show fileBlockSize, readFileBlocks;
+import 'file_blocks.dart' show fileBlockSize, readFileBlocks, UploadWaits;
 import 'models.dart';
 import 'receiver.dart';
 
@@ -38,8 +38,9 @@ HttpClient _client({bool secure = true, SecurityContext? context}) =>
 void Function(int tcpUs, int tlsUs)? onTransportReady;
 void Function(String route)? onUploadAcknowledged;
 
-// Optional sender-side HTTPS timings, all relative to the start of body
-// submission. Stream completion does not imply a durable acknowledgement.
+// First block, submission and reply are relative to body start. Opening the
+// request precedes that clock. Source and consumer waits can include scheduling;
+// stream completion does not imply a durable acknowledgement.
 void Function(
   int bytes,
   int blocks,
@@ -47,6 +48,10 @@ void Function(
   int firstUs,
   int sentUs,
   int replyUs,
+  int openUs,
+  int sourceUs,
+  int consumerUs,
+  int readyFiles,
 )?
 onUploadTiming;
 // Elapsed times only. The opt-in lab callback receives no peer or file data.
@@ -778,11 +783,14 @@ class Sender {
           'x-length': '$length',
         };
         var queued = 0;
+        final waits = job.encrypted && onUploadTiming != null
+            ? UploadWaits()
+            : null;
         final upload = (
           length: length,
           data:
               (bytes == null
-                      ? _fileBlocks(source, offset, end)
+                      ? _fileBlocks(source, offset, end, waits)
                       : _bufferBlocks(bytes))
                   .map((block) {
                     queued += block.length;
@@ -873,6 +881,7 @@ class Sender {
                   : '/v1/chunk',
               headers: {..._credentials(job), ...rangeHeaders},
               upload: upload,
+              waits: waits,
             );
           } else if (plainBatch case final setup?) {
             final proof = plaintextChunkProof(
@@ -937,73 +946,6 @@ class Sender {
 
       Future<void> sendBundle(List<int> indexes) async {
         final queued = <int, int>{};
-        Future<Uint8List> load(int index) async {
-          final entry = job.entries[index];
-          final lease = await _open(entry.source!);
-          try {
-            return await _readSmallSource(entry, lease.file);
-          } finally {
-            await lease.close?.call();
-          }
-        }
-
-        Stream<List<int>> payload() async* {
-          // Files are small, so several are read ahead at once and sent in
-          // large writes instead of one open, two stats and a 64 KiB stream
-          // each.
-          // Keep queued reads bounded even with four 16 MiB photo bundles.
-          // Release each completed future instead of retaining its payload.
-          final largest = indexes.map((i) => job.entries[i].size).reduce(max);
-          // Start mobile bundle writes at the same boundary as Android
-          // range reads. A larger file goes straight to TLS on its own.
-          final blockSize = Platform.isIOS || Platform.isAndroid
-              ? mobileUploadBlockSize
-              : uploadBlockSize;
-          // The first read is consumed by this iteration. On iOS keep
-          // one more in flight while the socket drains a large file.
-          // Keep the prefetch budget independent of Android's output size.
-          final readBudget = Platform.isIOS
-              ? mobileUploadBlockSize
-              : uploadBlockSize;
-          final readAhead = (4 * readBudget ~/ largest).clamp(
-            Platform.isIOS ? 2 : 1,
-            Platform.isIOS ? 4 : 8,
-          );
-          final reads = <Future<Uint8List>>[];
-          var nextRead = 0;
-          final block = BytesBuilder(copy: false);
-          var blockFiles = <int, int>{};
-          try {
-            for (var i = 0; i < indexes.length; i++) {
-              while (nextRead < indexes.length && nextRead < i + readAhead) {
-                final read = load(indexes[nextRead++]);
-                read.ignore();
-                reads.add(read);
-              }
-              final bytes = await reads.removeAt(0);
-              block.add(bytes);
-              blockFiles[indexes[i]] = bytes.length;
-              if (block.length >= blockSize || i == indexes.length - 1) {
-                for (final MapEntry(:key, :value) in blockFiles.entries) {
-                  queued.update(
-                    key,
-                    (count) => count + value,
-                    ifAbsent: () => value,
-                  );
-                  if (job.addTransferBytes(key, value)) _progress();
-                }
-                blockFiles = {};
-                yield block.takeBytes();
-              }
-            }
-          } finally {
-            // Let reads started ahead finish before their sources close.
-            await Future.wait(
-              reads.map((read) => read.then<void>((_) {}, onError: (_) {})),
-            );
-          }
-        }
-
         final length = indexes.fold<int>(
           0,
           (sum, i) => sum + job.entries[i].size,
@@ -1017,6 +959,101 @@ class Sender {
             job.removeTransferBytes(entry.key, entry.value);
           }
           queued.clear();
+        }
+
+        Future<Map<String, dynamic>> portableBundle() async {
+          final waits = onUploadTiming == null ? null : UploadWaits();
+          var streaming = false;
+          Future<Uint8List> load(int index) async {
+            final entry = job.entries[index];
+            final lease = await _open(entry.source!);
+            final Uint8List bytes;
+            try {
+              bytes = await _readSmallSource(entry, lease.file);
+            } finally {
+              await lease.close?.call();
+            }
+            if (waits != null && !streaming) waits.readyFiles++;
+            return bytes;
+          }
+
+          // Overlap the first bounded read window with HTTPS setup. This is
+          // after approval and native selection. Only the request's stream
+          // may publish progress or hand bytes to the transport.
+          // Keep queued reads bounded even with four 16 MiB photo bundles.
+          // Release each completed future instead of retaining its payload.
+          final largest = indexes.map((i) => job.entries[i].size).reduce(max);
+          // Start mobile bundle writes at the same boundary as Android
+          // range reads. A larger file goes straight to TLS on its own.
+          final blockSize = Platform.isIOS || Platform.isAndroid
+              ? mobileUploadBlockSize
+              : uploadBlockSize;
+          // On iOS keep one extra read in flight while the socket drains.
+          // Keep the prefetch budget independent of Android's output size.
+          final readBudget = Platform.isIOS
+              ? mobileUploadBlockSize
+              : uploadBlockSize;
+          final readAhead = (4 * readBudget ~/ largest).clamp(
+            Platform.isIOS ? 2 : 1,
+            Platform.isIOS ? 4 : 8,
+          );
+          final reads = <Future<Uint8List>>[];
+          var nextRead = 0;
+          void fillWindow(int i) {
+            while (nextRead < indexes.length && nextRead < i + readAhead) {
+              final read = load(indexes[nextRead++]);
+              read.ignore();
+              reads.add(read);
+            }
+          }
+
+          Stream<List<int>> payload() async* {
+            streaming = true;
+            final block = BytesBuilder(copy: false);
+            var blockFiles = <int, int>{};
+            for (var i = 0; i < indexes.length; i++) {
+              if (channels.stopping) {
+                throw const TransferException('Transfer stopped');
+              }
+              fillWindow(i);
+              waits?.source.start();
+              final bytes = await reads.first;
+              reads.removeAt(0);
+              waits?.source.stop();
+              block.add(bytes);
+              blockFiles[indexes[i]] = bytes.length;
+              if (block.length >= blockSize || i == indexes.length - 1) {
+                for (final MapEntry(:key, :value) in blockFiles.entries) {
+                  queued.update(
+                    key,
+                    (count) => count + value,
+                    ifAbsent: () => value,
+                  );
+                  if (job.addTransferBytes(key, value)) _progress();
+                }
+                blockFiles = {};
+                final data = block.takeBytes();
+                waits?.consumer.start();
+                yield data;
+                waits?.consumer.stop();
+              }
+            }
+          }
+
+          try {
+            fillWindow(0);
+            return await channels.request(
+              '/v1/bundle',
+              headers: {...headers, if (finishInBundle) 'x-finish-bundle': '1'},
+              upload: (length: length, data: payload()),
+              waits: waits,
+            );
+          } finally {
+            // Also drain if opening the request fails before it subscribes.
+            await Future.wait(
+              reads.map((read) => read.then<void>((_) {}, onError: (_) {})),
+            );
+          }
         }
 
         Future<Map<String, dynamic>> nativeBundle() async {
@@ -1108,11 +1145,7 @@ class Sender {
             if (channels.stopping) {
               throw const TransferException('Transfer stopped');
             }
-            result = await channels.request(
-              '/v1/bundle',
-              headers: {...headers, if (finishInBundle) 'x-finish-bundle': '1'},
-              upload: (length: length, data: payload()),
-            );
+            result = await portableBundle();
           }
         } finally {
           clearProgress();
@@ -1666,11 +1699,13 @@ Stream<Uint8List> _fileBlocks(
   File source,
   int start,
   int end,
+  UploadWaits? waits,
 ) => readFileBlocks(
   source,
   start,
   end,
   // Start feeding TLS before a full MiB has crossed Android's storage bridge.
+  waits: waits,
   blockSize: Platform.isAndroid ? mobileUploadBlockSize : fileBlockSize,
   changed: () =>
       const TransferException('The source file changed during transfer.'),
@@ -1787,6 +1822,7 @@ class _Channels {
     List<int> body = const [],
     ({int length, Stream<List<int>> data})? upload,
     int? plainPort,
+    UploadWaits? waits,
     Future<bool> Function(HttpClientResponse)? worker,
     Duration timeout = _requestTimeout,
   }) async {
@@ -1801,14 +1837,16 @@ class _Channels {
       port: plainPort ?? peer.port,
       path: path,
     );
+    final observe = waits == null ? null : onUploadTiming;
+    final clock = observe == null ? null : (Stopwatch()..start());
     final request = await client.openUrl(method, uri).timeout(timeout);
+    final openUs = clock?.elapsedMicroseconds ?? 0;
     request.followRedirects = false;
     headers.forEach(request.headers.set);
     if (upload != null && Platform.isAndroid) request.bufferOutput = false;
     request.contentLength = upload?.length ?? body.length;
     final HttpClientResponse response;
-    final observe = upload != null && !isPlain ? onUploadTiming : null;
-    final clock = observe == null ? null : (Stopwatch()..start());
+    clock?.reset();
     var blocks = 0, firstBytes = 0, firstUs = 0, sentUs = 0;
     if (upload == null) {
       if (body.isNotEmpty) request.add(body);
@@ -1874,6 +1912,10 @@ class _Channels {
         firstUs,
         sentUs,
         clock!.elapsedMicroseconds,
+        openUs,
+        waits!.source.elapsedMicroseconds,
+        waits.consumer.elapsedMicroseconds,
+        waits.readyFiles,
       );
       return reply;
     }
