@@ -37,6 +37,18 @@ HttpClient _client({bool secure = true, SecurityContext? context}) =>
 // The phone harness collects durations only, never peer details.
 void Function(int tcpUs, int tlsUs)? onTransportReady;
 void Function(String route)? onUploadAcknowledged;
+
+// Optional sender-side HTTPS timings, all relative to the start of body
+// submission. Stream completion does not imply a durable acknowledgement.
+void Function(
+  int bytes,
+  int blocks,
+  int firstBytes,
+  int firstUs,
+  int sentUs,
+  int replyUs,
+)?
+onUploadTiming;
 // Elapsed times only. The opt-in lab callback receives no peer or file data.
 void Function(String phase)? onSetupPhase;
 void Function(int active, int limit)? onRangeClaim;
@@ -942,12 +954,18 @@ class Sender {
           // Keep queued reads bounded even with four 16 MiB photo bundles.
           // Release each completed future instead of retaining its payload.
           final largest = indexes.map((i) => job.entries[i].size).reduce(max);
-          // Keep the four simultaneous iOS uploads within a smaller
-          // read-ahead budget. Send a full large file as soon as it is read.
-          final blockSize = Platform.isIOS ? 256 * 1024 : uploadBlockSize;
+          // Start mobile bundle writes at the same boundary as Android
+          // range reads. A larger file goes straight to TLS on its own.
+          final blockSize = Platform.isIOS || Platform.isAndroid
+              ? mobileUploadBlockSize
+              : uploadBlockSize;
           // The first read is consumed by this iteration. On iOS keep
           // one more in flight while the socket drains a large file.
-          final readAhead = (4 * blockSize ~/ largest).clamp(
+          // Keep the prefetch budget independent of Android's output size.
+          final readBudget = Platform.isIOS
+              ? mobileUploadBlockSize
+              : uploadBlockSize;
+          final readAhead = (4 * readBudget ~/ largest).clamp(
             Platform.isIOS ? 2 : 1,
             Platform.isIOS ? 4 : 8,
           );
@@ -1638,6 +1656,7 @@ Stream<Uint8List> _bufferBlocks(Uint8List bytes) async* {
 /// the socket busy with few event-loop turns; 64 KiB reads cap a single
 /// connection at well under half of what it can carry.
 const uploadBlockSize = fileBlockSize;
+const mobileUploadBlockSize = 256 * 1024;
 
 /// Ranges up to this size in plaintext mode are read once and hashed on the
 /// calling isolate instead of being read twice through a short-lived worker.
@@ -1652,7 +1671,7 @@ Stream<Uint8List> _fileBlocks(
   start,
   end,
   // Start feeding TLS before a full MiB has crossed Android's storage bridge.
-  blockSize: Platform.isAndroid ? 256 * 1024 : fileBlockSize,
+  blockSize: Platform.isAndroid ? mobileUploadBlockSize : fileBlockSize,
   changed: () =>
       const TransferException('The source file changed during transfer.'),
 );
@@ -1788,6 +1807,9 @@ class _Channels {
     if (upload != null && Platform.isAndroid) request.bufferOutput = false;
     request.contentLength = upload?.length ?? body.length;
     final HttpClientResponse response;
+    final observe = upload != null && !isPlain ? onUploadTiming : null;
+    final clock = observe == null ? null : (Stopwatch()..start());
+    var blocks = 0, firstBytes = 0, firstUs = 0, sentUs = 0;
     if (upload == null) {
       if (body.isNotEmpty) request.add(body);
       response = await request.close().timeout(timeout);
@@ -1811,9 +1833,14 @@ class _Channels {
         await request.addStream(
           upload.data.map((block) {
             lastProgress.reset();
+            if (clock != null && ++blocks == 1) {
+              firstBytes = block.length;
+              firstUs = clock.elapsedMicroseconds;
+            }
             return block;
           }),
         );
+        sentUs = clock?.elapsedMicroseconds ?? 0;
         idle.cancel();
         response = await request.close().timeout(timeout);
       } finally {
@@ -1837,6 +1864,18 @@ class _Channels {
         throw const TransferException('Bulk transfer failed.');
       }
       return result;
+    }
+    if (observe != null) {
+      final reply = await _decode(response);
+      observe(
+        upload!.length,
+        blocks,
+        firstBytes,
+        firstUs,
+        sentUs,
+        clock!.elapsedMicroseconds,
+      );
+      return reply;
     }
     return _decode(response);
   }

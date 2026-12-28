@@ -25,6 +25,11 @@ void Function(int readUs, int verifyUs, int prepareUs)? onOfferTiming;
 void Function(int files, int batches, int journalUs, int tailUs)?
 onBundleCheckpoint;
 
+// Optional HTTPS diagnostics. Count files that became durable while their
+// prefix was waiting for a journal write, without exposing any file names.
+void Function(int files, int batches, int added, int journalUs, int tailUs)?
+onHttpsBundleCheckpoint;
+
 /// Local diagnostic only. No device paths or identities.
 void Function(int bytes, int mode, int elapsedUs)? onRangePreparation;
 
@@ -994,6 +999,8 @@ class Receiver {
       final written = <int, int>{};
 
       final observe = workerHost == null ? null : onBundleCheckpoint;
+      final observeHttps = workerHost == null ? onHttpsBundleCheckpoint : null;
+      var added = 0;
       var journalUs = 0;
       var batches = 0;
 
@@ -1012,20 +1019,24 @@ class Receiver {
                 (Platform.isLinux ? 1024 : 512) * 1024) {
           return;
         }
-        final clock = observe == null ? null : (Stopwatch()..start());
-        Future<List<int>> savePrefix() async {
-          if (workerHost != null) {
-            return journal.acknowledgeBundle(
+        final clock = observe == null && observeHttps == null
+            ? null
+            : (Stopwatch()..start());
+        // One submission per synced prefix for both transports. Only native
+        // Windows bundles coordinate with sibling uploads before sealing.
+        final coordinate = workerHost != null && Platform.isWindows;
+        acking = journal
+            .acknowledgeBundle(
               job,
               batch,
-              beforeSeal: Platform.isWindows && !sharing
+              beforeSeal: coordinate && !sharing
                   ? () {
                       for (final sibling in _uploads[job.id]!.values) {
                         sibling.sharePrefix?.call();
                       }
                     }
                   : null,
-              activeBundles: Platform.isWindows
+              activeBundles: coordinate
                   ? _uploads[job.id]!.values
                         .where(
                           (item) => item.bundle != null && !item.interrupted,
@@ -1037,20 +1048,12 @@ class Receiver {
               additional: () => upload.interrupted
                   ? const []
                   : readyFiles(order, acked + batch.length, flushed),
-            );
-          }
-          await Future.wait([
-            for (final index in batch)
-              journal.acknowledge(job, index, job.entries[index].size),
-          ]);
-          return batch;
-        }
-
-        acking = savePrefix()
+            )
             .then<void>(
               (saved) {
                 if (clock != null) {
                   journalUs += clock.elapsedMicroseconds;
+                  added += saved.length - batch.length;
                   batches++;
                 }
                 acked += saved.length;
@@ -1254,6 +1257,7 @@ class Receiver {
         if (blockOffset != block.length || await body.moveNext()) {
           throw const TransferException('Incorrect upload length');
         }
+        final tail = observeHttps == null ? null : (Stopwatch()..start());
         await writes.settle();
         writes.check();
         while (acking != null) {
@@ -1264,6 +1268,13 @@ class Receiver {
         if (acked != order.length) {
           throw const TransferException('Incomplete file bundle');
         }
+        observeHttps?.call(
+          order.length,
+          batches,
+          added,
+          journalUs,
+          tail!.elapsedMicroseconds,
+        );
         return {'completed': order};
       } finally {
         releaseWrites();

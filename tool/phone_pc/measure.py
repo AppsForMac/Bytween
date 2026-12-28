@@ -1,5 +1,6 @@
 """CI only. Fixed input files. No deadlines or user interaction in timed section."""
 
+import queue
 import threading
 import atexit
 import ftplib, http.client, hashlib, json, os, random, shutil, socket, statistics, subprocess
@@ -28,6 +29,15 @@ order = {
 }[group]
 tools = ["tls", "wireferry", "stable", "shareme"]
 expected = {}
+# Read only completed HTTPS bundles from the candidate receiver. The
+# harness runs one transfer at a time. Drain outside the measurement clock.
+checkpoints = queue.Queue()
+
+
+def read_checkpoints(stream):
+    for line in stream:
+        checkpoints.put(line)
+
 lab = Path("build/lab").resolve()
 output = lab / "inbox"
 app = "io.github.appsformac.bytween"
@@ -145,6 +155,10 @@ def measure(mode, name, rep, f=None):
             assert r["workers"] == 0 and r["uploads"] == {route: 4}, (name, "SHA-256 verified, unexpected transport", r)
         else:
             assert r["workers"] == (4 if name == "large" else 8), (name, "SHA-256 verified, unexpected transport", r)
+    if mode == "tls" and r["uploads"].get("bundle"):
+        details = [json.loads(checkpoints.get(timeout=5)) for _ in range(r["uploads"]["bundle"])]
+        assert sum(item[0] for item in details) == len(files)
+        r["bundle_save_us"] = details
     row = dict(
         r,
         mode=mode,
@@ -199,6 +213,8 @@ def main():
         atexit.register(server.terminate)
         servers.append(server)
         assert server.stdout.readline().strip() == "Ready"
+        if base == lab:
+            threading.Thread(target=read_checkpoints, args=(server.stdout,), daemon=True).start()
     for rep in range(6):
         print("Round",rep)
         modes = tools[rep%4:]+tools[:rep%4]

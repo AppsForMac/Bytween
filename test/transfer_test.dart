@@ -32,6 +32,33 @@ class _BlockedSave extends Journal {
   Future<void> write(Job job) => save.future;
 }
 
+class _BlockedBundleJournal extends Journal {
+  _BlockedBundleJournal(super.root, super.received);
+
+  bool fail = true;
+  final batches = <List<int>>[];
+
+  @override
+  Future<List<int>> acknowledgeBundle(
+    Job job,
+    List<int> batch, {
+    required int activeBundles,
+    void Function()? beforeSeal,
+    List<int> Function()? additional,
+  }) async {
+    if (fail) throw const FileSystemException('Checkpoint unavailable');
+    final saved = await super.acknowledgeBundle(
+      job,
+      batch,
+      activeBundles: activeBundles,
+      beforeSeal: beforeSeal,
+      additional: additional,
+    );
+    batches.add(saved);
+    return saved;
+  }
+}
+
 class _ParallelJournal extends Journal {
   _ParallelJournal(super.root, super.received);
 
@@ -977,6 +1004,71 @@ void main() {
       digest(await file.readAsBytes()),
     );
   });
+
+  test(
+    'HTTPS bundle requires a saved checkpoint and retries every unsaved file',
+    () async {
+      final journal = _BlockedBundleJournal(
+        destination.root,
+        destination.received,
+      );
+      destination = journal;
+      await startReceiver();
+      final files = [
+        for (var i = 0; i < 16; i++) await content('small-$i.bin', 4096 + i),
+      ];
+      final sender = Sender(
+        source,
+        () => 'Pixel',
+        senderId,
+        () {},
+        parallelism: 1,
+      );
+      final outgoing = await sender.create(
+        peer,
+        await buildManifest(files.map((file) => file.path).toList()),
+        encrypted: true,
+      );
+      await sender.run(outgoing);
+      final incoming = receiver.jobs[outgoing.id]!;
+      expect(outgoing.state, JobState.interrupted);
+      expect(incoming.completedFiles, 0);
+      expect(journal.batches, isEmpty);
+
+      journal.fail = false;
+      final transfers = <List<int>>[];
+      final checkpoints = <List<int>>[];
+      onUploadTiming = (n, b, size, first, sent, reply) =>
+          transfers.add([n, b, size, first, sent, reply]);
+      onHttpsBundleCheckpoint = (n, b, added, journal, tail) =>
+          checkpoints.add([n, b, added, journal, tail]);
+      addTearDown(() {
+        onUploadTiming = null;
+        onHttpsBundleCheckpoint = null;
+      });
+      await sender.run(outgoing);
+      expect(outgoing.state, JobState.complete, reason: outgoing.error);
+      expect(
+        journal.batches.expand((batch) => batch),
+        List.generate(files.length, (i) => i),
+      );
+      expect(journal.batches.length, lessThan(files.length));
+      expect(checkpoints.single[0], files.length);
+      expect(checkpoints.single[1], journal.batches.length);
+      final t = transfers.single;
+      expect(t[0], outgoing.total);
+      expect(t[1], 1);
+      expect(t[2], outgoing.total);
+      expect(t[3] <= t[4] && t[4] <= t[5], isTrue);
+      final folder = destination.destination(incoming);
+      for (final file in files) {
+        expect(
+          await File(p.join(folder.path, p.basename(file.path))).readAsBytes(),
+          await file.readAsBytes(),
+        );
+      }
+    },
+  );
 
   test('a paused file bundle resumes at complete file boundaries', () async {
     Future<void>? paused;

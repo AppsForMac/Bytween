@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:bytween/core/identity.dart';
@@ -5,6 +6,10 @@ import 'package:bytween/core/journal.dart';
 import 'package:bytween/core/models.dart';
 import 'package:bytween/core/range_worker.dart';
 import 'package:bytween/core/receiver.dart';
+
+void trace(int files, int batches, int added, int journal, int tail) {
+  stdout.writeln(jsonEncode([files, batches, added, journal, tail]));
+}
 
 Future<void> main() async {
   if (Platform.environment['GITHUB_ACTIONS'] != 'true' || !hasRangeWorkers) {
@@ -16,6 +21,7 @@ Future<void> main() async {
     Directory('inbox'),
   );
   await j.initialize();
+  onHttpsBundleCheckpoint = trace;
   final server = Receiver(
     identity: Identity.generate(),
     journal: j,

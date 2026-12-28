@@ -78,7 +78,7 @@ class _BundleJoin {
   }
 }
 
-// A single queue entry may cover one range or a whole native bundle.
+// A single queue entry may cover one range or a whole bundle.
 // Freeze the prefix before encoding. No later completion can enter that write.
 typedef _PendingCheckpoint = ({
   List<(int, int)> records,
@@ -332,7 +332,7 @@ class Journal {
   Future<void> acknowledge(Job job, int index, int offset) =>
       _recordCheckpoint(job, index, offset);
 
-  // A native bundle submits its entire synced and closed prefix together.
+  // A bundle submits its entire synced and closed prefix together.
   // Each upload has only one such submission outstanding. Count submissions,
   // not files, so a single large batch cannot open the gate by itself.
   final _joining = <String, _BundleJoin>{};

@@ -40,6 +40,19 @@ Future<void> main() async {
   void count(String route) =>
       uploads.update(route, (n) => n + 1, ifAbsent: () => 1);
   onUploadAcknowledged = count;
+  final sends = <List<int>>[];
+  void trace(
+    int n,
+    int blocks,
+    int firstBytes,
+    int first,
+    int sent,
+    int reply,
+  ) {
+    sends.add([n, blocks, firstBytes, first, sent, reply]);
+  }
+
+  onUploadTiming = trace;
   final failures = <String>[];
   onWorkerFailure = failures.add;
   Job? active;
@@ -86,6 +99,7 @@ Future<void> main() async {
         connections.clear();
         uploads.clear();
         failures.clear();
+        sends.clear();
         ready = dataDone = null;
         j.writes = j.writeUs = 0;
         timer
@@ -115,6 +129,7 @@ Future<void> main() async {
             'connect_us': connections,
             'uploads': uploads,
             if (!baseline) 'worker_failures': failures,
+            if (!baseline) 'send_us': sends,
             'scan_us': scanned,
             'created_us': created,
             'ready_us': ready,
