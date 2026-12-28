@@ -1,6 +1,9 @@
 package main
 
-import "runtime"
+import (
+	"os"
+	"runtime"
+)
 
 // Coalesce four network blocks into one positional write on Windows.
 // A file lane can borrow a pair without waiting. Saturation falls back
@@ -62,4 +65,22 @@ func (op *operation) receiveFileRange(pool writePool, length int64, read func([]
 		return nil
 	}
 	return op.pumpBuffers(pair[0][:], pair[1][:], length, fill, write, interrupt)
+}
+
+// Size only a newly created staging file, before any workers can open it.
+// The logical length never represents a durable offset. The ceiling is the
+// current forward window of sixteen 32 MiB ranges.
+func sizeNewOutput(path string, size int64) error {
+	if size <= 0 || size > 512<<20 {
+		return invalid
+	}
+	f, err := openTransfer(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY)
+	if err != nil {
+		return err
+	}
+	err = f.Truncate(size)
+	if closeErr := f.Close(); err == nil {
+		err = closeErr
+	}
+	return err
 }

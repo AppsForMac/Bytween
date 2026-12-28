@@ -237,3 +237,68 @@ func TestCoalescedFailureAndCancellation(t *testing.T) {
 		checkReleased(t, pool)
 	}
 }
+
+func TestSizeFreshOutput(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "staged")
+	for _, size := range []int64{-1, 0, 512<<20 + 1} {
+		if sizeNewOutput(path, size) == nil {
+			t.Fatal("bad size accepted", size)
+		}
+	}
+	if err := sizeNewOutput(path, 64<<20); err != nil {
+		t.Fatal(err)
+	}
+	st, err := os.Stat(path)
+	if err != nil || st.Size() != 64<<20 {
+		t.Fatal("wrong initial length", st, err)
+	}
+	f, err := openTransfer(path, os.O_WRONLY)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.WriteAt([]byte("late"), (64<<20)-4); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.WriteAt([]byte("head"), 0); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Sync(); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if sizeNewOutput(path, 1) == nil {
+		t.Fatal("resized existing output")
+	}
+	r, err := os.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	for offset, want := range map[int64]string{0: "head", (64 << 20) - 4: "late"} {
+		buf := make([]byte, 4)
+		if _, err := r.ReadAt(buf, offset); err != nil || string(buf) != want {
+			t.Fatal("data changed", offset, err)
+		}
+	}
+}
+func TestSizeFreshRefusesAliases(t *testing.T) {
+	root := t.TempDir()
+	path := filepath.Join(root, "source")
+	if err := os.WriteFile(path, []byte("safe"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(root, "alias")
+	if err := os.Link(path, link); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{root, link, filepath.Join(root, "absent", "data")} {
+		if sizeNewOutput(name, 4096) == nil {
+			t.Fatal("accepted unsafe destination", name)
+		}
+	}
+	if b, err := os.ReadFile(path); err != nil || string(b) != "safe" {
+		t.Fatal("changed original")
+	}
+}

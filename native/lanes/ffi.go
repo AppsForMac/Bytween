@@ -83,3 +83,11 @@ func BytweenPoll(id C.longlong, stop C.int) C.longlong {
 	}
 	return C.longlong(op.bytes.Load())
 }
+
+//export BytweenSizeNewOutput
+func BytweenSizeNewOutput(path *C.char, size C.longlong) C.int {
+	if path == nil || sizeNewOutput(C.GoString(path), int64(size)) != nil {
+		return 0
+	}
+	return 1
+}

@@ -12,7 +12,6 @@ import 'identity.dart';
 import 'tls_transport.dart';
 import 'writeback.dart';
 import 'range_worker.dart';
-import 'range_writes.dart';
 import 'journal.dart';
 import 'models.dart';
 import 'peer_diagnostics.dart';
@@ -30,7 +29,7 @@ void Function(
   int workerUs,
   int flushUs,
   int journalUs,
-  int joinUs,
+  int initialBytes,
 )?
 onRangeCheckpoint;
 
@@ -145,7 +144,6 @@ class Receiver {
   final _permits = <String, _Permit>{};
   final _plainSessions = <String, ({String ticket, String key})>{};
   final _busy = <String>{};
-  final _rangeWrites = Expando<RangeWrites>();
   final _uploads = <String, Map<(int, int?), _FileUpload>>{};
   final _deadlines = <String, Timer>{};
   final _connected = <HttpServer>{};
@@ -789,6 +787,17 @@ class Receiver {
           await Directory(path).create();
         } else if (entry.size == 0) {
           await File(path).create(exclusive: true);
+        } else if (Platform.isWindows &&
+            hasRangeWorkers &&
+            job.encrypted &&
+            job.entries.length == 1 &&
+            entry.size >= dualRangeMinimum) {
+          // Only new offers go through staging. Never resize a resumed file.
+          // The journal still starts at zero, even when the file is full size.
+          await sizeNewRangeFile(
+            File(path).absolute.path,
+            min(entry.size, parallelChunkWindow * parallelChunkSize),
+          );
         }
       }
     } catch (_) {
@@ -1328,13 +1337,10 @@ class Receiver {
         job.entries.length == 1 &&
         length >= parallelChunkSize;
     final clock = observe == null && !feedback ? null : Stopwatch();
-    var workerUs = 0, flushUs = 0, journalUs = 0, joinUs = 0;
-    RangeWrites? writing;
+    var workerUs = 0, flushUs = 0, journalUs = 0;
     Future<void> checkpoint(int cursor) async {
       await handle.flush();
-      if (clock != null) {
-        flushUs = clock.elapsedMicroseconds - workerUs - joinUs;
-      }
+      if (clock != null) flushUs = clock.elapsedMicroseconds - workerUs;
       if (parallel) {
         await journal.acknowledgeChunk(job, index, cursor);
         job.recordChunk(index, cursor);
@@ -1343,7 +1349,7 @@ class Receiver {
         job.offsets[index] = cursor;
       }
       if (clock != null) {
-        journalUs = clock.elapsedMicroseconds - workerUs - joinUs - flushUs;
+        journalUs = clock.elapsedMicroseconds - workerUs - flushUs;
       }
       final committed = cursor - durable;
       job.removeTransferBytes(index, committed);
@@ -1391,12 +1397,6 @@ class Receiver {
           parts: parts,
         );
         if (worker == null) return {'unavailable': true};
-        // Only full-size, encrypted native ranges of the same Windows
-        // single-file job participate. Never wait on another job or file.
-        if (feedback) {
-          writing = _rangeWrites[job] ??= RangeWrites();
-          writing.start();
-        }
         final response = request.response;
         var abort = false;
         final task = worker.finish(() => abort || upload.interrupted, (n) {
@@ -1427,19 +1427,10 @@ class Receiver {
         if (inFlight < length) job.addTransferBytes(index, length - inFlight);
         inFlight = length;
         workerUs = clock?.elapsedMicroseconds ?? 0;
-        if (writing != null) {
-          final pending = writing.ready();
-          writing = null;
-          if (pending != null) {
-            await pending;
-            upload.checkInterrupted();
-            joinUs = clock!.elapsedMicroseconds - workerUs;
-          }
-        }
         await checkpoint(offset + length);
         if (observe != null) {
           Zone.current.runGuarded(
-            () => observe(parts, length, workerUs, flushUs, journalUs, joinUs),
+            () => observe(parts, length, workerUs, flushUs, journalUs, stored),
           );
         }
         return {
@@ -1496,7 +1487,6 @@ class Receiver {
         rethrow;
       }
     } finally {
-      writing?.leave();
       writeback?.close();
       job.removeTransferBytes(index, inFlight);
       await handle.close();

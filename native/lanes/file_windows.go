@@ -53,6 +53,9 @@ func openChecked(path string, flags int, clearExisting bool) (*os.File, error) {
 	mode := uint32(syscall.OPEN_EXISTING)
 	if flags&os.O_CREATE != 0 {
 		mode = syscall.OPEN_ALWAYS
+		if flags&os.O_EXCL != 0 {
+			mode = syscall.CREATE_NEW
+		}
 	}
 	h, err := syscall.CreateFile(name, access, syscall.FILE_SHARE_READ|syscall.FILE_SHARE_WRITE, nil, mode, transferAttrs, 0)
 	if err != nil {

@@ -130,8 +130,9 @@ def range_timings(channel,workers,size):
     sockets=total=0
     while sockets<workers:
         values=channel.get(timeout=2).split()[1:]
-        row=dict(zip(('parts','bytes','worker','flush','journal','join'),map(int,values),strict=True))
+        row=dict(zip(('parts','bytes','worker','flush','journal','initial'),map(int,values),strict=True))
         assert min(row.values())>=0 and row['parts']>0 and row['bytes']>0
+        assert row['initial']<=size
         sockets+=row['parts']
         total+=row['bytes']
         traces.append(row)

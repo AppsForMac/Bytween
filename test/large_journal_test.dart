@@ -31,6 +31,44 @@ void main() {
   tearDown(() async {
     await root.delete(recursive: true);
   });
+  test('a full length staging file cannot stand in for a checkpoint', () async {
+    final incoming = Job(
+      id: secret(),
+      token: secret(),
+      peer: job.peer,
+      encrypted: true,
+      incoming: true,
+      entries: [Entry('staged.bin', dualRangeMinimum)],
+      state: JobState.interrupted,
+      created: DateTime.now(),
+    );
+    await journal.write(incoming);
+    final folder = await journal.partial(incoming).create(recursive: true);
+    final output = File('${folder.path}/staged.bin');
+    final handle = await output.open(mode: FileMode.write);
+    try {
+      await handle.truncate(dualRangeMinimum);
+      await handle.flush();
+    } finally {
+      await handle.close();
+    }
+    expect(await output.length(), dualRangeMinimum);
+    final empty = (await journal.read()).single;
+    expect(empty.progress, 0);
+    expect(empty.fileComplete(0), isFalse);
+    expect(await journal.copyCompletedFiles(empty), isNull);
+    await journal.acknowledgeChunk(empty, 0, dualRangeMinimum);
+    final partial = (await journal.read()).single;
+    expect(partial.done, 0);
+    expect(partial.progress, parallelChunkSize);
+    expect(partial.fileComplete(0), isFalse);
+    expect(await journal.copyCompletedFiles(partial), isNull);
+    await journal.acknowledgeChunk(partial, 0, parallelChunkSize);
+    final complete = (await journal.read()).single;
+    expect(complete.done, dualRangeMinimum);
+    expect(complete.fileComplete(0), isTrue);
+  });
+
   test(
     'concurrent bundle records share a flush and replay after restart',
     () async {

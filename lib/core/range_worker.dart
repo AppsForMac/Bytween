@@ -3,6 +3,7 @@
 import 'dart:convert';
 import 'dart:ffi';
 import 'dart:io';
+import 'dart:isolate';
 
 import 'package:ffi/ffi.dart';
 
@@ -52,6 +53,31 @@ bool get hasDocumentWorkers =>
     nativeTransport?.providesSymbol('BytweenDocumentRanges') == true;
 
 bool get hasBundleWorkers => _bindings?.startBundle != null;
+
+// Only called for a fresh, approved staging directory. No allocation on
+// older native libraries or network shares. Keep file setup off the UI thread.
+Future<void> sizeNewRangeFile(String path, int bytes) async {
+  if (!Platform.isWindows ||
+      !RegExp(r'^[a-zA-Z]:[\\/]').hasMatch(path) ||
+      nativeTransport?.providesSymbol('BytweenSizeNewOutput') != true) {
+    return;
+  }
+  await Isolate.run(() => _sizeNew(path, bytes));
+}
+
+void _sizeNew(String path, int bytes) {
+  final create = nativeTransport!
+      .lookupFunction<
+        Int32 Function(Pointer<Utf8>, Int64),
+        int Function(Pointer<Utf8>, int)
+      >('BytweenSizeNewOutput');
+  final ok = using(
+    (arena) => create(path.toNativeUtf8(allocator: arena), bytes),
+  );
+  if (ok != 1) {
+    throw FileSystemException('Could not prepare new receiving file.', path);
+  }
+}
 
 class RangeWorker {
   RangeWorker._(this.id);
