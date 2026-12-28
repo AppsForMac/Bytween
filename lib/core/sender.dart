@@ -56,7 +56,7 @@ void Function(
 onUploadTiming;
 // Elapsed times only. The opt-in lab callback receives no peer or file data.
 void Function(String phase)? onSetupPhase;
-void Function(int active, int limit)? onRangeClaim;
+void Function(int active, int limit, int waiting)? onRangeClaim;
 void Function(bool busy, int limit)? onStorageReply;
 
 Future<ConnectionTask<Socket>> connectMobile(Peer peer, Uri uri) async {
@@ -842,12 +842,19 @@ class Sender {
                   onWorkerFailure?.call('localOpen');
                   return false;
                 }
-                return worker.finish(() => channels.stopping, (n) {
+                final sent = await worker.finish(() => channels.stopping, (n) {
                   queued += n;
                   if (job.addTransferBytes(index, n)) _progress();
                 });
+                if (sent && parallel && job.encrypted && !channels.stopping) {
+                  storage.payloadSent(end);
+                }
+                return sent;
               },
             );
+            // A fallback must count as an active payload again. The queue
+            // also clears this marker if the control request throws.
+            if (parallel) storage.replySettled(end);
             if (reply['unavailable'] == true && !channels.stopping) {
               onWorkerFailure?.call(
                 workerFallbackCause(reply['deadline'], reply['deadlinePhase']),
@@ -1372,7 +1379,8 @@ class Sender {
               }
             },
             storage: storage,
-            onClaim: onRangeClaim,
+            onClaim: (active, limit) =>
+                onRangeClaim?.call(active, limit, storage.waiting),
           );
           if (!channels.stopping) await _validateSource(entry, source);
         } finally {

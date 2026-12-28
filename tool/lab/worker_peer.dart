@@ -21,7 +21,8 @@ Future<void> main(List<String> args) async {
   final phases = <String, int>{};
   if (args.first == 'send') {
     if (Platform.isWindows) {
-      onRangeClaim = (active, limit) => window.add([active, limit]);
+      onRangeClaim = (active, limit, waiting) =>
+          window.add([active, limit, waiting]);
       onStorageReply = (busy, limit) => window.add([busy ? -1 : 0, limit]);
     }
     onSetupPhase = (phase) => phases[phase] = clock.elapsedMicroseconds;

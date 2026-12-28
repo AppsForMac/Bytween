@@ -12,8 +12,11 @@ class ChunkQueue {
   int _next;
 
   ({int start, int end})? claim() {
-    final limit =
-        job.offsets[index] + parallelChunkWindow * job.parallelChunkBytes;
+    // Closing a gap can advance the durable prefix across several saved
+    // ranges and remove them from completedChunks before the next claim.
+    final prefix = job.offsets[index];
+    if (_next < prefix) _next = prefix;
+    final limit = prefix + parallelChunkWindow * job.parallelChunkBytes;
     final size = job.entries[index].size;
     while (_next < size && _next < limit) {
       final start = _next;
@@ -36,9 +39,15 @@ class ChunkQueue {
     Completer<void>? changed;
     var failed = false;
     var active = 0;
+    void wake() {
+      changed?.complete();
+      changed = null;
+    }
+
     Future<void> worker() async {
       while (!failed && !stopped()) {
-        if (storage != null && active >= storage.limit) {
+        final admission = storage?._admission(active) ?? concurrency;
+        if (active >= admission) {
           await (changed ??= Completer<void>()).future;
           continue;
         }
@@ -51,20 +60,25 @@ class ChunkQueue {
         }
         active++;
         try {
-          onClaim?.call(active, storage?.limit ?? concurrency);
+          onClaim?.call(active, admission);
           await transfer(range.start, range.end);
         } catch (_) {
           failed = true;
           rethrow;
         } finally {
+          storage?.replySettled(range.end);
           active--;
-          changed?.complete();
-          changed = null;
+          wake();
         }
       }
     }
 
-    await Future.wait([for (var i = 0; i < concurrency; i++) worker()]);
+    storage?._wake = wake;
+    try {
+      await Future.wait([for (var i = 0; i < concurrency; i++) worker()]);
+    } finally {
+      storage?._wake = null;
+    }
   }
 }
 
@@ -75,6 +89,28 @@ class StorageWindow {
   final int maximum;
   int limit;
   int _fast = 0;
+  final _waiting = <int>{};
+  void Function()? _wake;
+
+  int get waiting => _waiting.length;
+
+  // A completed native send frees the local payload worker, not its
+  // request slot. Only the durable reply can move the resume window.
+  void payloadSent(int end) {
+    if (_waiting.add(end) && limit < maximum) _wake?.call();
+  }
+
+  void replySettled(int end) {
+    _waiting.remove(end);
+  }
+
+  // Under storage pressure, allow just one more payload when every
+  // active request is waiting for its reply. Keep the negotiated cap,
+  // even if the receiver is still writing the last bytes.
+  int _admission(int active) =>
+      limit < maximum && active == limit && waiting == active
+      ? limit + 1
+      : limit;
 
   void observe(Object? busy) {
     if (busy is! bool || maximum <= 2) return;

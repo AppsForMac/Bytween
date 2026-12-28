@@ -129,4 +129,167 @@ void main() {
       expect(job.offsets[0], job.total);
     },
   );
+
+  test(
+    'storage pressure permits one payload while all replies are pending',
+    () async {
+      final job = fresh();
+      final storage = StorageWindow(4)..observe(true);
+      final release = Completer<void>();
+      final refill = Completer<void>();
+      final claims = <(int, int, int)>[];
+      final seen = <int>{};
+      final done = ChunkQueue(job, 0).drain(
+        4,
+        () => false,
+        (start, end) async {
+          expect(seen.add(start), isTrue);
+          storage.payloadSent(end);
+          if (start == 2 * chunk) refill.complete();
+          await release.future;
+          storage.replySettled(end);
+          job.recordChunk(0, end);
+        },
+        storage: storage,
+        onClaim: (a, l) => claims.add((a, l, storage.waiting)),
+      );
+      await refill.future.timeout(const Duration(seconds: 2));
+      await Future<void>.delayed(Duration.zero);
+      expect(claims, [(1, 2, 0), (2, 2, 1), (3, 3, 2)]);
+      expect(storage.limit, 2);
+      expect(job.offsets[0], 0);
+      expect(job.completedChunks, isEmpty);
+      release.complete();
+      await done;
+      expect(storage.waiting, 0);
+      expect(seen.length, 37);
+      expect(job.offsets[0], job.total);
+      expect(claims.every((r) => r.$1 <= 3), isTrue);
+    },
+  );
+
+  test('storage pressure waits for the last payload and respects fallback and pause', () async {
+    final job = fresh();
+    final storage = StorageWindow(4)..observe(true);
+    final release = Completer<void>();
+    var paused = false;
+    var started = 0;
+    final done = ChunkQueue(job, 0).drain(4, () => paused, (start, end) async {
+      started++;
+      if (start == 0) {
+        storage.payloadSent(end);
+        storage.replySettled(end);
+      } else {
+        storage.payloadSent(end);
+      }
+      await release.future;
+    }, storage: storage);
+    await Future<void>.delayed(Duration.zero);
+    expect(started, 2);
+    expect(storage.waiting, 1);
+    paused = true;
+    storage.payloadSent(chunk);
+    release.complete();
+    await done;
+    expect(started, 2);
+    expect(job.offsets[0], 0);
+    expect(storage.waiting, 0);
+  });
+
+  test(
+    'failed durable reply drains the extra range and resumes from the gap',
+    () async {
+      final job = fresh();
+      final storage = StorageWindow(4)..observe(true);
+      final third = Completer<void>();
+      final siblings = Completer<void>();
+      var count = 0;
+      final done = ChunkQueue(job, 0).drain(4, () => false, (start, end) async {
+        count++;
+        storage.payloadSent(end);
+        if (start == 2 * chunk) third.complete();
+        if (start == 0) {
+          await third.future;
+          throw StateError('failed sync');
+        }
+        await siblings.future;
+        job.recordChunk(0, end);
+      }, storage: storage);
+      final failed = expectLater(done, throwsStateError);
+      await third.future.timeout(const Duration(seconds: 2));
+      await Future<void>.delayed(Duration.zero);
+      expect(count, 3);
+      siblings.complete();
+      await failed;
+      expect(storage.waiting, 0);
+      expect(job.offsets[0], 0);
+      final retried = <int>[];
+      await ChunkQueue(job, 0).drain(4, () => false, (start, end) async {
+        retried.add(start);
+        job.recordChunk(0, end);
+      }, storage: storage);
+      expect(retried.length, 35);
+      expect(retried.first, 0);
+      expect(retried, isNot(contains(chunk)));
+      expect(retried, isNot(contains(2 * chunk)));
+      expect(job.offsets[0], job.total);
+    },
+  );
+
+  test(
+    'payload completion alone cannot expand the negotiated window',
+    () async {
+      final job = fresh();
+      final storage = StorageWindow(2)..observe(true);
+      final release = Completer<void>();
+      var count = 0;
+      final done = ChunkQueue(job, 0).drain(2, () => count >= 2, (
+        start,
+        end,
+      ) async {
+        count++;
+        storage.payloadSent(end);
+        await release.future;
+        job.recordChunk(0, end);
+      }, storage: storage);
+      await Future<void>.delayed(Duration.zero);
+      expect(count, 2);
+      expect(job.offsets[0], 0);
+      release.complete();
+      await done;
+      expect(storage.waiting, 0);
+      expect(job.offsets[0], 2 * chunk);
+    },
+  );
+
+  test(
+    'delayed payload completion wakes blocked senders before a reply',
+    () async {
+      final job = fresh();
+      final storage = StorageWindow(4)..observe(true);
+      final replies = Completer<void>();
+      final extra = Completer<void>();
+      var started = 0;
+      final done = ChunkQueue(job, 0).drain(4, () => started >= 3, (
+        start,
+        end,
+      ) async {
+        if (++started == 3) extra.complete();
+        await replies.future;
+        job.recordChunk(0, end);
+      }, storage: storage);
+      await Future<void>.delayed(Duration.zero);
+      expect(started, 2);
+      storage.payloadSent(chunk);
+      await Future<void>.delayed(Duration.zero);
+      expect(started, 2);
+      storage.payloadSent(2 * chunk);
+      await extra.future.timeout(const Duration(seconds: 2));
+      expect(job.offsets[0], 0);
+      replies.complete();
+      await done;
+      expect(storage.waiting, 0);
+      expect(job.offsets[0], 3 * chunk);
+    },
+  );
 }
