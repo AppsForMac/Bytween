@@ -208,7 +208,7 @@ func (p *openPool) submit(stop <-chan struct{}, open func()) bool {
 }
 
 // A checked file goes straight from its opener to the lane's writers.
-// The caller still owns Close and must wait for the submitted write.
+// The callback takes ownership of the checked file before the opener returns.
 func openSmall(stop <-chan struct{}, item bundleFile, pool *openPool, timing *fileTiming, ready func(*os.File)) (*os.File, error) {
 	started := timing.start()
 	var f *os.File
@@ -316,7 +316,7 @@ func reserveSlot(stop <-chan struct{}, slots chan struct{}) bool {
 
 // Each queued write already owns one of the lane's eight handle slots.
 // Even with both writers busy an opener can enqueue without blocking
-// other lanes. Writers never wait for sync, close or an earlier result.
+// other lanes. A writer owns the handle through sync and close.
 const writersPerLane = 2
 
 func newWriters() chan func() {
@@ -365,7 +365,7 @@ func releaseSmall(b *smallFileBlock) {
 	smallBlocks.Put(b)
 }
 
-func (op *operation) writeSmall(f *os.File, data []byte, timing *fileTiming) error {
+func (op *operation) writeSmall(f io.WriterAt, data []byte, timing *fileTiming) error {
 	select {
 	case <-op.stop:
 		return invalid
@@ -385,104 +385,115 @@ func (op *operation) writeSmall(f *os.File, data []byte, timing *fileTiming) err
 	return nil
 }
 
-// A cancelled caller may reclaim an unstarted buffer immediately. Once
-// claimed by a writer, the write must finish before releasing the buffer
-// or closing the file. The queued callback becomes inert on cancellation.
-func (op *operation) queueWrite(jobs chan func(), f *os.File, data []byte, timing *fileTiming) func() error {
+// A writer owns the entire save, so a successful write can go straight
+// to Sync without waking the submitter. On cancellation, an unclaimed
+// task runs its cleanup here (writeSmall checks stop before writing).
+// Once claimed, even a cancelled caller waits for Close.
+func (op *operation) queueWrite(jobs chan func(), timing *fileTiming, save func() error) func() error {
 	queued := timing.start()
 	var claim sync.Once
 	var err error
 	var finished time.Time
 	done := make(chan struct{})
-	jobs <- func() {
+	run := func() {
 		claim.Do(func() {
 			if timing != nil {
 				timing.writeWait = time.Since(queued)
 			}
-			err = op.writeSmall(f, data, timing)
+			err = save()
 			finished = timing.start()
 			close(done)
 		})
 	}
+	jobs <- run
 	return func() error {
 		select {
 		case <-op.stop:
-			claim.Do(func() { err = invalid })
+			run()
 		case <-done:
 		}
 		if timing != nil && err == nil {
-			timing.resume = time.Since(finished)
+			timing.notify = time.Since(finished)
 		}
 		return err
 	}
 }
 
-func (op *operation) saveSmall(item bundleFile, b *smallFileBlock, timing *fileTiming, window smallWindow) (err error) {
-	defer window.closed()
-	defer func() {
-		if b != nil {
-			releaseSmall(b)
+type smallOutput interface {
+	io.WriterAt
+	Sync() error
+	Close() error
+}
+
+// Every path releases the buffer after its last use and the handle slot
+// after Close. Neither a failed Sync nor a failed Close can advance a prefix.
+func (op *operation) finishSmall(f smallOutput, b *smallFileBlock, size int64, timing *fileTiming, window smallWindow) error {
+	err := op.writeSmall(f, b[:size], timing)
+	written := timing.start()
+	releaseSmall(b)
+	if err == nil {
+		started := timing.start()
+		if timing != nil {
+			timing.beforeSync = started.Sub(written)
 		}
-	}()
+		err = bundleDisk.flushes.flush(op.stop, func() error {
+			if timing != nil {
+				if bundleDisk.flushes != nil {
+					timing.queued = time.Since(started)
+				}
+				if directOutput {
+					timing.direct = 1
+				}
+			}
+			return f.Sync()
+		})
+		if timing != nil {
+			timing.sync = time.Since(started)
+		}
+	}
+	closing := timing.start()
+	if e := f.Close(); err == nil {
+		err = e
+	}
+	if timing != nil {
+		timing.close = time.Since(closing)
+	}
+	window.closed()
+	return err
+}
+
+func (op *operation) saveSmall(item bundleFile, b *smallFileBlock, timing *fileTiming, window smallWindow) error {
+	abandon := func(err error) error {
+		releaseSmall(b)
+		window.closed()
+		return err
+	}
 	select {
 	case <-op.stop:
-		return invalid
+		return abandon(invalid)
 	default:
 	}
-	var wait func() error
-	var f *os.File
 	if window.writers != nil {
-		f, err = openSmall(op.stop, item, bundleDisk.opens, timing, func(file *os.File) {
-			wait = op.queueWrite(window.writers, file, b[:item.Size], timing)
+		var wait func() error
+		_, err := openSmall(op.stop, item, bundleDisk.opens, timing, func(file *os.File) {
+			wait = op.queueWrite(window.writers, timing, func() error {
+				return op.finishSmall(file, b, item.Size, timing, window)
+			})
 		})
-	} else {
-		started := timing.start()
-		f, err = openBundleOutput(item.Path)
-		if timing != nil {
-			timing.open = time.Since(started)
+		if err != nil {
+			return abandon(err)
 		}
+		return wait()
+	}
+	started := timing.start()
+	f, err := openBundleOutput(item.Path)
+	if timing != nil {
+		timing.open = time.Since(started)
 	}
 	if err != nil {
-		return err
+		return abandon(err)
 	}
-	var started time.Time
-	defer func() {
-		if e := f.Close(); err == nil {
-			err = e
-		}
-		if timing != nil {
-			timing.close = time.Since(started)
-		}
-	}()
-	if wait != nil {
-		err = wait()
-	} else {
-		err = op.writeSmall(f, b[:item.Size], timing)
-	}
-	if err != nil {
-		return err
-	}
-	releaseSmall(b)
-	b = nil
-	if timing != nil {
-		started = time.Now()
-	}
-	err = bundleDisk.flushes.flush(op.stop, func() error {
-		if timing != nil {
-			if bundleDisk.flushes != nil {
-				timing.queued = time.Since(started)
-			}
-			if directOutput {
-				timing.direct = 1
-			}
-		}
-		return f.Sync()
-	})
-	if timing != nil {
-		timing.sync = time.Since(started)
-		started = time.Now()
-	}
-	return err
+	return op.finishSmall(f, b, item.Size, timing, window)
 }
 
 // Overlap the next file with pending syncs. Report progress only through

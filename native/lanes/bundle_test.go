@@ -233,7 +233,7 @@ func TestQueuedWriteFailureAndReuse(t *testing.T) {
 	if err = f.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if err = op.queueWrite(w.writers, f, []byte{1}, nil)(); err == nil {
+	if err = op.queueWrite(w.writers, nil, func() error { return op.writeSmall(f, []byte{1}, nil) })(); err == nil {
 		t.Fatal("ignored closed file")
 	}
 	f, err = os.OpenFile(f.Name(), os.O_RDWR, 0600)
@@ -241,7 +241,7 @@ func TestQueuedWriteFailureAndReuse(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer f.Close()
-	if err = op.queueWrite(w.writers, f, []byte{2}, nil)(); err != nil {
+	if err = op.queueWrite(w.writers, nil, func() error { return op.writeSmall(f, []byte{2}, nil) })(); err != nil {
 		t.Fatal(err)
 	}
 	if got, e := os.ReadFile(f.Name()); e != nil || !bytes.Equal(got, []byte{2}) {
@@ -258,7 +258,7 @@ func TestWriterCancellationBeforeClaim(t *testing.T) {
 	defer f.Close()
 	jobs := make(chan func(), 1)
 	data := []byte{5}
-	wait := op.queueWrite(jobs, f, data, nil)
+	wait := op.queueWrite(jobs, nil, func() error { return op.writeSmall(f, data, nil) })
 	close(op.stop)
 	if err = wait(); err != invalid {
 		t.Fatal("accepted cancelled write", err)
@@ -326,7 +326,7 @@ func TestWriterStartsWithoutCaller(t *testing.T) {
 	var wait func() error
 	timing := &fileTiming{}
 	f, err := openSmall(op.stop, item, pool, timing, func(file *os.File) {
-		wait = op.queueWrite(w.writers, file, []byte{9}, timing)
+		wait = op.queueWrite(w.writers, timing, func() error { return op.writeSmall(file, []byte{9}, timing) })
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -565,5 +565,109 @@ func TestBundlePrefixReleasesAllClosedFiles(t *testing.T) {
 	}
 	if op.bytes.Load() != 528 || p.timing.advances != 1 || p.timing.count != 32 || p.timing.longest > p.timing.total {
 		t.Fatal("incorrect prefix or timer", p.timing)
+	}
+}
+
+type stagedSave struct {
+	calls            string
+	failAt           byte
+	syncing, release chan struct{}
+}
+
+func (s *stagedSave) WriteAt(b []byte, offset int64) (int, error) {
+	s.calls += "w"
+	if s.failAt == 'w' {
+		return 0, io.ErrShortWrite
+	}
+	return len(b), nil
+}
+func (s *stagedSave) Sync() error {
+	s.calls += "s"
+	if s.syncing != nil {
+		close(s.syncing)
+		<-s.release
+	}
+	if s.failAt == 's' {
+		return io.ErrUnexpectedEOF
+	}
+	return nil
+}
+func (s *stagedSave) Close() error {
+	s.calls += "c"
+	if s.failAt == 'c' {
+		return io.ErrClosedPipe
+	}
+	return nil
+}
+
+func TestWriterOwnsSaveThroughClose(t *testing.T) {
+	for _, tc := range []struct {
+		failAt byte
+		calls  string
+		want   error
+	}{
+		{'w', "wc", io.ErrShortWrite}, {'s', "wsc", io.ErrUnexpectedEOF}, {'c', "wsc", io.ErrClosedPipe}, {0, "wsc", nil},
+	} {
+		op := &operation{stop: make(chan struct{})}
+		w := smallWindow{handles: make(chan struct{}, 1), writers: make(chan func(), 1)}
+		reserveSlot(nil, w.handles)
+		f := &stagedSave{failAt: tc.failAt}
+		b := smallBlocks.Get().(*smallFileBlock)
+		p := bundlePrefix{op: op, files: []bundleFile{{Size: 1}, {Size: 2}}}
+		if err := p.complete(1, nil); err != nil {
+			t.Fatal(err)
+		}
+		timing := &fileTiming{}
+		wait := op.queueWrite(w.writers, timing, func() error { return op.finishSmall(f, b, 1, timing, w) })
+		// The submitter has not resumed yet. The worker must have already
+		// released the handle, even when the close itself failed.
+		(<-w.writers)()
+		if f.calls != tc.calls || len(w.handles) != 0 || op.bytes.Load() != 0 {
+			t.Fatal(f.calls, tc.calls)
+		}
+		if err := p.complete(0, wait()); err != tc.want {
+			t.Fatal(err, tc.want)
+		}
+		if (tc.want == nil && op.bytes.Load() != 3) || (tc.want != nil && op.bytes.Load() != 0) {
+			t.Fatal("wrong durable prefix", op.bytes.Load())
+		}
+	}
+}
+
+func TestWriterCancellationDuringSync(t *testing.T) {
+	op := &operation{stop: make(chan struct{})}
+	w := newSmallWindow("darwin")
+	defer w.finish()
+	reserveSlot(nil, w.handles)
+	f := &stagedSave{syncing: make(chan struct{}), release: make(chan struct{}), failAt: 's'}
+	b := smallBlocks.Get().(*smallFileBlock)
+	wait := op.queueWrite(w.writers, nil, func() error { return op.finishSmall(f, b, 1, nil, w) })
+	select {
+	case <-f.syncing:
+	case <-time.After(3 * time.Second):
+		close(f.release)
+		t.Fatal("sync waited for caller")
+	}
+	close(op.stop)
+	done := make(chan error, 1)
+	go func() { done <- wait() }()
+	select {
+	case <-done:
+		close(f.release)
+		t.Fatal("returned before sync finished")
+	case <-time.After(10 * time.Millisecond):
+	}
+	if len(w.handles) != 1 || op.bytes.Load() != 0 {
+		close(f.release)
+		t.Fatal("handle or progress released during sync")
+	}
+	close(f.release)
+	select {
+	case err := <-done:
+		if err != io.ErrUnexpectedEOF || f.calls != "wsc" || len(w.handles) != 0 {
+			t.Fatal(err, f.calls)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("writer did not finish")
 	}
 }
