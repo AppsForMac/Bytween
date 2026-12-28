@@ -9,8 +9,8 @@ import (
 // Optional local diagnostics. These totals include overlapping work. No
 // paths, peer identifiers or transfer secrets are recorded.
 type fileTiming struct {
-	open, write, sync, close, queued, openWait, writeWait, beforeSync, notify time.Duration
-	direct                                                                    int
+	open, write, sync, close, queued, openWait, writeWait, beforeSync, publish time.Duration
+	direct                                                                     int
 }
 
 func (t *fileTiming) start() time.Time {
@@ -47,7 +47,7 @@ func (t *bundleTiming) report() {
 		total.open += v.open
 		total.openWait += v.openWait
 		total.beforeSync += v.beforeSync
-		total.notify += v.notify
+		total.publish += v.publish
 		total.write += v.write
 		total.writeWait += v.writeWait
 		total.sync += v.sync
@@ -57,10 +57,10 @@ func (t *bundleTiming) report() {
 	}
 	wait := t.handles + t.ordered
 	fmt.Printf("BUNDLE_US %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d\n", len(t.files), time.Since(t.start).Microseconds(), wait.Microseconds(), total.open.Microseconds(), total.write.Microseconds(), total.sync.Microseconds(), total.close.Microseconds(), total.queued.Microseconds(), total.direct, total.openWait.Microseconds(),
-		t.handles.Microseconds(), total.writeWait.Microseconds(), t.ordered.Microseconds(), total.beforeSync.Microseconds(), total.notify.Microseconds())
+		t.handles.Microseconds(), total.writeWait.Microseconds(), t.ordered.Microseconds(), total.beforeSync.Microseconds(), total.publish.Microseconds())
 }
 
-// The producer stamps each prefix before notifying the result channel.
+// The producer stamps each prefix before publishing the result channel.
 // The reader consumes every earlier result before reading that timestamp.
 // This measures visibility to polling, not the time of a Dart checkpoint.
 type prefixTiming struct {
