@@ -60,9 +60,10 @@ Future<void> main(List<String> args) async {
         };
   }
   if (args.first == 'receive' && desktop) {
-    onJournalBatch = (records, wait, flush, elapsed, added, shared) {
+    journalClockMicros = rangeClockMicros;
+    onJournalBatch = (records, wait, flush, elapsed, added, shared, start, end) {
       stdout.writeln(
-        'JOURNAL_US $records $wait $flush $elapsed $added $shared',
+        'JOURNAL_US $records $wait $flush $elapsed $added $shared $start $end',
       );
     };
     onBundleCheckpoint = (files, batches, journal, tail, snapshots, refreshed) {

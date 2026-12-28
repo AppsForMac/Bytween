@@ -3,12 +3,14 @@ package main
 import (
 	"fmt"
 	"os"
+	"strings"
 	"time"
 )
 
 // Optional local diagnostics. These totals include overlapping work. No
 // paths, peer identifiers or transfer secrets are recorded.
 type fileTiming struct {
+	requested, finished                                                        time.Duration
 	open, write, sync, close, queued, openWait, writeWait, beforeSync, publish time.Duration
 	calls, direct, through                                                     int
 }
@@ -119,5 +121,13 @@ func (t *bundleTiming) reportStream(size int64) {
 		total.close += v.close
 		total.queued += v.queued
 	}
-	fmt.Printf("STREAM_US %d %d %d %d %d %d %d %d %d %d\n", len(t.files), size, total.calls, time.Since(t.start).Microseconds(), t.ordered.Microseconds(), total.open.Microseconds(), total.write.Microseconds(), total.sync.Microseconds(), total.queued.Microseconds(), total.close.Microseconds())
+	// Keep each stream on one line. Report intervals in the receiver's
+	// monotonic clock so overlapping flushes are counted only once.
+	elapsed := time.Since(t.start)
+	var line strings.Builder
+	fmt.Fprintf(&line, "STREAM_US %d %d %d %d %d %d %d %d %d %d", len(t.files), size, total.calls, elapsed.Microseconds(), t.ordered.Microseconds(), total.open.Microseconds(), total.write.Microseconds(), total.sync.Microseconds(), total.queued.Microseconds(), total.close.Microseconds())
+	for _, v := range t.files {
+		fmt.Fprintf(&line, " %d %d %d", v.requested.Microseconds(), (v.requested + v.queued).Microseconds(), v.finished.Microseconds())
+	}
+	fmt.Println(line.String())
 }

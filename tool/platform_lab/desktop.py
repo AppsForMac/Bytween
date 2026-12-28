@@ -243,6 +243,15 @@ def transfer(tool,src,expected,trial,size):
                 except queue.Empty:
                     print('Missing receiver diagnostic',key,flush=True)
                     break
+                if key=='stream_us':
+                    base=len(fields.split())
+                    assert len(parts)==base+3*int(parts[0])
+                    intervals=diagnostics.setdefault('stream_flush_us',[])
+                    for i in range(base,len(parts),3):
+                        request,start,end=map(int,parts[i:i+3])
+                        assert 0<request<=start<=end
+                        intervals.append([request,start,end])
+                    parts=parts[:base]
                 traces.append(dict(zip(fields.split(),map(int,parts),strict=True)))
             # Traces are unordered within one transfer. Never assign a late
             # result to the following trial.
@@ -253,7 +262,8 @@ def transfer(tool,src,expected,trial,size):
         batches=diagnostics['journal_batches_us']=[]
         while records<len(files):
             parts=server.journal.get(timeout=2).split()[1:]
-            entry=dict(zip(('records','wait','flush','elapsed','added','shared'),map(int,parts),strict=True))
+            entry=dict(zip(('records','wait','flush','elapsed','added','shared','start','end'),map(int,parts),strict=True))
+            assert 0<entry['start']<=entry['end']
             assert min(entry['shared'],entry['added'])>=0 and entry['shared']+entry['added']<entry['records'] and entry['elapsed']>=entry['flush']>=0 and entry['wait']>=0
             records+=entry['records']
             batches.append(entry)

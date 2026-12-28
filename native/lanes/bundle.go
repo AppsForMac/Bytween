@@ -153,8 +153,8 @@ type flushSlots chan struct{}
 // These limits are shared across connections. Keep the per-connection
 // buffers, handles and ordered result windows independent of disk capacity.
 type bundleGates struct {
-	opens            *openPool
-	flushes, streams flushSlots
+	opens   *openPool
+	flushes flushSlots
 }
 
 func newBundleGates(platform string) bundleGates {
@@ -164,12 +164,9 @@ func newBundleGates(platform string) bundleGates {
 		// waiting for either writer on the lane.
 		return bundleGates{opens: newOpenPool(4)}
 	case "windows":
-		// Two windows of small files can sync concurrently. Larger
-		// streaming bundles still share at most one window between them.
-		return bundleGates{
-			flushes: make(flushSlots, 2*pendingFiles),
-			streams: make(flushSlots, pendingFiles),
-		}
+		// Give both paths the same queue. A stream can use otherwise
+		// idle slots without increasing the shared or per-lane limits.
+		return bundleGates{flushes: make(flushSlots, 2*pendingFiles)}
 	}
 	return bundleGates{}
 }
@@ -241,14 +238,6 @@ func openSmall(stop <-chan struct{}, item bundleFile, pool *openPool, timing *fi
 		<-done
 	}
 	return f, err
-}
-
-// Acquire the narrower gate first so a waiting stream cannot reserve a
-// shared slot. Release both on cancellation or a failed sync.
-func (g bundleGates) flushStream(stop <-chan struct{}, syncFile func() error) error {
-	return g.streams.flush(stop, func() error {
-		return g.flushes.flush(stop, syncFile)
-	})
 }
 
 func (slots flushSlots) flush(stop <-chan struct{}, syncFile func() error) error {
@@ -678,11 +667,16 @@ func (op *operation) receiveBundleWithPool(s spec, conn net.Conn, pool writePool
 				go func(file *os.File, index int) {
 					t := trace.file(index)
 					start := t.start()
-					err := bundleDisk.flushStream(op.stop, func() error {
+					err := bundleDisk.flushes.flush(op.stop, func() error {
 						if t != nil {
+							t.requested = start.Sub(ioOrigin)
 							t.queued = time.Since(start)
 						}
-						return file.Sync()
+						err := file.Sync()
+						if t != nil {
+							t.finished = time.Since(ioOrigin)
+						}
+						return err
 					})
 					if t != nil {
 						t.sync = time.Since(start)

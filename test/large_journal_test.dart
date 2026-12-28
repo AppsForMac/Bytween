@@ -33,6 +33,40 @@ void main() {
   tearDown(() async {
     await root.delete(recursive: true);
   });
+  test(
+    'failed diagnostic clock cannot roll back a flushed checkpoint',
+    () async {
+      final incoming = Job(
+        id: secret(),
+        token: secret(),
+        peer: job.peer,
+        encrypted: true,
+        incoming: true,
+        entries: [Entry('one', 1024), Entry('two', 1024)],
+        state: JobState.interrupted,
+        created: DateTime.now(),
+      );
+      await journal.write(incoming);
+      final stamps = <(int, int)>[];
+      var calls = 0;
+      journalClockMicros = () {
+        calls++;
+        if (calls == 2) throw StateError('clock unavailable');
+        return calls;
+      };
+      onJournalBatch = (_, _, _, _, _, _, start, end) =>
+          stamps.add((start, end));
+      addTearDown(() {
+        onJournalBatch = null;
+        journalClockMicros = null;
+      });
+      await journal.acknowledge(incoming, 0, 1024);
+      await journal.acknowledge(incoming, 1, 1024);
+      expect(stamps, [(1, 0), (3, 4)]);
+      expect((await journal.read()).single.offsets, [1024, 1024]);
+    },
+  );
+
   test('snapshot and later native deltas never count a file twice', () {
     final closed = <int>{};
     final prefix = SyncedBundlePrefix(
@@ -83,7 +117,7 @@ void main() {
       final prefix = SyncedBundlePrefix(order, (_) => 1024, closed);
       expect(prefix.progress(1024), 1);
       final writes = <(int, int)>[];
-      onJournalBatch = (n, wait, flush, total, added, shared) =>
+      onJournalBatch = (n, wait, flush, total, added, shared, _, _) =>
           writes.add((n, added));
       addTearDown(() => onJournalBatch = null);
       final first = journal.acknowledgeBundle(
@@ -372,7 +406,7 @@ void main() {
       );
       await journal.write(incoming);
       final counts = <int>[];
-      onJournalBatch = (count, wait, flush, total, added, shared) {
+      onJournalBatch = (count, wait, flush, total, added, shared, _, _) {
         expect(wait, greaterThanOrEqualTo(0));
         expect(total, greaterThanOrEqualTo(flush));
         counts.add(count);
@@ -427,7 +461,7 @@ void main() {
         );
         await journal.write(incoming);
         final writes = <(int, int)>[];
-        onJournalBatch = (count, wait, flush, total, added, shared) =>
+        onJournalBatch = (count, wait, flush, total, added, shared, _, _) =>
             writes.add((count, added));
         addTearDown(() => onJournalBatch = null);
         final order = [3, 1, 4, 0, 2];
@@ -521,7 +555,7 @@ void main() {
       );
       await journal.write(incoming);
       final writes = <(int, int, int)>[];
-      onJournalBatch = (count, wait, flush, total, added, shared) =>
+      onJournalBatch = (count, wait, flush, total, added, shared, _, _) =>
           writes.add((count, added, shared));
       addTearDown(() => onJournalBatch = null);
       final closed = {8, 9, 11};
@@ -634,7 +668,7 @@ void main() {
   test('missing siblings time out without delaying another job', () async {
     final other = Job.fromJson({...job.toJson(), 'id': secret()});
     final counts = <int>[];
-    onJournalBatch = (count, wait, flush, total, added, shared) =>
+    onJournalBatch = (count, wait, flush, total, added, shared, _, _) =>
         counts.add(count);
     addTearDown(() => onJournalBatch = null);
     await Future.wait([

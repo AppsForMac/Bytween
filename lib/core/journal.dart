@@ -46,6 +46,18 @@ Future<void> _writeLargeRecord(String path, Job job) => Isolate.run(
 );
 
 // Lab only. No paths, file contents or transfer identifiers are exposed.
+int Function()? journalClockMicros;
+
+// An unavailable diagnostic clock must never turn a durable save into an
+// error. A zero timestamp invalidates the lab trace instead.
+int _journalStamp() {
+  try {
+    return journalClockMicros?.call() ?? 0;
+  } catch (_) {
+    return 0;
+  }
+}
+
 void Function(
   int records,
   int waitUs,
@@ -53,6 +65,8 @@ void Function(
   int elapsedUs,
   int added,
   int shared,
+  int syncStart,
+  int syncEnd,
 )?
 onJournalBatch;
 
@@ -415,6 +429,7 @@ class Journal {
       final waitUs = observe == null
           ? 0
           : _queueClock.elapsedMicroseconds - queue.first.queued;
+      var syncStart = 0, syncEnd = 0;
       var syncUs = 0, recordCount = 0, added = 0, shared = 0;
       try {
         final handle = await file.open(mode: FileMode.append);
@@ -467,7 +482,9 @@ class Journal {
           try {
             await handle.writeFrom(bytes);
             final before = clock?.elapsedMicroseconds ?? 0;
+            syncStart = observe == null ? 0 : _journalStamp();
             await handle.flush();
+            syncEnd = observe == null ? 0 : _journalStamp();
             syncUs = (clock?.elapsedMicroseconds ?? 0) - before;
           } catch (_) {
             await handle.truncate(previousLength);
@@ -489,7 +506,16 @@ class Journal {
         final elapsed = clock.elapsedMicroseconds - start;
         // Diagnostics must never strand pending checkpoint completions.
         Zone.current.runGuarded(
-          () => observe(recordCount, waitUs, syncUs, elapsed, added, shared),
+          () => observe(
+            recordCount,
+            waitUs,
+            syncUs,
+            elapsed,
+            added,
+            shared,
+            syncStart,
+            syncEnd,
+          ),
         );
       }
     }

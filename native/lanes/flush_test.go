@@ -10,8 +10,8 @@ import (
 
 func TestBundleGateBounds(t *testing.T) {
 	win := newBundleGates("windows")
-	if cap(win.flushes) != 16 || cap(win.streams) != 8 || win.opens != nil {
-		t.Fatal("incorrect shared or streaming flush budget")
+	if cap(win.flushes) != 16 || win.opens != nil {
+		t.Fatal("incorrect shared flush budget")
 	}
 	for _, platform := range []string{"linux", "android"} {
 		if newBundleGates(platform) != (bundleGates{}) {
@@ -19,7 +19,7 @@ func TestBundleGateBounds(t *testing.T) {
 		}
 	}
 	mac := newBundleGates("darwin")
-	if mac.opens.limit != 4 || cap(mac.opens.jobs) != 0 || mac.streams != nil || mac.flushes != nil {
+	if mac.opens.limit != 4 || cap(mac.opens.jobs) != 0 || mac.flushes != nil {
 		t.Fatal("incorrect open budget")
 	}
 	defer close(mac.opens.jobs)
@@ -54,53 +54,58 @@ func TestBundleGateBounds(t *testing.T) {
 
 func TestMixedBundleFlushLimits(t *testing.T) {
 	g := newBundleGates("windows")
-	// Hold all stream slots in actual callbacks. They must also occupy
-	// half the shared budget, leaving room for an entire small window.
-	entered, release := make(chan struct{}, 8), make(chan struct{})
-	done := make(chan error, 8)
+	// Two full lanes may enter the shared pool together. A third lane
+	// cannot start syncing until one of them returns.
+	entered := make(chan struct{}, 16)
+	release := make(chan struct{})
+	done := make(chan error, 16)
 	defer close(release)
-	for range 8 {
+	for range 16 {
 		go func() {
-			done <- g.flushStream(nil, func() error {
+			done <- g.flushes.flush(nil, func() error {
 				entered <- struct{}{}
 				<-release
 				return nil
 			})
 		}()
 	}
-	for range 8 {
+	for range 16 {
 		select {
 		case <-entered:
 		case <-time.After(3 * time.Second):
-			t.Fatal("stream did not reach sync")
+			t.Fatal("idle capacity was reserved")
 		}
 	}
-	if len(g.streams) != 8 || len(g.flushes) != 8 {
-		t.Fatal("streams bypassed shared budget")
-	}
-	for range 7 {
-		g.flushes <- struct{}{}
+	if len(g.flushes) != 16 {
+		t.Fatal("shared limit bypassed")
 	}
 	fail := errors.New("disk full")
-	if err := g.flushes.flush(nil, func() error {
-		if len(g.flushes) != 16 {
-			t.Fatal("small sync bypassed shared budget")
+	next := make(chan error, 1)
+	go func() { next <- g.flushes.flush(nil, func() error { return fail }) }()
+	select {
+	case <-next:
+		t.Fatal("overflow sync started")
+	case <-time.After(10 * time.Millisecond):
+	}
+	release <- struct{}{}
+	select {
+	case err := <-next:
+		if err != fail {
+			t.Fatal("sync failure lost", err)
 		}
-		return fail
-	}); err != fail || len(g.flushes) != 15 {
-		t.Fatal("small sync lost error or leaked slot", err)
+	case <-time.After(3 * time.Second):
+		t.Fatal("freed slot did not admit waiter")
 	}
-	for range 7 {
-		<-g.flushes
-	}
-	for range 8 {
+	for range 15 {
 		release <- struct{}{}
+	}
+	for range 16 {
 		if err := <-done; err != nil {
 			t.Fatal(err)
 		}
 	}
-	if len(g.flushes)+len(g.streams) != 0 {
-		t.Fatal("mixed sync leaked slots")
+	if len(g.flushes) != 0 {
+		t.Fatal("shared slot leaked")
 	}
 }
 
@@ -110,23 +115,23 @@ func TestStreamFlushCancellationAndFailure(t *testing.T) {
 		g.flushes <- struct{}{}
 	}
 	stop := make(chan struct{})
-	done := make(chan error, 1)
 	fail := errors.New("sync failed")
-	go func() { done <- g.flushStream(stop, func() error { return fail }) }()
-	deadline := time.Now().Add(3 * time.Second)
-	for len(g.streams) == 0 && time.Now().Before(deadline) {
-		time.Sleep(time.Millisecond)
+	done := make(chan error, 1)
+	go func() { done <- g.flushes.flush(stop, func() error { return fail }) }()
+	select {
+	case <-done:
+		t.Fatal("bypassed full pool")
+	case <-time.After(10 * time.Millisecond):
 	}
-	waiting := len(g.streams)
 	close(stop)
-	if err := <-done; waiting != 1 || err != invalid || len(g.streams) != 0 || len(g.flushes) != cap(g.flushes) {
-		t.Fatal("cancel while waiting for shared slot", waiting, err)
+	if err := <-done; err != invalid || len(g.flushes) != cap(g.flushes) {
+		t.Fatal("cancel while waiting", err)
 	}
 	for range cap(g.flushes) {
 		<-g.flushes
 	}
-	if err := g.flushStream(nil, func() error { return fail }); err != fail || len(g.streams)+len(g.flushes) != 0 {
-		t.Fatal("stream sync lost error or leaked slots", err)
+	if err := g.flushes.flush(nil, func() error { return fail }); err != fail || len(g.flushes) != 0 {
+		t.Fatal("sync lost error or leaked slot", err)
 	}
 }
 
