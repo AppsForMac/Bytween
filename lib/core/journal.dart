@@ -198,9 +198,26 @@ class Journal {
   );
 
   Future<void> initialize() async {
-    await _records.create(recursive: true);
-    await received.create(recursive: true);
-    await imports.create(recursive: true);
+    // The three paths can share a missing parent. Recursive creation is
+    // idempotent. Drain every operation, including when one path is blocked.
+    await Future.wait([
+      _records.create(recursive: true),
+      received.create(recursive: true),
+      imports.create(recursive: true),
+    ]);
+  }
+
+  /// Overlap an independent, read-only startup lookup with the directory
+  /// checks. Never create or replace an identity until both have succeeded.
+  Future<T> initializeWith<T>(FutureOr<T> Function() readExisting) async {
+    late final T result;
+    await Future.wait<void>([
+      initialize(),
+      Future<T>.sync(readExisting).then<void>((value) {
+        result = value;
+      }),
+    ]);
+    return result;
   }
 
   File _record(Job job) => File(

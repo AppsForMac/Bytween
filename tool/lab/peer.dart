@@ -51,13 +51,19 @@ Future<void> runLab(
   final receive = args.first == 'receive';
   final role = receive ? (old ? 'old' : 'rx') : 'tx';
   final journal = Journal(Directory('$role-state'), Directory('$role-files'));
-  await journal.initialize();
   final certificate = File('$role.crt');
   final key = File('$role.key');
-  final identity = certificate.existsSync()
-      ? Identity(certificate.readAsStringSync(), key.readAsStringSync())
-      : Identity.generate();
-  if (!certificate.existsSync()) {
+  onSetupPhase?.call('initStart');
+  final existing = await journal.initializeWith<Identity?>(() {
+    final saved = certificate.existsSync()
+        ? Identity(certificate.readAsStringSync(), key.readAsStringSync())
+        : null;
+    onSetupPhase?.call('identityRead');
+    return saved;
+  });
+  onSetupPhase?.call('initReady');
+  final identity = existing ?? Identity.generate();
+  if (existing == null) {
     key.writeAsStringSync(identity.privateKey);
     certificate.writeAsStringSync(identity.certificate);
   }

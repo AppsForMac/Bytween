@@ -336,16 +336,17 @@ class AppState extends ChangeNotifier {
   }
 
   static Future<AppState> load({Identity? portableIdentity}) async {
-    if (portable && portableIdentity == null) {
+    final isPortable = portable;
+    if (isPortable && portableIdentity == null) {
       throw StateError("Unlock portable identity first");
     }
-    final support = portable
+    final support = isPortable
         ? portableRoot
         : Platform.isWindows
         ? await getApplicationCacheDirectory()
         : await getApplicationSupportDirectory();
     // Keep the established storage directory when upgrading installed copies.
-    final root = portable
+    final root = isPortable
         ? support
         : Directory(p.join(support.path, 'Bytween'));
     final documents = Platform.isIOS
@@ -353,7 +354,22 @@ class AppState extends ChangeNotifier {
         : root;
     final received = Directory(p.join(documents.path, 'Received'));
     final journal = Journal(root, received);
-    await journal.initialize();
+    const storage = FlutterSecureStorage(
+      mOptions: MacOsOptions(usesDataProtectionKeychain: false),
+    );
+    const identityKey = 'bytween-identity-v1';
+    // Preserve portable unlock and mobile backup ordering.
+    final parallelRead =
+        portableIdentity == null &&
+        (Platform.isWindows || Platform.isMacOS || Platform.isLinux);
+    String? existing;
+    if (parallelRead) {
+      existing = await journal.initializeWith<String?>(
+        () => storage.read(key: identityKey),
+      );
+    } else {
+      await journal.initialize();
+    }
     if (Platform.isIOS) {
       await platformFiles.invokeMethod<void>('excludeFromBackup', [
         root.path,
@@ -364,11 +380,9 @@ class AppState extends ChangeNotifier {
     if (portableIdentity != null) {
       identity = portableIdentity;
     } else {
-      const storage = FlutterSecureStorage(
-        mOptions: MacOsOptions(usesDataProtectionKeychain: false),
-      );
-      const identityKey = 'bytween-identity-v1';
-      final saved = await storage.read(key: identityKey);
+      final saved = parallelRead
+          ? existing
+          : await storage.read(key: identityKey);
       if (saved == null) {
         identity = await compute((_) => Identity.generate(), 0);
         await storage.write(
@@ -386,7 +400,7 @@ class AppState extends ChangeNotifier {
     final prefs = File(p.join(root.path, 'settings.json'));
     final config = await _readPreferences(prefs);
     final name = config['name'];
-    final host = Platform.localHostname.split('.').first.trim();
+    late final host = Platform.localHostname.split('.').first.trim();
     final state = AppState(
       journal,
       identity,

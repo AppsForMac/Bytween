@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -44,6 +45,57 @@ void main() {
     journal = Journal(root, Directory('${root.path}/Received'));
     await journal.initialize();
     settings = File('${root.path}/settings.json');
+  });
+
+  test(
+    'startup joins independent reads and creates missing parent paths',
+    () async {
+      final fresh = Directory('${dir.path}/nested/new');
+      final other = Journal(fresh, Directory('${fresh.path}/inbox'));
+      var reads = 0;
+      final value = await other.initializeWith(() {
+        reads++;
+        return id.pin;
+      });
+      expect(value, id.pin);
+      expect(await other.received.exists(), isTrue);
+      expect(await other.imports.exists(), isTrue);
+      expect(await other.read(), isEmpty);
+      expect(await other.initializeWith<String?>(() async => null), isNull);
+      expect(reads, 1);
+    },
+  );
+
+  test(
+    'failed folder setup waits for lookup and preserves existing files',
+    () async {
+      final blocked = File('${dir.path}/blocked');
+      await blocked.writeAsString('keep');
+      final other = Journal(journal.root, Directory(blocked.path));
+      final read = Completer<String>();
+      final operation = other.initializeWith(() => read.future);
+      final checked = expectLater(
+        operation,
+        throwsA(isA<FileSystemException>()),
+      );
+      read.complete(id.pin);
+      await checked;
+      expect(await blocked.readAsString(), 'keep');
+      await journal.initialize();
+    },
+  );
+
+  test('startup lookup failures never become a missing identity', () async {
+    final error = StateError('locked');
+    await expectLater(
+      journal.initializeWith<String?>(() => throw error),
+      throwsA(same(error)),
+    );
+    await expectLater(
+      journal.initializeWith<String?>(() async => throw error),
+      throwsA(same(error)),
+    );
+    expect(await journal.initializeWith(() async => id.pin), id.pin);
   });
 
   Future<AppState> load() async {
