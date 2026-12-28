@@ -207,9 +207,14 @@ type smallWindow struct {
 func newSmallWindow(platform string) smallWindow {
 	switch platform {
 	case "darwin":
-		// At most two simultaneous creates/writes per lane, while up to
-		// eight handles can be finishing sync/close in bundle order.
-		return smallWindow{writers: make(chan struct{}, 2), results: pendingFiles}
+		// Keep two writers, but let the reader stage the next file while
+		// both are busy. Any close releases capacity even if the oldest
+		// sync is slow. Only the ordered collector advances progress.
+		return smallWindow{
+			writers: make(chan struct{}, 2),
+			handles: make(chan struct{}, pendingFiles),
+			results: 2 * pendingFiles,
+		}
 	case "windows":
 		// Reuse any of eight closed slots even if an earlier file is
 		// blocked in FlushFileBuffers. Never open a ninth file per lane.
@@ -219,15 +224,11 @@ func newSmallWindow(platform string) smallWindow {
 	}
 }
 
-func (w smallWindow) acquire(stop <-chan struct{}) bool {
+func reserveSlot(stop <-chan struct{}, slots chan struct{}) bool {
 	select {
 	case <-stop:
 		return false
 	default:
-	}
-	slots := w.writers
-	if slots == nil {
-		slots = w.handles
 	}
 	if slots == nil {
 		return true
@@ -360,7 +361,7 @@ func (op *operation) receiveBundle(s spec, conn net.Conn) error {
 			}
 			err := <-head.done
 			if trace != nil {
-				trace.wait += time.Since(started)
+				trace.ordered += time.Since(started)
 			}
 			if err != nil {
 				return err
@@ -391,19 +392,29 @@ func (op *operation) receiveBundle(s spec, conn net.Conn) error {
 			if trace != nil {
 				started = time.Now()
 			}
-			if !window.acquire(op.stop) {
+			if !reserveSlot(op.stop, window.handles) {
 				return invalid
 			}
 			if trace != nil {
-				trace.wait += time.Since(started)
+				trace.handles += time.Since(started)
 			}
 			b := smallBlocks.Get().(*smallFileBlock)
 			conn.SetReadDeadline(time.Now().Add(20 * time.Second))
 			if _, err := io.ReadFull(conn, b[:item.Size]); err != nil {
 				releaseSmall(b)
-				window.written()
 				window.closed()
 				return err
+			}
+			if trace != nil && window.writers != nil {
+				started = time.Now()
+			}
+			if !reserveSlot(op.stop, window.writers) {
+				releaseSmall(b)
+				window.closed()
+				return invalid
+			}
+			if trace != nil && window.writers != nil {
+				trace.writers += time.Since(started)
 			}
 			p := syncResult{item.Size, make(chan error, 1)}
 			pending = append(pending, p)

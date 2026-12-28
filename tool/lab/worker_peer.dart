@@ -37,9 +37,6 @@ Future<void> main(List<String> args) async {
     };
   }
   if (args.first == 'receive' && desktop) {
-    onRangeDrain = (bytes, others, wait, drained) {
-      stdout.writeln('DRAIN_US $bytes $others $wait ${drained ? 1 : 0}');
-    };
     onJournalBatch = (records, wait, flush, elapsed) {
       stdout.writeln('JOURNAL_US $records $wait $flush $elapsed');
     };

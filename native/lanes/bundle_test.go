@@ -144,52 +144,55 @@ func smallPair(t *testing.T) (spec, spec) {
 }
 
 func TestSmallWriteLimit(t *testing.T) {
+	if smallFileBytes != 64<<10 || pendingFiles*smallFileBytes > 2*blockBytes {
+		t.Fatal("incorrect payload budget")
+	}
 	for _, platform := range []string{"darwin", "windows", "linux", "android"} {
 		w := newSmallWindow(platform)
-		want := pendingFiles
-		if platform == "windows" {
-			want *= 2
-		}
-		if w.results != want || smallFileBytes != 64<<10 || pendingFiles*smallFileBytes > 2*blockBytes {
-			t.Fatal("incorrect limits", platform)
-		}
-		stop := make(chan struct{})
-		n := pendingFiles
-		if platform == "darwin" {
-			n = 2
-		}
-		for range n {
-			if !w.acquire(stop) {
-				t.Fatal("unavailable slot")
-			}
-		}
-		w.written()
 		switch platform {
-		case "darwin":
-			if len(w.writers) != 1 || cap(w.writers) != 2 || w.handles != nil {
-				t.Fatal("writer blocked through sync")
+		case "darwin", "windows":
+			if w.results != 2*pendingFiles || cap(w.handles) != pendingFiles {
+				t.Fatal("incorrect result or handle budget", platform)
 			}
-		case "windows":
-			if len(w.handles) != n || cap(w.handles) != n || w.writers != nil {
-				t.Fatal("handle released before close")
+			if platform == "darwin" && cap(w.writers) != 2 || platform == "windows" && w.writers != nil {
+				t.Fatal("incorrect writer budget", platform)
 			}
 		default:
-			if w.handles != nil || w.writers != nil {
-				t.Fatal("extra gate")
+			if w.results != pendingFiles || w.handles != nil || w.writers != nil {
+				t.Fatal("unexpected disk gate", platform)
 			}
 		}
+	}
+}
+
+func TestSmallReadAheadAndCloseReuse(t *testing.T) {
+	w := newSmallWindow("darwin")
+	// Two writes in progress cannot prevent one more read, but that
+	// read cannot open its file until an earlier write has finished.
+	for range 2 {
+		if !reserveSlot(nil, w.handles) || !reserveSlot(nil, w.writers) {
+			t.Fatal("missing write slot")
+		}
+	}
+	if !reserveSlot(nil, w.handles) || len(w.writers) != cap(w.writers) {
+		t.Fatal("no read ahead")
+	}
+	w.written()
+	if !reserveSlot(nil, w.writers) || len(w.handles) != 3 {
+		t.Fatal("write returned handle before close")
+	}
+	w.written()
+	w.written()
+	for range pendingFiles - 3 {
+		reserveSlot(nil, w.handles)
+	}
+	// Keep the first sync pending and finish one later file.
+	w.closed()
+	if !reserveSlot(nil, w.handles) || len(w.handles) != pendingFiles || len(w.writers) != 0 {
+		t.Fatal("later close did not restore capacity")
+	}
+	for range pendingFiles {
 		w.closed()
-		if !w.acquire(stop) {
-			t.Fatal("no reuse")
-		}
-		close(stop)
-		if w.acquire(stop) {
-			t.Fatal("ignored cancellation")
-		}
-		for range n {
-			w.written()
-			w.closed()
-		}
 	}
 }
 
@@ -202,7 +205,7 @@ func TestSmallWindowCleanup(t *testing.T) {
 			t.Fatal(err)
 		}
 		for i, name := range []string{filepath.Dir(path), path, path} {
-			if !w.acquire(op.stop) {
+			if !reserveSlot(op.stop, w.handles) || !reserveSlot(op.stop, w.writers) {
 				t.Fatal("no slot")
 			}
 			if i == 2 {
@@ -224,15 +227,24 @@ func TestSmallWindowCleanup(t *testing.T) {
 func TestSmallWindowCancellation(t *testing.T) {
 	for _, platform := range []string{"darwin", "windows"} {
 		w := newSmallWindow(platform)
-		stop := make(chan struct{})
-		for range cap(w.writers) + cap(w.handles) {
-			w.acquire(stop)
-		}
-		done := make(chan bool, 1)
-		go func() { done <- w.acquire(stop) }()
-		close(stop)
-		if <-done {
-			t.Fatal("cancelled waiter acquired slot")
+		for _, slots := range []chan struct{}{w.handles, w.writers} {
+			stop := make(chan struct{})
+			for range cap(slots) {
+				reserveSlot(stop, slots)
+			}
+			if slots != nil {
+				done := make(chan bool, 1)
+				go func() { done <- reserveSlot(stop, slots) }()
+				close(stop)
+				if <-done || len(slots) != cap(slots) {
+					t.Fatal("cancelled waiter changed capacity")
+				}
+			} else {
+				close(stop)
+			}
+			if reserveSlot(stop, slots) {
+				t.Fatal("ignored cancellation")
+			}
 		}
 	}
 }

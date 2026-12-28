@@ -34,7 +34,6 @@ class Listener:
             env['BYTWEEN_BUNDLE_TIMING']='1'
         self.offers=queue.Queue()
         self.ranges=queue.Queue()
-        self.drains=queue.Queue()
         self.layouts=queue.Queue()
         self.outputs=queue.Queue()
         self.bundle=queue.Queue()
@@ -54,8 +53,6 @@ class Listener:
                 self.layouts.put(line)
             if line.startswith('OUTPUT_IO '):
                 self.outputs.put(line)
-            if line.startswith('DRAIN_US '):
-                self.drains.put(line)
             if line.startswith('RANGE_US '):
                 self.ranges.put(line)
             if line.startswith('BUNDLE_US '):
@@ -224,7 +221,7 @@ def transfer(tool,src,expected,trial,size):
         # Read diagnostics after both clocks. The reader thread is shared
         # with the approval prompt, so no extra traffic goes over the wire.
         for key,channel,fields in [
-            ('bundle_us',server.bundle,'files elapsed wait open write sync close queued direct open_wait'),
+            ('bundle_us',server.bundle,'files elapsed wait open write sync close queued direct open_wait handle_wait writer_wait ordered_wait'),
             ('checkpoint_us',server.checkpoint,'files batches journal tail'),
         ]:
             if key=='bundle_us' and size>65536:
@@ -265,17 +262,6 @@ def transfer(tool,src,expected,trial,size):
             outputs.append(dict(bytes=int(amount),direct=direct=='true',writes=int(writes)))
         assert sum(o['bytes'] for o in outputs)==size and server.outputs.empty()
         diagnostics['range_us']=range_timings(server.ranges,diagnostics['native_ranges'],size)
-        drains=diagnostics['range_drain_us']=[]
-        if sys.platform=='win32':
-            for row in diagnostics['range_us']:
-                if row['bytes'] < 32<<20:
-                    continue
-                parts=server.drains.get(timeout=2).split()[1:]
-                item=dict(zip(('bytes','others','wait','drained'),map(int,parts),strict=True))
-                assert item['bytes']==row['bytes'] and item['drained'] in (0,1)
-                assert 0<=item['wait']<=row['flush'] and item['others']>=0
-                drains.append(item)
-        assert server.drains.empty()
     shutil.rmtree(target)
     if tool=='croc': target.mkdir()
     sample=dict(platform=sys.platform,engine=tool,trial=trial,files=len(files),size=size,

@@ -12,7 +12,6 @@ import 'identity.dart';
 import 'tls_transport.dart';
 import 'writeback.dart';
 import 'range_worker.dart';
-import 'range_writes.dart';
 import 'journal.dart';
 import 'models.dart';
 import 'peer_diagnostics.dart';
@@ -28,9 +27,6 @@ onBundleCheckpoint;
 
 /// Local diagnostic only. No device paths or identities.
 void Function(int bytes, int mode, int elapsedUs)? onRangePreparation;
-
-/// Optional local breakdown of the wait included in flush time.
-void Function(int bytes, int others, int waitUs, bool drained)? onRangeDrain;
 
 /// Timings of one successful single-file range. Parallel ranges overlap.
 /// The worker interval includes negotiation, network I/O and native writes.
@@ -155,8 +151,6 @@ class Receiver {
   final _permits = <String, _Permit>{};
   final _plainSessions = <String, ({String ticket, String key})>{};
   final _busy = <String>{};
-  // Only single-entry jobs participate, so each group covers one file.
-  final _rangeWrites = Expando<RangeWrites>();
   final _uploads = <String, Map<(int, int?), _FileUpload>>{};
   final _deadlines = <String, Timer>{};
   final _connected = <HttpServer>{};
@@ -1372,10 +1366,7 @@ class Receiver {
         job.entries.length == 1 &&
         length >= parallelChunkSize;
     final clock = observe == null && !feedback ? null : Stopwatch();
-    RangeWrite? writing;
     var workerUs = 0, flushUs = 0, journalUs = 0;
-    var waitUs = 0, others = 0;
-    var drained = true;
     Future<void> checkpoint(int cursor) async {
       await handle.flush();
       if (clock != null) flushUs = clock.elapsedMicroseconds - workerUs;
@@ -1435,9 +1426,6 @@ class Receiver {
           parts: parts,
         );
         if (worker == null) return {'unavailable': true};
-        if (feedback) {
-          writing = (_rangeWrites[job] ??= RangeWrites()).begin();
-        }
         final response = request.response;
         var abort = false;
         final task = worker.finish(() => abort || upload.interrupted, (n) {
@@ -1468,19 +1456,7 @@ class Receiver {
         if (inFlight < length) job.addTransferBytes(index, length - inFlight);
         inFlight = length;
         workerUs = clock?.elapsedMicroseconds ?? 0;
-        if (writing != null) {
-          final result = await writing.beforeFlush();
-          others = result.others;
-          drained = result.drained;
-          waitUs = clock!.elapsedMicroseconds - workerUs;
-          upload.checkInterrupted();
-        }
         await checkpoint(offset + length);
-        if (writing != null && onRangeDrain != null) {
-          Zone.current.runGuarded(
-            () => onRangeDrain!(length, others, waitUs, drained),
-          );
-        }
         if (observe != null) {
           Zone.current.runGuarded(
             () => observe(parts, length, workerUs, flushUs, journalUs, stored),
@@ -1489,9 +1465,7 @@ class Receiver {
         return {
           'offset': offset + length,
           if (feedback)
-            // The coordination wait is not disk pressure.
-            'storageBusy':
-                flushUs - waitUs >= 80000 && (flushUs - waitUs) * 3 >= workerUs,
+            'storageBusy': flushUs >= 80000 && flushUs * 3 >= workerUs,
         };
       }
       try {
@@ -1542,7 +1516,6 @@ class Receiver {
         rethrow;
       }
     } finally {
-      writing?.leave();
       writeback?.close();
       job.removeTransferBytes(index, inFlight);
       await handle.close();

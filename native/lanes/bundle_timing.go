@@ -21,9 +21,9 @@ func (t *fileTiming) start() time.Time {
 }
 
 type bundleTiming struct {
-	start time.Time
-	files []fileTiming
-	wait  time.Duration
+	start                     time.Time
+	files                     []fileTiming
+	handles, writers, ordered time.Duration
 }
 
 func newBundleTiming(count int) *bundleTiming {
@@ -52,5 +52,7 @@ func (t *bundleTiming) report() {
 		total.queued += v.queued
 		total.direct += v.direct
 	}
-	fmt.Printf("BUNDLE_US %d %d %d %d %d %d %d %d %d %d\n", len(t.files), time.Since(t.start).Microseconds(), t.wait.Microseconds(), total.open.Microseconds(), total.write.Microseconds(), total.sync.Microseconds(), total.close.Microseconds(), total.queued.Microseconds(), total.direct, total.openWait.Microseconds())
+	wait := t.handles + t.writers + t.ordered
+	fmt.Printf("BUNDLE_US %d %d %d %d %d %d %d %d %d %d %d %d %d\n", len(t.files), time.Since(t.start).Microseconds(), wait.Microseconds(), total.open.Microseconds(), total.write.Microseconds(), total.sync.Microseconds(), total.close.Microseconds(), total.queued.Microseconds(), total.direct, total.openWait.Microseconds(),
+		t.handles.Microseconds(), t.writers.Microseconds(), t.ordered.Microseconds())
 }
