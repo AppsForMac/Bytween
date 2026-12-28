@@ -6,6 +6,61 @@ import 'package:flutter_test/flutter_test.dart';
 
 void main() {
   test(
+    'desktop selection and provider walk agree across windows and folders',
+    () async {
+      final dir = await Directory.systemTemp.createTemp('walk');
+      addTearDown(() => dir.delete(recursive: true));
+      final paths = <String>[];
+      for (var i = 0; i < 65; i++) {
+        final file = File('${dir.path}/${i % 4}/item-$i');
+        await file.create(recursive: true);
+        await file.writeAsString('item $i');
+        paths.add(file.path);
+      }
+      await Directory('${dir.path}/empty').create();
+      for (final roots in [
+        [paths.first],
+        [dir.path],
+        [...paths.reversed, paths.first, paths.last],
+      ]) {
+        final direct = await buildManifest(roots);
+        final provider = await buildManifest(roots, statSource: FileStat.stat);
+        expect(
+          direct.map((e) => e.toJson(local: true)),
+          provider.map((e) => e.toJson(local: true)),
+        );
+      }
+    },
+  );
+
+  test(
+    'a missing item in a later scan window aborts the whole batch',
+    () async {
+      final dir = await Directory.systemTemp.createTemp('missing');
+      addTearDown(() => dir.delete(recursive: true));
+      final file = await File('${dir.path}/source').create();
+      await expectLater(
+        buildManifest([...List.filled(33, file.path), '${dir.path}/missing']),
+        throwsA(isA<FileSystemException>()),
+      );
+    },
+  );
+
+  test('a folder scan never includes linked files or follows cycles', () async {
+    if (Platform.isWindows) return; // Creating links can require elevation.
+    final dir = await Directory.systemTemp.createTemp('links');
+    addTearDown(() => dir.delete(recursive: true));
+    final file = await File('${dir.path}/item').create();
+    final link = await Link('${dir.path}/linked').create(file.path);
+    await Link('${dir.path}/cycle').create(dir.path);
+    expect((await buildManifest([dir.path])).map((e) => e.source), [
+      dir.path,
+      file.path,
+    ]);
+    await expectLater(buildManifest([link.path]), throwsFormatException);
+  });
+
+  test(
     'bounded parallel metadata keeps selection and duplicate-name order',
     () async {
       final dir = await Directory.systemTemp.createTemp('manifest');

@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 import 'dart:math';
 
 import 'package:crypto/crypto.dart';
@@ -272,28 +273,74 @@ Future<List<Entry>> buildManifest(
   List<String> roots, {
   Future<FileStat> Function(String)? statSource,
 }) async {
+  // Keep provider handles and filesystem overrides on their owning isolate.
+  final desktop = Platform.isLinux || Platform.isMacOS || Platform.isWindows;
+  if (desktop && statSource == null && IOOverrides.current == null) {
+    if (roots.length == 1) {
+      final path = roots.single;
+      final type = await FileSystemEntity.type(path, followLinks: false);
+      if (type != FileSystemEntityType.directory) {
+        // A single file needs neither a worker nor a directory stream.
+        final name = cleanName(p.basename(p.normalize(path)));
+        final entry = await _localEntry(path, name, type, null, false);
+        return _checkedManifest([?entry]);
+      }
+      return _scanOnWorker([path]);
+    }
+    if (roots.length >= 8) {
+      return _scanOnWorker(List<String>.of(roots));
+    }
+  }
+  return _scanManifest(roots, statSource, false);
+}
+
+// Run one bounded, streaming walk per selection. Each no-follow type check
+// and stat stays on the worker instead of queuing two async requests per
+// file. Recheck the root there too before descending into a directory.
+Future<List<Entry>> _scanOnWorker(List<String> roots) => Isolate.run(
+  () => _scanManifest(roots, null, true),
+  debugName: 'Read selected file details',
+);
+
+Future<Entry?> _localEntry(
+  String source,
+  String relative,
+  FileSystemEntityType type,
+  Future<FileStat> Function(String)? statSource,
+  bool worker,
+) async {
+  if (type == FileSystemEntityType.link) return null;
+  if (type == FileSystemEntityType.directory) {
+    return Entry(relative, 0, directory: true, source: source);
+  }
+  if (type != FileSystemEntityType.file) {
+    throw FileSystemException('Source is unavailable', source);
+  }
+  final info = worker
+      ? FileStat.statSync(source)
+      : await (statSource?.call(source) ?? File(source).stat());
+  if (info.type != FileSystemEntityType.file) {
+    throw const FileSystemException('A selected file is unavailable.');
+  }
+  return Entry(
+    relative,
+    info.size,
+    source: source,
+    modified: info.modified.millisecondsSinceEpoch,
+  );
+}
+
+Future<List<Entry>> _scanManifest(
+  List<String> roots,
+  Future<FileStat> Function(String)? statSource,
+  bool onWorker,
+) async {
   final entries = <Entry>[];
-  // Inspect siblings in a bounded window. Keep selection order, name
-  // de-duplication and depth-first folder expansion independent of IO timing.
   Future<Entry?> inspect(String source, String relative) async {
-    final type = await FileSystemEntity.type(source, followLinks: false);
-    if (type == FileSystemEntityType.link) return null;
-    if (type == FileSystemEntityType.directory) {
-      return Entry(relative, 0, directory: true, source: source);
-    }
-    if (type != FileSystemEntityType.file) {
-      throw FileSystemException('Source is unavailable', source);
-    }
-    final info = await (statSource?.call(source) ?? File(source).stat());
-    if (info.type != FileSystemEntityType.file) {
-      throw const FileSystemException('A selected file is unavailable.');
-    }
-    return Entry(
-      relative,
-      info.size,
-      source: source,
-      modified: info.modified.millisecondsSinceEpoch,
-    );
+    final type = onWorker
+        ? FileSystemEntity.typeSync(source, followLinks: false)
+        : await FileSystemEntity.type(source, followLinks: false);
+    return _localEntry(source, relative, type, statSource, onWorker);
   }
 
   Future<void> walk(Stream<String> paths, String prefix) async {
@@ -318,7 +365,13 @@ Future<List<Entry>> buildManifest(
         }
       }
 
-      await Future.wait(List.generate(min(8, window.length), (_) => worker()));
+      if (onWorker) {
+        await worker();
+      } else {
+        await Future.wait(
+          List.generate(min(8, window.length), (_) => worker()),
+        );
+      }
       window.clear();
       for (final item in items.whereType<Entry>()) {
         if (entries.length >= maxEntries) {
@@ -341,6 +394,10 @@ Future<List<Entry>> buildManifest(
   }
 
   await walk(Stream.fromIterable(roots), '');
+  return _checkedManifest(entries);
+}
+
+List<Entry> _checkedManifest(List<Entry> entries) {
   for (final entry in entries) {
     entry._validateFields();
   }
