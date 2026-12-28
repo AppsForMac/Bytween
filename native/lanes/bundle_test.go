@@ -310,7 +310,7 @@ func TestSmallWindowCleanup(t *testing.T) {
 			b := smallBlocks.Get().(*smallFileBlock)
 			b[0] = 42
 			done := make(chan error, 1)
-			op.saveSmall(bundleFile{Path: name, Size: 1}, b, nil, w, func(err error) { done <- err })
+			op.queueSmall(bundleFile{Path: name, Size: 1}, b, nil, w, func(err error) { done <- err })
 			err := <-done
 			if (err == nil) != (i == 1) || len(w.writers)+len(w.handles) != 0 || op.bytes.Load() != 0 {
 				t.Fatalf("%s case %d: %v", platform, i, err)
@@ -474,7 +474,7 @@ func TestSmallOpenPrecedesWriter(t *testing.T) {
 		b := smallBlocks.Get().(*smallFileBlock)
 		b[0] = 17
 		done := make(chan error, 1)
-		go op.saveSmall(bundleFile{Path: path, Size: 1}, b, nil, w, func(err error) { done <- err })
+		op.queueSmall(bundleFile{Path: path, Size: 1}, b, nil, w, func(err error) { done <- err })
 		deadline := time.Now().Add(3 * time.Second)
 		for len(w.writers) == 0 && time.Now().Before(deadline) {
 			time.Sleep(time.Millisecond)
@@ -709,7 +709,8 @@ func TestWriterCancellationDuringSync(t *testing.T) {
 // submitter or advance the durable prefix past an unfinished earlier file.
 func TestWriterPublishesWithoutSubmitter(t *testing.T) {
 	op := &operation{stop: make(chan struct{})}
-	w := smallWindow{handles: make(chan struct{}, 2), writers: make(chan func(), 2)}
+	w := smallWindow{handles: make(chan struct{}, 2), writers: make(chan func(), 2), dispatch: newFileWorkers(1)}
+	defer close(w.dispatch)
 	files := []bundleFile{{Path: filepath.Join(t.TempDir(), "a"), Size: 1}, {Path: filepath.Join(t.TempDir(), "b"), Size: 2}}
 	prefix := bundlePrefix{op: op, files: files, timing: &prefixTiming{}}
 	var timings [2]fileTiming
@@ -720,8 +721,11 @@ func TestWriterPublishesWithoutSubmitter(t *testing.T) {
 		b[0], b[1] = 42, 43
 		results[i] = make(chan error, 1)
 		// Submission returns even when neither writer has started.
-		op.saveSmall(file, b, &timings[i], w, prefix.result(i, &timings[i], results[i]))
+		op.queueSmall(file, b, &timings[i], w, prefix.result(i, &timings[i], results[i]))
 	}
+	drained := make(chan struct{})
+	w.dispatch <- func() { close(drained) }
+	<-drained
 	if len(w.writers) != 2 || len(w.handles) != 2 || op.bytes.Load() != 0 {
 		t.Fatal("unexpected early completion")
 	}
@@ -761,7 +765,11 @@ func TestCancelledLaneDrainsAllQueuedFiles(t *testing.T) {
 		b := smallBlocks.Get().(*smallFileBlock)
 		b[0] = 9
 		results[i] = make(chan error, 1)
-		op.saveSmall(files[i], b, nil, w, prefix.result(i, nil, results[i]))
+		op.queueSmall(files[i], b, nil, w, prefix.result(i, nil, results[i]))
+	}
+	deadline := time.Now().Add(3 * time.Second)
+	for len(w.writers) != pendingFiles && time.Now().Before(deadline) {
+		time.Sleep(time.Millisecond)
 	}
 	if len(w.writers) != pendingFiles {
 		t.Fatal("missing queued files")
@@ -997,5 +1005,70 @@ func TestBundleSnapshotIsReadOnly(t *testing.T) {
 	running.Store(id, other)
 	if syncedBundleBytes(id) != 0 {
 		t.Fatal("ordinary buffered bytes exposed")
+	}
+}
+
+// Tests of the open gate inspect the handle after the callback returns.
+func openSmall(stop <-chan struct{}, item bundleFile, pool *openPool, timing *fileTiming, ready func(*os.File)) (*os.File, error) {
+	done := make(chan struct{})
+	var f *os.File
+	var err error
+	submitSmall(stop, item, pool, timing, timing.start(), func(file *os.File, e error) {
+		f, err = file, e
+		if e == nil {
+			ready(file)
+		}
+		close(done)
+	})
+	<-done
+	return f, err
+}
+
+func TestOrderedOpenDispatch(t *testing.T) {
+	for _, cancel := range []bool{false, true} {
+		op := &operation{stop: make(chan struct{})}
+		pool := newOpenPool(1)
+		defer close(pool.jobs)
+		blocked := make(chan struct{})
+		pool.submit(nil, func() { <-blocked })
+		w := smallWindow{dispatch: newFileWorkers(1), opens: pool, handles: make(chan struct{}, pendingFiles)}
+		defer close(w.dispatch)
+		dir := t.TempDir()
+		completed := make(chan int, pendingFiles)
+		for i := range pendingFiles {
+			reserveSlot(op.stop, w.handles)
+			b := smallBlocks.Get().(*smallFileBlock)
+			b[0] = byte(i + 1)
+			item := bundleFile{Path: filepath.Join(dir, strconv.Itoa(i)), Size: 1}
+			op.queueSmall(item, b, nil, w, func(err error) {
+				if (cancel && err != invalid) || (!cancel && err != nil) {
+					t.Errorf("file %d: %v", i, err)
+				}
+				completed <- i
+			})
+		}
+		if cancel {
+			close(op.stop)
+			defer close(blocked)
+		} else {
+			close(blocked)
+		}
+		for i := range pendingFiles {
+			select {
+			case got := <-completed:
+				if got != i {
+					t.Fatalf("file %d overtook %d", got, i)
+				}
+			case <-time.After(3 * time.Second):
+				t.Fatal("dispatch did not drain")
+			}
+			data, err := os.ReadFile(filepath.Join(dir, strconv.Itoa(i)))
+			if (cancel && !os.IsNotExist(err)) || (!cancel && (err != nil || !bytes.Equal(data, []byte{byte(i + 1)}))) {
+				t.Fatal(i, data, err)
+			}
+		}
+		if len(w.handles) != 0 || op.bytes.Load() != 0 {
+			t.Fatal("leaked handles or early progress")
+		}
 	}
 }
