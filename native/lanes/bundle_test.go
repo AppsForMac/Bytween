@@ -156,7 +156,7 @@ func TestSmallWriteLimit(t *testing.T) {
 			if w.results != 2*pendingFiles || cap(w.handles) != pendingFiles {
 				t.Fatal("incorrect result or handle budget", platform)
 			}
-			if platform == "darwin" && (cap(w.writers) != pendingFiles || writersPerLane != 2) || platform == "windows" && w.writers != nil {
+			if platform == "darwin" && (cap(w.writers) != pendingFiles || writersPerLane != 2 || cap(w.syncers) != pendingFiles || syncersPerLane != 2) || platform == "windows" && w.writers != nil {
 				t.Fatal("incorrect writer budget", platform)
 			}
 		default:
@@ -224,7 +224,7 @@ func TestSmallReadAheadAndCloseReuse(t *testing.T) {
 
 func queuedResult(w smallWindow, timing *fileTiming, save func() error) <-chan error {
 	done := make(chan error, 1)
-	w.queueWrite(timing, save, func(err error) { done <- err })
+	w.queueWrite(timing, func() { done <- save() })
 	return done
 }
 
@@ -623,7 +623,7 @@ func (s *stagedSave) Close() error {
 	return nil
 }
 
-func TestWriterOwnsSaveThroughClose(t *testing.T) {
+func TestQueuedSaveThroughClose(t *testing.T) {
 	for _, tc := range []struct {
 		failAt byte
 		calls  string
@@ -632,7 +632,7 @@ func TestWriterOwnsSaveThroughClose(t *testing.T) {
 		{'w', "wc", io.ErrShortWrite}, {'s', "wsc", io.ErrUnexpectedEOF}, {'c', "wsc", io.ErrClosedPipe}, {0, "wsc", nil},
 	} {
 		op := &operation{stop: make(chan struct{})}
-		w := smallWindow{handles: make(chan struct{}, 1), writers: make(chan func(), 1)}
+		w := smallWindow{handles: make(chan struct{}, 1), writers: make(chan func(), 1), syncers: make(chan func(), 1)}
 		reserveSlot(nil, w.handles)
 		f := &stagedSave{failAt: tc.failAt}
 		b := smallBlocks.Get().(*smallFileBlock)
@@ -642,11 +642,20 @@ func TestWriterOwnsSaveThroughClose(t *testing.T) {
 		}
 		timing := &fileTiming{}
 		result := make(chan error, 1)
-		w.queueWrite(timing, func() error { return op.finishSmall(f, b, 1, timing, w) }, p.result(0, timing, result))
+		w.queueWrite(timing, func() { op.finishSmall(f, b, 1, timing, w, p.result(0, timing, result)) })
 		if op.bytes.Load() != 0 {
 			t.Fatal("published before close")
 		}
 		(<-w.writers)()
+		if tc.failAt != 'w' {
+			if f.calls != "w" || len(w.syncers) != 1 || len(result) != 0 || len(w.handles) != 1 || op.bytes.Load() != 0 {
+				t.Fatal("premature completion")
+			}
+			(<-w.syncers)()
+		}
+		if len(w.syncers) != 0 {
+			t.Fatal("extra sync")
+		}
 		if f.calls != tc.calls || len(w.handles) != 0 || len(result) != 1 {
 			t.Fatal(f.calls, tc.calls)
 		}
@@ -666,7 +675,8 @@ func TestWriterCancellationDuringSync(t *testing.T) {
 	reserveSlot(nil, w.handles)
 	f := &stagedSave{syncing: make(chan struct{}), release: make(chan struct{}), failAt: 's'}
 	b := smallBlocks.Get().(*smallFileBlock)
-	done := queuedResult(w, nil, func() error { return op.finishSmall(f, b, 1, nil, w) })
+	done := make(chan error, 1)
+	w.queueWrite(nil, func() { op.finishSmall(f, b, 1, nil, w, func(err error) { done <- err }) })
 	select {
 	case <-f.syncing:
 	case <-time.After(3 * time.Second):
@@ -772,5 +782,103 @@ func TestCancelledLaneDrainsAllQueuedFiles(t *testing.T) {
 	}
 	if op.bytes.Load() != 0 || len(w.handles)+len(w.writers) != 0 {
 		t.Fatal("stale progress or handle")
+	}
+}
+
+// Two blocked syncs must not prevent writes to the remaining six files.
+// A later successful close must still wait for a gap in durable progress.
+func TestWritersRunWhileSyncsBlocked(t *testing.T) {
+	op := &operation{stop: make(chan struct{})}
+	w := newSmallWindow("darwin", op.stop)
+	defer w.finish()
+	release := make(chan struct{})
+	defer func() {
+		if release != nil {
+			close(release)
+		}
+	}()
+	files := make([]bundleFile, pendingFiles)
+	for i := range files {
+		files[i].Size = 1
+	}
+	prefix := bundlePrefix{op: op, files: files}
+	var saves [pendingFiles]stagedSave
+	var results [pendingFiles]chan error
+	for i := range saves {
+		f := &saves[i]
+		if i < syncersPerLane {
+			f.syncing = make(chan struct{})
+			f.release = release
+		}
+		if i == 2 {
+			f.failAt = 's'
+		}
+		reserveSlot(nil, w.handles)
+		b := smallBlocks.Get().(*smallFileBlock)
+		b[0] = 42
+		results[i] = make(chan error, 1)
+		queued := make(chan struct{})
+		w.queueWrite(nil, func() {
+			op.finishSmall(f, b, 1, nil, w, prefix.result(i, nil, results[i]))
+			close(queued)
+		})
+		select {
+		case <-queued:
+		case <-time.After(3 * time.Second):
+			t.Fatal("writer held by sync", i)
+		}
+		if f.syncing != nil {
+			select {
+			case <-f.syncing:
+			case <-time.After(3 * time.Second):
+				t.Fatal("sync never started")
+			}
+		} else if f.calls != "w" {
+			t.Fatal("unexpected save before a sync worker was available")
+		}
+	}
+	if len(w.syncers) != pendingFiles-syncersPerLane || len(w.handles) != pendingFiles || op.bytes.Load() != 0 {
+		t.Fatal("invalid queue or early progress")
+	}
+	close(release)
+	release = nil
+	for i, result := range results {
+		select {
+		case err := <-result:
+			if (i == 2 && err != io.ErrUnexpectedEOF) || (i != 2 && err != nil) || saves[i].calls != "wsc" {
+				t.Fatal(i, err, saves[i].calls)
+			}
+		case <-time.After(3 * time.Second):
+			t.Fatal("blocked on result", i)
+		}
+	}
+	if len(w.syncers)+len(w.handles) != 0 || op.bytes.Load() != 2 {
+		t.Fatal("handle leak or progress beyond failed sync")
+	}
+}
+
+// Once submitted, a handle cannot be abandoned even if the reader stops.
+func TestQueuedSyncRetainsHandleOnStop(t *testing.T) {
+	op := &operation{stop: make(chan struct{})}
+	w := smallWindow{handles: make(chan struct{}, 1), syncers: make(chan func(), 1)}
+	reserveSlot(nil, w.handles)
+	f := &stagedSave{}
+	result := make(chan error, 1)
+	op.finishSmall(f, smallBlocks.Get().(*smallFileBlock), 1, nil, w, func(err error) { result <- err })
+	close(op.stop)
+	if len(w.syncers) != 1 || len(result) != 0 || len(w.handles) != 1 || f.calls != "w" {
+		t.Fatal("abandoned queued file")
+	}
+	(<-w.syncers)()
+	if len(result) != 1 || len(w.handles) != 0 {
+		t.Fatal("missing close or result")
+	}
+	err := <-result
+	if bundleDisk.flushes == nil {
+		if f.calls != "wsc" || err != nil {
+			t.Fatal(f.calls, err)
+		}
+	} else if f.calls != "wc" || err != invalid {
+		t.Fatal(f.calls, err)
 	}
 }
