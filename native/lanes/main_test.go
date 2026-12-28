@@ -371,3 +371,79 @@ func TestRecordBuffersNeverShareActiveLanes(t *testing.T) {
 		t.Fatal("idle capacity exceeded")
 	}
 }
+
+func TestPinnedReadGate(t *testing.T) {
+	for _, mode := range []string{"allow", "reject", "stop"} {
+		op := &operation{stop: make(chan struct{})}
+		first := make(chan struct{})
+		reads, writes := 0, 0
+		ready := false
+		err := op.pumpWithSetup(blockBytes+1, func(b []byte, pos int64) error {
+			reads++
+			if pos == 0 {
+				close(first)
+			}
+			b[0] = byte(reads)
+			return nil
+		}, func(b []byte) error {
+			writes++
+			if !ready || b[0] != byte(writes) {
+				t.Fatal("premature or out-of-order write")
+			}
+			return nil
+		}, nil, func() error {
+			select {
+			case <-first:
+			case <-time.After(2 * time.Second):
+				t.Error("local read did not overlap authentication")
+				return invalid
+			}
+			if mode == "reject" {
+				return invalid
+			}
+			if mode == "stop" {
+				close(op.stop)
+				return nil
+			}
+			ready = true
+			return nil
+		})
+		if mode == "allow" {
+			if err != nil || reads != 2 || writes != 2 || op.bytes.Load() != blockBytes+1 {
+				t.Fatal("incomplete transfer", err)
+			}
+		} else if err == nil || reads != 1 || writes != 0 || op.bytes.Load() != 0 {
+			t.Fatal("failed setup released data", mode, err, reads, writes)
+		}
+	}
+}
+
+func TestPinnedSourceError(t *testing.T) {
+	s, _ := pair(t)
+	if err := os.Remove(s.Path); err != nil {
+		t.Fatal(err)
+	}
+	op := &operation{stop: make(chan struct{})}
+	err := op.sendPinnedRange(s, func() error { return nil }, func([]byte) error { t.Fatal("wrote absent file"); return nil })
+	if !os.IsNotExist(err) || op.bytes.Load() != 0 {
+		t.Fatal("source error lost", err)
+	}
+}
+
+func TestInvalidReceiverKeyBeforeAccept(t *testing.T) {
+	_, d := pair(t)
+	d.Key = "invalid"
+	ln, err := listen("127.0.0.1", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan struct{})
+	defer close(done)
+	started := time.Now()
+	if err := (&operation{stop: make(chan struct{})}).transfer(d, ln, done); err == nil || time.Since(started) > 2*time.Second {
+		t.Fatal("waited for peer before detecting bad identity", err)
+	}
+	if _, err := ln.Accept(); err == nil {
+		t.Fatal("listener left open")
+	}
+}

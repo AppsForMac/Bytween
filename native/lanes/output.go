@@ -64,7 +64,7 @@ func (op *operation) receiveFileRange(pool writePool, length int64, read func([]
 		}
 		return nil
 	}
-	return op.pumpBuffers(pair[0][:], pair[1][:], length, fill, write, interrupt)
+	return op.pumpBuffers(pair[0][:], pair[1][:], length, fill, write, interrupt, nil)
 }
 
 // Size only a newly created staging file, before any workers can open it.

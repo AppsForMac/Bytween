@@ -223,6 +223,7 @@ func start(s spec) (int64, error) {
 
 func (op *operation) transfer(s spec, ln *net.TCPListener, done <-chan struct{}) (result error) {
 	receiving := ln != nil
+	var cert tls.Certificate
 	var conn net.Conn
 	var err error
 	if receiving {
@@ -235,6 +236,14 @@ func (op *operation) transfer(s spec, ln *net.TCPListener, done <-chan struct{})
 			}
 		}()
 		ln.SetDeadline(time.Now().Add(setupTimeout))
+		// Parse this lane's local identity while the authenticated control
+		// response delivers the endpoint. The listener is already bound.
+		if !s.Plain {
+			cert, err = tls.X509KeyPair([]byte(s.Cert), []byte(s.Key))
+			if err != nil {
+				return err
+			}
+		}
 		conn, err = ln.Accept()
 		if err != nil {
 			return receiveResult(err, acceptDeadline)
@@ -267,6 +276,7 @@ func (op *operation) transfer(s spec, ln *net.TCPListener, done <-chan struct{})
 	raw.SetDeadline(time.Now().Add(setupTimeout))
 	var mac hash.Hash
 	var batch *batchConn
+	var authenticate func() error
 	if s.Plain {
 		// Only the isolated test adapter enables clear payloads. The one-use
 		// authentication key travels exclusively over the pinned control channel.
@@ -274,10 +284,6 @@ func (op *operation) transfer(s spec, ln *net.TCPListener, done <-chan struct{})
 	} else {
 		cfg := &tls.Config{MinVersion: tls.VersionTLS13, DynamicRecordSizingDisabled: true}
 		if receiving {
-			cert, err := tls.X509KeyPair([]byte(s.Cert), []byte(s.Key))
-			if err != nil {
-				return err
-			}
 			cfg.Certificates = []tls.Certificate{cert}
 			transport := raw
 			if s.Length >= blockBytes {
@@ -309,12 +315,29 @@ func (op *operation) transfer(s spec, ln *net.TCPListener, done <-chan struct{})
 			}
 			batch = &batchConn{Conn: raw}
 			conn = tls.Client(batch, cfg)
-			if _, err = conn.Write([]byte(s.Ticket)); err != nil {
-				return err
+			authenticate = func() error {
+				// Write drives the TLS handshake and pin check first.
+				n, e := conn.Write([]byte(s.Ticket))
+				if e != nil {
+					return e
+				}
+				if n != len(s.Ticket) {
+					return io.ErrShortWrite
+				}
+				batch.pending = outgoingRecords.take(raw)
+				return nil
 			}
-			// Enough space for one full payload block and TLS record overhead.
-			batch.pending = outgoingRecords.take(raw)
-			defer outgoingRecords.release(batch.pending)
+			defer func() {
+				if batch.pending != nil {
+					outgoingRecords.release(batch.pending)
+				}
+			}()
+			// Document providers and bundles keep their original open order.
+			if s.Files != nil || s.FD != 0 {
+				if err = authenticate(); err != nil {
+					return err
+				}
+			}
 		}
 	}
 	writePayload := func(block []byte) error {
@@ -338,6 +361,9 @@ func (op *operation) transfer(s spec, ln *net.TCPListener, done <-chan struct{})
 			return op.receiveBundle(s, conn)
 		}
 		return op.sendBundle(s, writePayload)
+	}
+	if authenticate != nil && s.Files == nil && s.FD == 0 {
+		return op.sendPinnedRange(s, authenticate, writePayload)
 	}
 	flag := os.O_RDONLY
 	if receiving {

@@ -2,6 +2,7 @@ package main
 
 import (
 	"io"
+	"os"
 	"sync"
 )
 
@@ -36,15 +37,19 @@ func (op *operation) receiveRange(length int64, read func([]byte) error, write f
 }
 
 func (op *operation) pumpRange(length int64, read func([]byte, int64) error, write func([]byte) error, interrupt func()) error {
+	return op.pumpWithSetup(length, read, write, interrupt, nil)
+}
+
+func (op *operation) pumpWithSetup(length int64, read func([]byte, int64) error, write func([]byte) error, interrupt func(), authenticate func() error) error {
 	a, b := blocks.Get().(*payloadBlock), blocks.Get().(*payloadBlock)
 	defer releaseBlock(a)
 	defer releaseBlock(b)
-	return op.pumpBuffers(a[:], b[:], length, read, write, interrupt)
+	return op.pumpBuffers(a[:], b[:], length, read, write, interrupt, authenticate)
 }
 
 // The unbuffered handoff is intentional. Once a writer accepts B it has
 // finished using A, so only then may the reader fill A again.
-func (op *operation) pumpBuffers(a, b []byte, length int64, read func([]byte, int64) error, write func([]byte) error, interrupt func()) error {
+func (op *operation) pumpBuffers(a, b []byte, length int64, read func([]byte, int64) error, write func([]byte) error, interrupt func(), authenticate func() error) error {
 	ready := make(chan []byte)
 	quit := make(chan struct{})
 	result := make(chan error, 1)
@@ -70,6 +75,23 @@ func (op *operation) pumpBuffers(a, b []byte, length int64, read func([]byte, in
 		}
 		result <- nil
 	}()
+	// The unbuffered channel bounds speculative local work to one block.
+	// Nothing reaches write or progress until the pinned connection is ready.
+	if authenticate != nil {
+		err := authenticate()
+		if err == nil {
+			select {
+			case <-op.stop:
+				err = invalid
+			default:
+			}
+		}
+		if err != nil {
+			close(quit)
+			<-result
+			return err
+		}
+	}
 	for buf := range ready {
 		if err := write(buf); err != nil {
 			close(quit)
@@ -82,4 +104,36 @@ func (op *operation) pumpBuffers(a, b []byte, length int64, read func([]byte, in
 		op.bytes.Add(int64(len(buf)))
 	}
 	return <-result
+}
+
+// Only locally selected ordinary files use this path. The receiver still
+// opens its destination after authenticating the one-use ticket.
+func (op *operation) sendPinnedRange(s spec, authenticate func() error, write func([]byte) error) (result error) {
+	var f *os.File
+	defer func() {
+		if f != nil {
+			if err := f.Close(); result == nil {
+				result = err
+			}
+		}
+	}()
+	read := func(buf []byte, pos int64) error {
+		if f == nil {
+			var err error
+			f, err = openTransfer(s.Path, os.O_RDONLY)
+			if err != nil {
+				return err
+			}
+			info, err := f.Stat()
+			if err != nil || !info.Mode().IsRegular() {
+				return invalid
+			}
+		}
+		n, err := f.ReadAt(buf, s.Offset+pos)
+		if err == nil && n != len(buf) {
+			return io.ErrUnexpectedEOF
+		}
+		return err
+	}
+	return op.pumpWithSetup(s.Length, read, write, nil, authenticate)
 }
