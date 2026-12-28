@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 )
 
 func bundlePair(t *testing.T) (spec, spec) {
@@ -167,8 +168,7 @@ func TestSmallWriteLimit(t *testing.T) {
 
 func TestSmallReadAheadAndCloseReuse(t *testing.T) {
 	w := newSmallWindow("darwin")
-	// Two writes in progress cannot prevent one more read, but that
-	// read cannot open its file until an earlier write has finished.
+	// Busy writers must not block another read or consume its handle.
 	for range 2 {
 		if !reserveSlot(nil, w.handles) || !reserveSlot(nil, w.writers) {
 			t.Fatal("missing write slot")
@@ -205,7 +205,7 @@ func TestSmallWindowCleanup(t *testing.T) {
 			t.Fatal(err)
 		}
 		for i, name := range []string{filepath.Dir(path), path, path} {
-			if !reserveSlot(op.stop, w.handles) || !reserveSlot(op.stop, w.writers) {
+			if !reserveSlot(op.stop, w.handles) {
 				t.Fatal("no slot")
 			}
 			if i == 2 {
@@ -330,6 +330,53 @@ func TestSmallBundleTruncationAndStop(t *testing.T) {
 		}
 		if _, e := os.Stat(d.Files[0].Path); !os.IsNotExist(e) {
 			t.Fatal("opened incomplete input")
+		}
+	}
+}
+
+func TestSmallOpenPrecedesWriter(t *testing.T) {
+	for _, cancel := range []bool{false, true} {
+		w := newSmallWindow("darwin")
+		op := &operation{stop: make(chan struct{})}
+		for range cap(w.writers) {
+			reserveSlot(nil, w.writers)
+		}
+		reserveSlot(nil, w.handles)
+		path := filepath.Join(t.TempDir(), "pending")
+		b := smallBlocks.Get().(*smallFileBlock)
+		b[0] = 17
+		done := make(chan error, 1)
+		go func() { done <- op.saveSmall(bundleFile{Path: path, Size: 1}, b, nil, w) }()
+		deadline := time.Now().Add(3 * time.Second)
+		for {
+			info, err := os.Stat(path)
+			if err == nil && info.Size() == 0 {
+				break
+			}
+			if !os.IsNotExist(err) || time.Now().After(deadline) {
+				close(op.stop)
+				t.Fatal("expected an empty staged file before writer release", err, <-done)
+			}
+			time.Sleep(time.Millisecond)
+		}
+		if cancel {
+			close(op.stop)
+		} else {
+			w.written()
+		}
+		err := <-done
+		if cancel {
+			if err != invalid {
+				t.Fatal("unexpected cancellation", err)
+			}
+			w.written()
+		} else if err != nil {
+			t.Fatal(err)
+		}
+		w.written()
+		data, err := os.ReadFile(path)
+		if err != nil || (cancel && len(data) != 0) || (!cancel && !bytes.Equal(data, []byte{17})) || len(w.handles)+len(w.writers) != 0 {
+			t.Fatal("wrong payload or slot leak", cancel, data, err)
 		}
 	}
 }

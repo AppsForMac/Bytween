@@ -24,6 +24,14 @@ class _LoopbackTestBinding extends AutomatedTestWidgetsFlutterBinding {
   bool get overrideHttpClient => false;
 }
 
+class _BlockedSave extends Journal {
+  _BlockedSave(super.root, super.received);
+  final save = Completer<void>();
+
+  @override
+  Future<void> write(Job job) => save.future;
+}
+
 class _ParallelJournal extends Journal {
   _ParallelJournal(super.root, super.received);
 
@@ -312,6 +320,60 @@ void main() {
       expect(valid(receiverId.pin), isFalse);
     },
   );
+
+  test('early signing never sends through a failed recovery save', () async {
+    await startReceiver();
+    final blocked = _BlockedSave(source.root, source.received);
+    final phases = <String>[];
+    onSetupPhase = phases.add;
+    addTearDown(() => onSetupPhase = null);
+    final sender = Sender(blocked, () => 'Sender', senderId, () {});
+    final pending = sender.create(peer, [
+      const Entry('test', 42),
+    ], encrypted: true);
+    expect(phases, ['signStart', 'signReady']);
+    expect(offers, 0);
+    blocked.save.completeError(const FileSystemException('save failed'));
+    await expectLater(pending, throwsA(isA<FileSystemException>()));
+    expect(offers, 0);
+    expect(phases, isNot(contains('created')));
+  });
+
+  for (final change in ['none', 'name', 'entries', 'endpoint']) {
+    test('prepared offer rechecks signed inputs with change $change', () async {
+      final phases = <String>[];
+      onSetupPhase = phases.add;
+      addTearDown(() => onSetupPhase = null);
+      String name = 'Original';
+      final entries = [const Entry('one', 42)];
+      await startReceiver(
+        onOffer: (offer) {
+          expect(offer.job.peer.name, name);
+          expect(offer.job.entries.single.path, entries.single.path);
+          offer.decide(false);
+        },
+      );
+      final sender = Sender(source, () => name, senderId, () {});
+      final job = await sender.create(peer, entries, encrypted: true);
+      expect(offers, 0);
+      if (change == 'name') name = 'Updated';
+      if (change == 'entries') entries[0] = const Entry('two', 42);
+      await sender.run(job, endpoint: change == 'endpoint' ? peer : null);
+      expect(offers, 1);
+      expect(job.state, JobState.declined, reason: job.error);
+      expect(
+        phases,
+        containsAllInOrder([
+          'signStart',
+          'signReady',
+          'created',
+          'signed',
+          'sendingOffer',
+        ]),
+      );
+      expect(phases.contains('signReuse'), change == 'none');
+    });
+  }
 
   test('offer timing is local and reported only after a decision', () async {
     final traces = <List<int>>[];

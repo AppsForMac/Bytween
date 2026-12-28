@@ -366,6 +366,13 @@ class Sender {
   final Future<SourceLease> Function(String)? openSource;
   final _running = <String, _Channels>{};
 
+  // A single use on the same sender and job. The job fixes the token,
+  // encryption and ID. Recheck all other signed inputs before reuse.
+  final _prepared =
+      Expando<
+        ({Peer peer, String name, List<Entry> entries, Uint8List bytes})
+      >();
+
   /// Byte progress is reported at most about ten times a second; state
   /// changes still call [onUpdate] directly.
   late final _progress = UpdateThrottle(onProgress ?? onUpdate);
@@ -415,7 +422,37 @@ class Sender {
       created: DateTime.now(),
       state: queued ? JobState.queued : JobState.waiting,
     );
-    await journal.write(job);
+    final saved = journal.write(job);
+    // Only prepare immediate, directly verified offers. The first record
+    // save has started, but no request can leave until both saves succeed.
+    if (!queued &&
+        !receiverConnects &&
+        peer.invite == null &&
+        _probed[peer] != null &&
+        entries.length < 1500) {
+      try {
+        onSetupPhase?.call('signStart');
+        final name = selfName();
+        final snapshot = List<Entry>.of(entries, growable: false);
+        final bytes = _signedOffer(job, null, name);
+        if (bytes.length <= 128 * 1024) {
+          _prepared[job] = (
+            peer: peer,
+            name: name,
+            entries: snapshot,
+            bytes: bytes,
+          );
+        }
+        onSetupPhase?.call('signReady');
+      } on Exception {
+        // Preparation is optional. Normal signing still has to succeed in run.
+        _prepared[job] = null;
+      } finally {
+        await saved;
+      }
+    } else {
+      await saved;
+    }
     onSetupPhase?.call('created');
     return job;
   }
@@ -475,7 +512,24 @@ class Sender {
       final saved = journal.write(job);
       final Uint8List? envelope;
       try {
-        envelope = reconnect ? null : _signedOffer(job, connectedInvite);
+        final ready = _prepared[job];
+        _prepared[job] = null;
+        if (reconnect) {
+          envelope = null;
+        } else {
+          final name = selfName();
+          if (ready != null &&
+              connectedSocket == null &&
+              connectedInvite == null &&
+              identical(ready.peer, job.peer) &&
+              ready.name == name &&
+              _sameEntries(ready.entries, job.entries)) {
+            envelope = ready.bytes;
+            onSetupPhase?.call('signReuse');
+          } else {
+            envelope = _signedOffer(job, connectedInvite, name);
+          }
+        }
         onSetupPhase?.call('signed');
       } finally {
         await saved;
@@ -1383,11 +1437,20 @@ class Sender {
     }
   }
 
-  Uint8List _signedOffer(Job job, String? connectedInvite) {
+  // Entry fields are final, but callers can replace or reorder list items.
+  static bool _sameEntries(List<Entry> before, List<Entry> now) {
+    if (before.length != now.length) return false;
+    for (var i = 0; i < before.length; i++) {
+      if (!identical(before[i], now[i])) return false;
+    }
+    return true;
+  }
+
+  Uint8List _signedOffer(Job job, String? connectedInvite, String name) {
     final body = <String, dynamic>{
       'id': job.id,
       'token': job.token,
-      'name': selfName(),
+      'name': name,
       'pin': identity.pin,
       'encrypted': job.encrypted,
       'invite': ?(connectedInvite ?? job.peer.invite),

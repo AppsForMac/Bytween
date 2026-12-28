@@ -133,8 +133,8 @@ type bundleGates struct {
 func newBundleGates(platform string) bundleGates {
 	switch platform {
 	case "darwin":
-		// Allow an open per active lane in a four-lane transfer. Release
-		// before writing, with at most two writers on any one lane.
+		// Share four opens across connections. Release this gate before
+		// waiting for either writer on the lane.
 		return bundleGates{opens: make(chan struct{}, 4)}
 	case "windows":
 		// Two windows of small files can sync concurrently. Larger
@@ -207,9 +207,9 @@ type smallWindow struct {
 func newSmallWindow(platform string) smallWindow {
 	switch platform {
 	case "darwin":
-		// Keep two writers, but let the reader stage the next file while
-		// both are busy. Any close releases capacity even if the oldest
-		// sync is slow. Only the ordered collector advances progress.
+		// Bound reads, opens and pending syncs together. Take a writer
+		// only after open completes. Any close releases capacity, but
+		// only the ordered collector advances durable progress.
 		return smallWindow{
 			writers: make(chan struct{}, 2),
 			handles: make(chan struct{}, pendingFiles),
@@ -280,7 +280,6 @@ func (op *operation) saveSmall(item bundleFile, b *smallFileBlock, timing *fileT
 	defer func() {
 		if b != nil {
 			releaseSmall(b)
-			window.written()
 		}
 	}()
 	select {
@@ -305,7 +304,25 @@ func (op *operation) saveSmall(item bundleFile, b *smallFileBlock, timing *fileT
 		timing.open = time.Since(started)
 		started = time.Now()
 	}
+	// The handle slot already covers this buffer and open file. Do not
+	// occupy a writer during open, sync or close, including error paths.
+	if window.writers != nil {
+		if !reserveSlot(op.stop, window.writers) {
+			return invalid
+		}
+		if timing != nil {
+			timing.writeWait = time.Since(started)
+			started = time.Now()
+		}
+	}
+	select {
+	case <-op.stop:
+		window.written()
+		return invalid
+	default:
+	}
 	n, err := f.WriteAt(b[:item.Size], 0)
+	window.written()
 	if err != nil {
 		return err
 	}
@@ -317,7 +334,6 @@ func (op *operation) saveSmall(item bundleFile, b *smallFileBlock, timing *fileT
 	}
 	releaseSmall(b)
 	b = nil
-	window.written()
 	if timing != nil {
 		started = time.Now()
 	}
@@ -404,17 +420,6 @@ func (op *operation) receiveBundle(s spec, conn net.Conn) error {
 				releaseSmall(b)
 				window.closed()
 				return err
-			}
-			if trace != nil && window.writers != nil {
-				started = time.Now()
-			}
-			if !reserveSlot(op.stop, window.writers) {
-				releaseSmall(b)
-				window.closed()
-				return invalid
-			}
-			if trace != nil && window.writers != nil {
-				trace.writers += time.Since(started)
 			}
 			p := syncResult{item.Size, make(chan error, 1)}
 			pending = append(pending, p)

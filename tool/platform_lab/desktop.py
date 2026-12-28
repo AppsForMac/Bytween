@@ -221,7 +221,7 @@ def transfer(tool,src,expected,trial,size):
         # Read diagnostics after both clocks. The reader thread is shared
         # with the approval prompt, so no extra traffic goes over the wire.
         for key,channel,fields in [
-            ('bundle_us',server.bundle,'files elapsed wait open write sync close queued direct open_wait handle_wait writer_wait ordered_wait'),
+            ('bundle_us',server.bundle,'files elapsed wait open write sync close queued direct open_wait handle_wait write_queue ordered_wait'),
             ('checkpoint_us',server.checkpoint,'files batches journal tail'),
         ]:
             if key=='bundle_us' and size>65536:

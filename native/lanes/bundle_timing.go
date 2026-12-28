@@ -9,8 +9,8 @@ import (
 // Optional local diagnostics. These totals include overlapping work. No
 // paths, peer identifiers or transfer secrets are recorded.
 type fileTiming struct {
-	open, write, sync, close, queued, openWait time.Duration
-	direct                                     int
+	open, write, sync, close, queued, openWait, writeWait time.Duration
+	direct                                                int
 }
 
 func (t *fileTiming) start() time.Time {
@@ -21,9 +21,9 @@ func (t *fileTiming) start() time.Time {
 }
 
 type bundleTiming struct {
-	start                     time.Time
-	files                     []fileTiming
-	handles, writers, ordered time.Duration
+	start            time.Time
+	files            []fileTiming
+	handles, ordered time.Duration
 }
 
 func newBundleTiming(count int) *bundleTiming {
@@ -47,12 +47,13 @@ func (t *bundleTiming) report() {
 		total.open += v.open
 		total.openWait += v.openWait
 		total.write += v.write
+		total.writeWait += v.writeWait
 		total.sync += v.sync
 		total.close += v.close
 		total.queued += v.queued
 		total.direct += v.direct
 	}
-	wait := t.handles + t.writers + t.ordered
+	wait := t.handles + t.ordered
 	fmt.Printf("BUNDLE_US %d %d %d %d %d %d %d %d %d %d %d %d %d\n", len(t.files), time.Since(t.start).Microseconds(), wait.Microseconds(), total.open.Microseconds(), total.write.Microseconds(), total.sync.Microseconds(), total.close.Microseconds(), total.queued.Microseconds(), total.direct, total.openWait.Microseconds(),
-		t.handles.Microseconds(), t.writers.Microseconds(), t.ordered.Microseconds())
+		t.handles.Microseconds(), total.writeWait.Microseconds(), t.ordered.Microseconds())
 }
