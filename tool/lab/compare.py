@@ -168,6 +168,16 @@ def croc_copy(path):
     return CLOCK() - start
 
 
+def startup_details(setup, launch, output):
+    # Capture after verification. A PTY can split a line across reads.
+    # An offer is printed only after the approval prompt has been answered.
+    setup['launch'] = setup.pop('mainAt') - launch
+    lines = [line.split() for line in output.splitlines()]
+    offer, = [fields[1:] for fields in lines if fields[:1] == [b'OFFER_US']]
+    setup['read'], setup['verify'], setup['prepare'] = map(int, offer)
+    return [list(map(int, fields[1:])) for fields in lines if fields[:1] == [b'RANGE_US']]
+
+
 def transfer(tool, path, expected, *, blocked=False):
     # Reset before any fast return, including croc's separate command.
     transfer.setup_us = None
@@ -204,6 +214,10 @@ def transfer(tool, path, expected, *, blocked=False):
     if receiver:
         receiver.approved = None
     command = endpoint('tx', *commands[tool])
+    trace = tool == 'Bytween' and os.getenv('SPEED_TEST')
+    if trace:
+        receiver.tail = b''
+    launch = time.time_ns() // 1000
     start = CLOCK()
     proc = sp.run(command, capture_output=True, timeout=90)
     if tool=='tar-TCP':
@@ -220,6 +234,8 @@ def transfer(tool, path, expected, *, blocked=False):
                 transfer.native_ranges = int(line.split()[-1])
             if line.startswith(b'SETUP_US '):
                 transfer.setup_us = json.loads(line.split(None, 1)[1])
+    if trace:
+        transfer.range_us = startup_details(transfer.setup_us, launch, receiver.tail)
     if os.getenv('SPEED_TEST') and tool == 'Bytween' and len(expected) == 128:
         check(b'WORKERS OK 4' in proc.stdout.splitlines(), 'Expected four native bundles')
     if os.getenv('LANE_TEST') and tool in ('Bytween','clear') and len(expected)==1 and path.stat().st_size>=24*MIB:
@@ -289,6 +305,7 @@ def compare(profile, count, size):
             if os.getenv('SPEED_TEST') and tool == 'Bytween':
                 check(transfer.setup_us is not None, 'Missing setup trace')
                 row['native_ranges'] = transfer.native_ranges
+                row['range_us'] = transfer.range_us
             print('SAMPLE', json.dumps(row, separators=(',', ':')))
 
 
@@ -298,7 +315,7 @@ if os.getenv('SPEED_TEST'):
     for directory in ('tx','rx','croc','WireFerry'):
         Path(directory).mkdir()
     receivers={
-        'Bytween':Receiver(PEER,'receive'),
+        'Bytween':Receiver(PEER,'receive','--trace-setup'),
         'stable':Receiver(str(BIN/'stable/peer'),'receive','--old'),
         'WireFerry':Receiver(str(BIN/'wireferry'),'receive',IP,'41817',str(WORK/'WireFerry')),
     }

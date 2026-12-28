@@ -32,6 +32,7 @@ class Listener:
         env=os.environ.copy()
         if cmd[0] == binary('Bytween'):
             env['BYTWEEN_BUNDLE_TIMING']='1'
+        self.offers=queue.Queue()
         self.ranges=queue.Queue()
         self.outputs=queue.Queue()
         self.bundle=queue.Queue()
@@ -45,6 +46,8 @@ class Listener:
         assert self.ready.wait(35),cmd[0]
     def read(self):
         for line in self.proc.stdout:
+            if line.startswith('OFFER_US '):
+                self.offers.put(line)
             if line.startswith('OUTPUT_IO '):
                 self.outputs.put(line)
             if line.startswith('RANGE_US '):
@@ -178,6 +181,7 @@ def transfer(tool,src,expected,trial,size):
         cmd.append(src)
         if tool=='stable':
             cmd.append('--old')
+        launch=time.time_ns()//1000
         start=clock()
         proc=sp.run(cmd,check=True,timeout=100,stdout=sp.PIPE)
         seconds=clock()-start
@@ -204,6 +208,12 @@ def transfer(tool,src,expected,trial,size):
             os.fsync(f.fileno())
     sync=clock()-tick
     counters=usage.finish()
+    if tool=='Bytween':
+        phases=diagnostics['setup_us']
+        phases['launch']=phases.pop('mainAt')-launch
+        fields=server.offers.get(timeout=2).split()[1:]
+        phases['read'],phases['verify'],phases['prepare']=map(int,fields)
+        assert server.offers.empty()
     if tool=='Bytween' and len(files)>1:
         # Read diagnostics after both clocks. The reader thread is shared
         # with the approval prompt, so no extra traffic goes over the wire.

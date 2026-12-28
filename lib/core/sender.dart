@@ -1315,13 +1315,7 @@ class Sender {
       'invite': ?(connectedInvite ?? job.peer.invite),
       'entries': job.entries.map((entry) => entry.toJson()).toList(),
     };
-    return utf8.encode(
-      jsonEncode({
-        'offer': body,
-        'certificate': identity.certificate,
-        'signature': identity.sign(job.peer.pin, body),
-      }),
-    );
+    return identity.encodeSignedOffer(job.peer.pin, body);
   }
 
   Future<SourceLease> _open(String path) async =>

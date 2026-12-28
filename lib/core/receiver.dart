@@ -16,6 +16,10 @@ import 'journal.dart';
 import 'models.dart';
 import 'peer_diagnostics.dart';
 
+/// Optional local durations only. Report after the decision so observing
+/// the request never delays the prompt or counts time waiting for a person.
+void Function(int readUs, int verifyUs, int prepareUs)? onOfferTiming;
+
 /// Optional local observer for native bundle checkpoint latency. Durations
 /// include queueing, and may overlap other bundles or unfinished writes.
 void Function(int files, int batches, int journalUs, int tailUs)?
@@ -441,7 +445,9 @@ class Receiver {
       throw const TransferException('Wrong transport', 400);
     }
     if (path == '/v1/offer') {
-      return _offer(await _json(request), host, connected: connected);
+      final clock = onOfferTiming == null ? null : (Stopwatch()..start());
+      final envelope = await _json(request);
+      return _offer(envelope, host, connected: connected, clock: clock);
     }
     final id = request.headers.value('x-bytween-id');
     final token = request.headers.value('x-bytween-token');
@@ -609,7 +615,9 @@ class Receiver {
     Map<String, dynamic> envelope,
     String host, {
     _ConnectedSession? connected,
+    Stopwatch? clock,
   }) async {
+    final read = clock?.elapsedMicroseconds ?? 0;
     final body = envelope['offer'] as Map<String, dynamic>;
     final id = body['id'] as String;
     final token = body['token'] as String;
@@ -640,6 +648,7 @@ class Receiver {
         403,
       );
     }
+    final verified = clock?.elapsedMicroseconds ?? 0;
     if (connected != null &&
         (!encrypted || !pin.startsWith(connected.pinPrefix))) {
       throw const TransferException(
@@ -707,6 +716,7 @@ class Receiver {
     );
     final offer = ReceiveOffer(job);
     _pending[id] = offer;
+    clock?.stop();
     onOffer(offer);
     try {
       final accepted = await offer._decision.future.timeout(
@@ -716,6 +726,16 @@ class Receiver {
           return false;
         },
       );
+      final observe = onOfferTiming;
+      if (clock != null && observe != null) {
+        Zone.current.runGuarded(
+          () => observe(
+            read,
+            verified - read,
+            clock.elapsedMicroseconds - verified,
+          ),
+        );
+      }
       return await _recordOffer(
         job,
         accepted,

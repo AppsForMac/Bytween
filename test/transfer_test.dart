@@ -187,6 +187,64 @@ void main() {
     await deleteSettled(temporary);
   });
 
+  test(
+    'signed file envelope preserves the original wire bytes and recipient',
+    () async {
+      await startReceiver(listen: false);
+      final body = <String, dynamic>{
+        'pin': senderId.pin,
+        'name': 'Quotes " and newline\n and \\',
+        'encrypted': true,
+        'entries': [
+          for (var i = 0; i < 128; i++)
+            {'path': 'Łódź/写真🎁-$i', 'size': i, 'directory': false},
+        ],
+      };
+      final bytes = senderId.encodeSignedOffer(receiverId.pin, body);
+      final decoded = jsonDecode(utf8.decode(bytes)) as Map<String, dynamic>;
+      final signature = decoded['signature'] as String;
+      expect(
+        bytes,
+        utf8.encode(
+          jsonEncode({
+            'offer': body,
+            'certificate': senderId.certificate,
+            'signature': signature,
+          }),
+        ),
+      );
+      final offer = decoded['offer'] as Map<String, dynamic>;
+      bool valid(String pin) =>
+          Identity.verify(senderId.certificate, signature, pin, offer);
+      expect(valid(receiverId.pin), isTrue);
+      expect(valid(senderId.pin), isFalse);
+      offer['encrypted'] = false;
+      expect(valid(receiverId.pin), isFalse);
+    },
+  );
+
+  test('offer timing is local and reported only after a decision', () async {
+    final traces = <List<int>>[];
+    onOfferTiming = (read, verify, prepare) =>
+        traces.add([read, verify, prepare]);
+    addTearDown(() => onOfferTiming = null);
+    await startReceiver(
+      onOffer: (offer) {
+        expect(traces, isEmpty);
+        offer.decide(false);
+      },
+    );
+    final file = await content('decline.bin', 65);
+    final sender = Sender(source, () => 'Sender', senderId, () {});
+    final job = await sender.createVerified(peer, [file.path], encrypted: true);
+    await sender.run(job);
+    expect(job.state, JobState.declined);
+    expect(offers, 1);
+    expect(traces.single, everyElement(greaterThanOrEqualTo(0)));
+    expect(traces.single.reduce((a, b) => a + b), greaterThan(0));
+    expect(await destination.received.list().isEmpty, isTrue);
+  });
+
   test('clipboard text survives an encrypted transfer without exposing contents in metadata', () async {
     await startReceiver();
     const text = '  Two lines 🌈\nمرحبا\n';

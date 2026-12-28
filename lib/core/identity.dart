@@ -21,8 +21,25 @@ class Identity {
     Map<String, dynamic> offer,
   ) => utf8.encode(jsonEncode(['bytween-offer-v1', receiverPin, offer]));
 
-  String sign(String receiverPin, Map<String, dynamic> offer) {
-    final bytes = signedBytes(receiverPin, offer);
+  String sign(String receiverPin, Map<String, dynamic> offer) =>
+      _signBytes(signedBytes(receiverPin, offer));
+
+  /// Encode the file list once. Only JSON encoder output is interpolated,
+  /// and exactly the same object bytes go into the signature and envelope.
+  /// Older receivers reconstruct the signed array using [signedBytes].
+  Uint8List encodeSignedOffer(String receiverPin, Map<String, dynamic> offer) {
+    final body = jsonEncode(offer);
+    final message = utf8.encode(
+      '["bytween-offer-v1",${jsonEncode(receiverPin)},$body]',
+    );
+    final signature = _signBytes(message);
+    return utf8.encode(
+      '{"offer":$body,"certificate":${jsonEncode(certificate)},'
+      '"signature":${jsonEncode(signature)}}',
+    );
+  }
+
+  String _signBytes(Uint8List bytes) {
     return offerSignatures?.sign(privateKey, bytes) ??
         CryptoUtils.ecSignatureToBase64(
           CryptoUtils.ecSign(
