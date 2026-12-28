@@ -45,6 +45,28 @@ Icon=bytween
 Terminal=false
 Categories=Network;FileTransfer;
 DESKTOP
+# Local file manager actions. %F passes individual file arguments directly.
+mkdir -p "$package/usr/share/Thunar/sendto" "$package/usr/share/kio/servicemenus"
+cat > "$package/usr/share/Thunar/sendto/bytween.desktop" <<'THUNAR'
+[Desktop Entry]
+Type=Application
+Name=Send with Bytween
+Icon=bytween
+Exec=/usr/bin/bytween --share %F
+Terminal=false
+THUNAR
+cat > "$package/usr/share/kio/servicemenus/bytween.desktop" <<'DOLPHIN'
+[Desktop Entry]
+Type=Service
+MimeType=application/octet-stream;inode/directory;
+X-KDE-Protocol=file
+Actions=bytweenShare;
+
+[Desktop Action bytweenShare]
+Name=Send with Bytween
+Icon=bytween
+Exec=/usr/bin/bytween --share %F
+DOLPHIN
 cat > "$package/DEBIAN/control" <<CONTROL
 Package: bytween
 Version: $version

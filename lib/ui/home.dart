@@ -68,7 +68,8 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
   String? _transferDevice;
 
   bool get sendingPhone => Platform.isAndroid || Platform.isIOS;
-  bool get receivesNativeShares => sendingPhone || DesktopDock.supported;
+  bool get receivesNativeShares =>
+      sendingPhone || DesktopDock.supported || Platform.isLinux;
   bool get hasDraft => items.isNotEmpty;
 
   static const _wordmark = Row(

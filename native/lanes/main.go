@@ -28,6 +28,52 @@ var ioOrigin = time.Now()
 
 func ioMicros() int64 { return time.Since(ioOrigin).Microseconds() }
 
+// Reuse only the buffers on the wire side of TLS. Never retain a socket,
+// TLS state or plaintext. Each lane owns its buffer until transfer returns.
+// Four idle pairs retain at most 1296 KiB. Extra lanes never wait for a slot.
+type wireReaders chan *bufio.Reader
+type wireWriters chan *bufio.Writer
+
+var incomingRecords = make(wireReaders, 4)
+var outgoingRecords = make(wireWriters, 4)
+
+func (pool wireReaders) take(src io.Reader) *bufio.Reader {
+	select {
+	case r := <-pool:
+		r.Reset(src)
+		return r
+	default:
+		return bufio.NewReaderSize(src, 64<<10)
+	}
+}
+
+func (pool wireReaders) release(r *bufio.Reader) {
+	r.Reset(nil)
+	select {
+	case pool <- r:
+	default:
+	}
+}
+
+func (pool wireWriters) take(dst io.Writer) *bufio.Writer {
+	select {
+	case w := <-pool:
+		w.Reset(dst)
+		return w
+	default:
+		return bufio.NewWriterSize(dst, blockBytes+4096)
+	}
+}
+
+func (pool wireWriters) release(w *bufio.Writer) {
+	// A failed write may leave a partial record. Drop it without flushing.
+	w.Reset(nil)
+	select {
+	case pool <- w:
+	default:
+	}
+}
+
 // Read several encrypted records per system call when data is available.
 // A buffered reader returns short data immediately. It never delays a
 // ticket or waits to fill a block. Deadlines and cancellation use raw.
@@ -220,7 +266,9 @@ func (op *operation) transfer(s spec, ln *net.TCPListener, done <-chan struct{})
 			cfg.Certificates = []tls.Certificate{cert}
 			transport := raw
 			if s.Length >= blockBytes {
-				transport = &recordReader{Conn: raw, input: bufio.NewReaderSize(raw, 64<<10)}
+				input := incomingRecords.take(raw)
+				defer incomingRecords.release(input)
+				transport = &recordReader{Conn: raw, input: input}
 			}
 			conn = tls.Server(transport, cfg)
 			var ticket [32]byte
@@ -250,7 +298,8 @@ func (op *operation) transfer(s spec, ln *net.TCPListener, done <-chan struct{})
 				return err
 			}
 			// Enough space for one full payload block and TLS record overhead.
-			batch.pending = bufio.NewWriterSize(raw, blockBytes+4096)
+			batch.pending = outgoingRecords.take(raw)
+			defer outgoingRecords.release(batch.pending)
 		}
 	}
 	writePayload := func(block []byte) error {

@@ -17,6 +17,13 @@ unset APPIMAGE_EXTRACT_AND_RUN
 version=$(awk '/^version:/{sub(/\+.*/,"",$2);print $2}' pubspec.yaml)
 name="Bytween-$version-Linux-x86_64.AppImage"
 image="$PWD/build/packages/$name"
+dpkg-deb -x "build/packages/Bytween-$version-Linux-amd64.deb" "$work/deb"
+share="$work/deb/usr/share"
+desktop-file-validate "$share/Thunar/sendto/bytween.desktop"
+for menu in Thunar/sendto kio/servicemenus; do
+  grep -Fx 'Exec=/usr/bin/bytween --share %F' "$share/$menu/bytween.desktop"
+  grep -Fx 'Name=Send with Bytween' "$share/$menu/bytween.desktop"
+done
 cd "$work"
 "$image" --appimage-updateinformation | grep -Fx 'gh-releases-zsync|AppsForMac|Bytween|latest|Bytween-*-Linux-x86_64.AppImage.zsync'
 "$image" --appimage-extract >/dev/null
@@ -36,7 +43,21 @@ dbus-run-session -- xvfb-run -a bash -ec '
   trap "kill $app || true" EXIT
   for i in {1..25}; do
     kill -0 "$app"
-    if xdotool search --onlyvisible --name "[Bb]ytween"; then sleep 4; kill -0 "$app"; exit 0; fi
+    if xdotool search --onlyvisible --name "[Bb]ytween"; then
+      sleep 4
+      mkdir "sample folder"
+      touch -- "file with spaces.txt" "--literal.txt"
+      timeout 10 ./squashfs-root/AppRun --share "$PWD/file with spaces.txt" \
+        "$PWD/sample folder" "$PWD/--literal.txt"
+      kill -0 "$app"
+      if timeout 10 ./squashfs-root/AppRun --share relative.txt; then
+        exit 1
+      else
+        test "$?" -eq 1
+      fi
+      echo "PASS Linux menu entries and running instance handoff"
+      exit 0
+    fi
     sleep 1
   done
   exit 1'

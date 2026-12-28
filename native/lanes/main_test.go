@@ -9,6 +9,7 @@ import (
 	"crypto/x509"
 	"encoding/hex"
 	"encoding/pem"
+	"io"
 	"math/big"
 	"net"
 	"os"
@@ -306,5 +307,67 @@ func TestCertificateOffer(t *testing.T) {
 	digest[0] ^= 1
 	if verifyCertificateOffer(cert.Bytes, digest[:], sig) != 0 {
 		t.Fatal("accepted changed offer")
+	}
+}
+
+func TestRecordReaderDropsUnreadData(t *testing.T) {
+	pool := make(wireReaders, 1)
+	first := pool.take(strings.NewReader("old"))
+	if c, err := first.ReadByte(); err != nil || c != 'o' || first.Buffered() != 2 {
+		t.Fatal(c, err)
+	}
+	pool.release(first)
+	second := pool.take(strings.NewReader("new"))
+	if second != first || second.Buffered() != 0 {
+		t.Fatal("reader did not reset")
+	}
+	data, err := io.ReadAll(second)
+	if err != nil || string(data) != "new" {
+		t.Fatal(string(data), err)
+	}
+	pool.release(second)
+}
+
+type failedRecordSink struct{}
+
+func (failedRecordSink) Write(b []byte) (int, error) { return 1, io.ErrClosedPipe }
+
+func TestRecordWriterDropsFailedOutput(t *testing.T) {
+	pool := make(wireWriters, 1)
+	first := pool.take(failedRecordSink{})
+	if _, err := first.WriteString("old"); err != nil {
+		t.Fatal(err)
+	}
+	if err := first.Flush(); err != io.ErrClosedPipe || first.Buffered() != 2 {
+		t.Fatal(err)
+	}
+	pool.release(first)
+	var dst bytes.Buffer
+	second := pool.take(&dst)
+	if second != first || second.Buffered() != 0 {
+		t.Fatal("writer did not reset")
+	}
+	if _, err := second.WriteString("new"); err != nil {
+		t.Fatal(err)
+	}
+	if err := second.Flush(); err != nil || dst.String() != "new" {
+		t.Fatal(dst.String(), err)
+	}
+	pool.release(second)
+}
+
+func TestRecordBuffersNeverShareActiveLanes(t *testing.T) {
+	reads, writes := make(wireReaders, 1), make(wireWriters, 1)
+	r1, r2 := reads.take(strings.NewReader("a")), reads.take(strings.NewReader("b"))
+	w1, w2 := writes.take(io.Discard), writes.take(io.Discard)
+	if r1 == r2 || w1 == w2 {
+		t.Fatal("active buffers shared")
+	}
+	reads.release(r1)
+	reads.release(r2)
+	writes.release(w1)
+	writes.release(w2)
+	if len(reads) != 1 || len(writes) != 1 {
+		t.Fatal("idle capacity exceeded")
 	}
 }

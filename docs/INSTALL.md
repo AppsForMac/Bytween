@@ -69,6 +69,8 @@ sudo apt install ./Bytween-1.0.2-Linux-amd64.deb
 bytween
 ```
 
+The 1.2 development Debian package adds **Send with Bytween** to the Dolphin context menu and **Send To → Send with Bytween** in Thunar. Select local files or folders to prepare a draft in the current desktop session. Review the list and choose the recipient before sending. Other file managers can use a custom action that passes each absolute local path separately to `/usr/bin/bytween --share`. The AppImage and portable archive do not install menu entries.
+
 For the portable build, keep the extracted directory together. Start it as your regular desktop user.
 
 ```sh
