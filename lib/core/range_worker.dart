@@ -1,5 +1,6 @@
 // Range workers return byte progress. Bundle receivers report only synced
 // file prefixes. Neither becomes a checkpoint until the Dart journal commits.
+import 'dart:async';
 import 'dart:convert';
 import 'dart:ffi';
 import 'dart:io';
@@ -74,6 +75,71 @@ int newRangeBytes(int size) => initialRangeBytes(
 );
 
 bool isDrivePath(String path) => RegExp(r'^[a-zA-Z]:[\\/]').hasMatch(path);
+
+final _driveType = DynamicLibrary.open('kernel32.dll')
+    .lookupFunction<
+      Uint32 Function(Pointer<Utf16>),
+      int Function(Pointer<Utf16>)
+    >('GetDriveTypeW');
+
+// Use independent flushes for shares, removable media and unknown drives.
+bool fixedRangeDrive(String path) {
+  if (!Platform.isWindows || !isDrivePath(path)) return false;
+  try {
+    final root = '${path.substring(0, 2)}\\';
+    return using(
+      (arena) =>
+          _driveType(root.toNativeUtf16(allocator: arena)) ==
+          3 /* DRIVE_FIXED */,
+    );
+  } on ArgumentError {
+    return false;
+  }
+}
+
+typedef _FlushRequest = ({Future<void> Function() sync, Completer<int> done});
+
+/// Per receiver, only for disjoint native writes to one Windows staging file.
+/// Callers keep their writable handles open from before worker startup until
+/// the returned future settles. The receiver excludes replacement or restart
+/// during that interval. A new Job never inherits a previous session's flush.
+class RangeFlushes {
+  final _active = <(Job, String), List<_FlushRequest>>{};
+  int _serial = 0;
+
+  Future<int> submit(Job job, String path, Future<void> Function() sync) {
+    final key = (job, path);
+    final queue = _active.putIfAbsent(key, () => []);
+    final done = Completer<int>();
+    queue.add((sync: sync, done: done));
+    if (queue.length == 1) unawaited(_drain(key, queue));
+    return done.future;
+  }
+
+  Future<void> _drain((Job, String) key, List<_FlushRequest> queue) async {
+    while (queue.isNotEmpty) {
+      // FlushFileBuffers covers buffered writes to the file. Seal the
+      // group BEFORE submission. Later completions need a fresh barrier.
+      final count = queue.length;
+      final group = ++_serial;
+      try {
+        await queue.first.sync();
+      } catch (error, stack) {
+        // A writeback error can affect other ranges on this same file.
+        // Fail all waiting requests. Never acknowledge a failed barrier.
+        for (final request in queue) {
+          request.done.completeError(error, stack);
+        }
+        break;
+      }
+      for (final request in queue.take(count)) {
+        request.done.complete(group);
+      }
+      queue.removeRange(0, count);
+    }
+    _active.remove(key);
+  }
+}
 
 Future<int> sizeNewRangeFile(String path, int bytes) async {
   if (bytes <= 0 ||

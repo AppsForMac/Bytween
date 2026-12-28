@@ -38,6 +38,7 @@ void Function(
   int journalUs,
   int initialBytes,
   int startedUs,
+  int flushGroup,
 )?
 onRangeCheckpoint;
 
@@ -155,6 +156,7 @@ class Receiver {
   final _permits = <String, _Permit>{};
   final _plainSessions = <String, ({String ticket, String key})>{};
   final _busy = <String>{};
+  final _rangeFlushes = RangeFlushes();
   final _uploads = <String, Map<(int, int?), _FileUpload>>{};
   final _deadlines = <String, Timer>{};
   final _connected = <HttpServer>{};
@@ -1385,8 +1387,26 @@ class Receiver {
         length >= parallelChunkSize;
     final clock = observe == null && !feedback ? null : Stopwatch();
     var workerUs = 0, flushUs = 0, journalUs = 0;
+    // With fewer than three ranges there cannot be two waiting behind
+    // the first flush. Keep the independent path for those transfers.
+    final coordinate =
+        feedback &&
+        job.total >= mediumParallelMinimum &&
+        fixedRangeDrive(file.absolute.path);
+    var flushGroup = 0;
     Future<void> checkpoint(int cursor) async {
-      await handle.flush();
+      if (coordinate) {
+        flushGroup = await _rangeFlushes.submit(
+          job,
+          file.absolute.path,
+          () async {
+            await handle.flush();
+          },
+        );
+        upload.checkInterrupted();
+      } else {
+        await handle.flush();
+      }
       if (clock != null) flushUs = clock.elapsedMicroseconds - workerUs;
       if (parallel) {
         await journal.acknowledgeChunk(job, index, cursor);
@@ -1488,6 +1508,7 @@ class Receiver {
               journalUs,
               stored,
               startedUs,
+              flushGroup,
             ),
           );
         }

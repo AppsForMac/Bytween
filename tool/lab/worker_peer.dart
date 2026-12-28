@@ -33,9 +33,9 @@ Future<void> main(List<String> args) async {
       stdout.writeln('LAYOUT_US $bytes $mode $elapsed');
     };
     onRangeCheckpoint =
-        (parts, bytes, worker, flush, journal, initial, started) {
+        (parts, bytes, worker, flush, journal, initial, started, group) {
           stdout.writeln(
-            'RANGE_US $parts $bytes $worker $flush $journal $initial $started',
+            'RANGE_US $parts $bytes $worker $flush $journal $initial $started $group',
           );
         };
   }

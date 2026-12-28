@@ -47,7 +47,12 @@ Future<void> main() async {
     final random = Random(2512);
     final file = File('${root.path}/input.bin');
     final buffer = Uint8List(1 << 20);
-    for (final (mib, tail, workers) in [(8, 3, 4), (32, 0, 8), (64, 0, 4)]) {
+    for (final (mib, tail, workers) in [
+      (8, 3, 4),
+      (32, 0, 8),
+      (64, 0, 4),
+      (128, 0, 4),
+    ]) {
       final w = await file.open(mode: FileMode.write);
       try {
         for (var i = 0; i < mib; i++) {
@@ -68,7 +73,7 @@ Future<void> main() async {
       var sockets = 0, received = 0;
       var valid = true;
       onRangeCheckpoint =
-          (parts, bytes, worker, flush, journal, initial, started) {
+          (parts, bytes, worker, flush, journal, initial, started, group) {
             sockets += parts;
             received += bytes;
             valid =
@@ -79,6 +84,8 @@ Future<void> main() async {
                 flush >= 0 &&
                 journal >= 0 &&
                 started >= 0 &&
+                (group > 0) ==
+                    (mib >= 96 && fixedRangeDrive(root.absolute.path)) &&
                 initial >= 0 &&
                 initial <= (mib << 20) + tail &&
                 (!Platform.isWindows || mib < 64 || initial == mib << 20);

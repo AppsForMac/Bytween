@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:bytween/core/bundle_writes.dart';
 import 'package:bytween/core/journal.dart';
 import 'package:bytween/core/models.dart';
+import 'package:bytween/core/range_worker.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
@@ -32,6 +33,153 @@ void main() {
   tearDown(() async {
     await root.delete(recursive: true);
   });
+  test('range flush seals the group before submitting each sync', () async {
+    final flushes = RangeFlushes();
+    final first = Completer<void>(), next = Completer<void>();
+    final calls = <int>[];
+    final saved = <int>[];
+    Future<int> save(int index, Future<void> gate) async {
+      final group = await flushes.submit(job, 'file', () {
+        calls.add(index);
+        return gate;
+      });
+      saved.add(index);
+      return group;
+    }
+
+    final a = save(0, first.future);
+    final b = save(1, next.future);
+    final c = save(2, next.future);
+    expect(calls, [0]);
+    expect(saved, isEmpty);
+    first.complete();
+    final one = await a;
+    expect(saved, [0]);
+    expect(calls, [0, 1]);
+    final late = save(3, Future.value());
+    next.complete();
+    final two = await b;
+    expect(two, isNot(one));
+    expect(await c, two);
+    expect(await late, isNot(two));
+    expect(calls, [0, 1, 3]);
+    expect(saved, [0, 1, 2, 3]);
+  });
+
+  test('range flush never shares across files or replacement jobs', () async {
+    final flushes = RangeFlushes();
+    final gate = Completer<void>();
+    final a = flushes.submit(job, 'a', () => gate.future);
+    final b = await flushes.submit(job, 'b', () async {});
+    final replacement = Job(
+      id: job.id,
+      token: job.token,
+      peer: job.peer,
+      entries: job.entries,
+      encrypted: true,
+      incoming: job.incoming,
+      state: job.state,
+      created: DateTime.now(),
+    );
+    final c = await flushes.submit(replacement, 'a', () async {});
+    gate.complete();
+    expect({await a, b, c}, hasLength(3));
+  });
+
+  test(
+    'range flush failure rejects the entire group and later arrivals',
+    () async {
+      final flushes = RangeFlushes();
+      final gate = Completer<void>();
+      final first = flushes.submit(job, 'path', () async {});
+      final error = FileSystemException('sync error');
+      final checks = [
+        expectLater(
+          flushes.submit(job, 'path', () => gate.future),
+          throwsA(same(error)),
+        ),
+        expectLater(
+          flushes.submit(job, 'path', () async {}),
+          throwsA(same(error)),
+        ),
+      ];
+      await first;
+      checks.add(
+        expectLater(
+          flushes.submit(job, 'path', () async {}),
+          throwsA(same(error)),
+        ),
+      );
+      gate.completeError(error);
+      await Future.wait(checks);
+      await expectLater(
+        flushes.submit(job, 'path', () => throw error),
+        throwsA(same(error)),
+      );
+      expect(await flushes.submit(job, 'path', () async {}), greaterThan(0));
+    },
+  );
+
+  test(
+    'range flush keeps cancelled and failed ranges out of recovery',
+    () async {
+      final incoming = Job(
+        id: secret(),
+        token: secret(),
+        peer: job.peer,
+        entries: [Entry('file', 4 * parallelChunkSize)],
+        encrypted: true,
+        incoming: true,
+        state: JobState.interrupted,
+        created: DateTime.now(),
+      );
+      await journal.write(incoming);
+      final flushes = RangeFlushes();
+      final gate = Completer<void>();
+      final path = '${root.path}/file';
+      final handles = [
+        for (var i = 0; i < 4; i++)
+          await File(path).open(mode: FileMode.append),
+      ];
+      addTearDown(() async {
+        for (final h in handles) {
+          await h.close();
+        }
+      });
+      for (var i = 0; i < 4; i++) {
+        await handles[i].setPosition(i);
+        await handles[i].writeByte(65 + i);
+      }
+      var cancelled = false;
+      final calls = <int>[];
+      Future<void> finish(int i) async {
+        await flushes.submit(incoming, path, () async {
+          calls.add(i);
+          if (i == 0) await gate.future;
+          if (i == 3) throw FileSystemException('flush failed');
+          await handles[i].flush();
+        });
+        if (i == 1 && cancelled) return;
+        await journal.acknowledgeChunk(
+          incoming,
+          0,
+          (i + 1) * parallelChunkSize,
+        );
+      }
+
+      final pending = [finish(0), finish(1), finish(2)];
+      cancelled = true;
+      gate.complete();
+      await Future.wait(pending);
+      await expectLater(finish(3), throwsA(isA<FileSystemException>()));
+      expect(calls, [0, 1, 3]);
+      expect(await File(path).readAsString(), 'ABCD');
+      final recovered = (await journal.read()).single;
+      expect(recovered.offsets, [parallelChunkSize]);
+      expect(recovered.completedChunks[0], {3 * parallelChunkSize});
+    },
+  );
+
   test('a full length staging file cannot stand in for a checkpoint', () async {
     final incoming = Job(
       id: secret(),
