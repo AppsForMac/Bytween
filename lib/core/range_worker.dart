@@ -106,13 +106,25 @@ typedef _FlushRequest = ({Future<void> Function() sync, Completer<int> done});
 class RangeFlushes {
   final _active = <(Job, String), List<_FlushRequest>>{};
   int _serial = 0;
+  Future<void>? _tick;
+
+  // Share the existing polling interval. Each worker still checks its own
+  // stop flag and result, and never waits for another worker to finish.
+  Future<void> nextPoll() =>
+      _tick ??= Future<void>.delayed(const Duration(milliseconds: 3), () {
+        _tick = null;
+      });
 
   Future<int> submit(Job job, String path, Future<void> Function() sync) {
     final key = (job, path);
     final queue = _active.putIfAbsent(key, () => []);
     final done = Completer<int>();
     queue.add((sync: sync, done: done));
-    if (queue.length == 1) unawaited(_drain(key, queue));
+    // Let all the ready listeners on this tick report their completions
+    // before sealing the first group. Never wait for the next tick.
+    if (queue.length == 1) {
+      scheduleMicrotask(() => unawaited(_drain(key, queue)));
+    }
     return done.future;
   }
 
@@ -262,8 +274,9 @@ class RangeWorker {
 
   Future<bool> finish(
     bool Function() stopped,
-    void Function(int) progress,
-  ) async {
+    void Function(int) progress, {
+    RangeFlushes? cadence,
+  }) async {
     var previous = 0;
     var done = false;
     try {
@@ -290,7 +303,8 @@ class RangeWorker {
           progress(n - previous);
           previous = n;
         }
-        await Future<void>.delayed(const Duration(milliseconds: 3));
+        await (cadence?.nextPoll() ??
+            Future<void>.delayed(const Duration(milliseconds: 3)));
       }
     } finally {
       if (!done) {
@@ -411,13 +425,18 @@ class RangeGroup {
 
   Future<bool> finish(
     bool Function() stopped,
-    void Function(int) progress,
-  ) async {
+    void Function(int) progress, {
+    RangeFlushes? cadence,
+  }) async {
     var failed = false;
     Future<void> run(RangeWorker w) async {
       var ok = false;
       try {
-        ok = await w.finish(() => failed || stopped(), progress);
+        ok = await w.finish(
+          () => failed || stopped(),
+          progress,
+          cadence: cadence,
+        );
       } finally {
         if (!ok) failed = true;
       }

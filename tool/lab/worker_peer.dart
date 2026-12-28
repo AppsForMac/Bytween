@@ -1,7 +1,9 @@
 import 'dart:convert';
+import 'dart:ffi';
 import 'dart:io';
 
 import 'package:bytween/core/journal.dart';
+import 'package:bytween/core/native_transport.dart';
 import 'package:bytween/core/range_worker.dart';
 
 import 'package:bytween/core/receiver.dart';
@@ -32,10 +34,27 @@ Future<void> main(List<String> args) async {
     onRangePreparation = (bytes, mode, elapsed) {
       stdout.writeln('LAYOUT_US $bytes $mode $elapsed');
     };
+    if (desktop) {
+      rangeClockMicros = nativeTransport!
+          .lookupFunction<Int64 Function(), int Function()>('BytweenIOMicros');
+    }
     onRangeCheckpoint =
-        (parts, bytes, worker, flush, journal, initial, started, group) {
+        (
+          parts,
+          bytes,
+          worker,
+          flush,
+          journal,
+          initial,
+          started,
+          group,
+          offset,
+          syncStart,
+          syncEnd,
+        ) {
+          final extra = desktop ? ' $offset $syncStart $syncEnd' : '';
           stdout.writeln(
-            'RANGE_US $parts $bytes $worker $flush $journal $initial $started $group',
+            'RANGE_US $parts $bytes $worker $flush $journal $initial $started $group$extra',
           );
         };
   }

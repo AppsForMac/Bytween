@@ -136,7 +136,7 @@ def range_timings(channel,workers,size):
     sockets=total=0
     while sockets<workers:
         values=channel.get(timeout=2).split()[1:]
-        row=dict(zip(('parts','bytes','worker','flush','journal','initial','started','group'),map(int,values),strict=True))
+        row=dict(zip(('parts','bytes','worker','flush','journal','initial','started','group','offset','sync_start','sync_end'),map(int,values),strict=True))
         assert min(row.values())>=0 and row['parts']>0 and row['bytes']>0
         assert row['initial']<=size
         sockets+=row['parts']
@@ -256,10 +256,12 @@ def transfer(tool,src,expected,trial,size):
         assert server.layouts.empty()
         outputs=diagnostics['output_io']=[]
         for _ in range(diagnostics['native_ranges']):
-            _,amount,direct,writes=server.outputs.get(timeout=2).split()
+            _,amount,direct,writes,offset,total,start,end=server.outputs.get(timeout=2).split()
             assert direct in ('true','false') and int(amount)>0
             assert 0<int(writes)<=int(amount)
-            outputs.append(dict(bytes=int(amount),direct=direct=='true',writes=int(writes)))
+            assert int(offset)>=0 and int(end)>=int(start)>0 and int(total)>=int(end)-int(start)
+            outputs.append(dict(bytes=int(amount),direct=direct=='true',writes=int(writes),
+                                offset=int(offset),write_us=int(total),longest_start=int(start),longest_end=int(end)))
         assert sum(o['bytes'] for o in outputs)==size and server.outputs.empty()
         diagnostics['range_us']=range_timings(server.ranges,diagnostics['native_ranges'],size)
     shutil.rmtree(target)

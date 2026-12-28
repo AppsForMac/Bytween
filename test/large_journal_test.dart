@@ -33,6 +33,66 @@ void main() {
   tearDown(() async {
     await root.delete(recursive: true);
   });
+  test(
+    'range flush shares the first call only for ready workers on a tick',
+    () async {
+      final queue = RangeFlushes();
+      final calls = <int>[];
+      final tick = queue.nextPoll();
+      final gate = Completer<void>();
+      Future<int> complete(int id) async {
+        await queue.nextPoll();
+        return queue.submit(job, 'path', () {
+          calls.add(id);
+          return gate.future;
+        });
+      }
+
+      final a = complete(0);
+      final b = complete(1);
+      expect(identical(tick, queue.nextPoll()), isTrue);
+      await tick;
+      await Future<void>.value();
+      expect(calls, [0]);
+      final later = queue.nextPoll();
+      expect(identical(later, tick), isFalse);
+      final c = complete(2);
+      await later;
+      expect(calls, [0]);
+      gate.complete();
+      final group = await a;
+      expect(await b, group);
+      expect(await c, isNot(group));
+      expect(calls, [0, 2]);
+    },
+  );
+
+  test(
+    'range flush reports a failed first call to every ready worker',
+    () async {
+      final queue = RangeFlushes();
+      final error = FileSystemException('writeback failed');
+      var calls = 0;
+      Future<void> failSync() async {
+        calls++;
+        throw error;
+      }
+
+      await Future.wait([
+        for (var i = 0; i < 4; i++)
+          expectLater(
+            queue.submit(job, 'path', failSync),
+            throwsA(same(error)),
+          ),
+      ]);
+      expect(calls, 1);
+      await queue.submit(job, 'path', () async {
+        calls++;
+      });
+      expect(calls, 2);
+    },
+  );
+
   test('range flush seals the group before submitting each sync', () async {
     final flushes = RangeFlushes();
     final first = Completer<void>(), next = Completer<void>();
@@ -48,6 +108,7 @@ void main() {
     }
 
     final a = save(0, first.future);
+    await Future<void>.value();
     final b = save(1, next.future);
     final c = save(2, next.future);
     expect(calls, [0]);
@@ -92,6 +153,7 @@ void main() {
       final flushes = RangeFlushes();
       final gate = Completer<void>();
       final first = flushes.submit(job, 'path', () async {});
+      await Future<void>.value();
       final error = FileSystemException('sync error');
       final checks = [
         expectLater(
@@ -167,7 +229,9 @@ void main() {
         );
       }
 
-      final pending = [finish(0), finish(1), finish(2)];
+      final a = finish(0);
+      await Future<void>.value();
+      final pending = [a, finish(1), finish(2)];
       cancelled = true;
       gate.complete();
       await Future.wait(pending);

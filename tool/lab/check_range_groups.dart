@@ -73,7 +73,19 @@ Future<void> main() async {
       var sockets = 0, received = 0;
       var valid = true;
       onRangeCheckpoint =
-          (parts, bytes, worker, flush, journal, initial, started, group) {
+          (
+            parts,
+            bytes,
+            worker,
+            flush,
+            journal,
+            initial,
+            started,
+            group,
+            offset,
+            syncStart,
+            syncEnd,
+          ) {
             sockets += parts;
             received += bytes;
             valid =
@@ -84,8 +96,12 @@ Future<void> main() async {
                 flush >= 0 &&
                 journal >= 0 &&
                 started >= 0 &&
+                offset >= 0 &&
+                offset + bytes <= (mib << 20) + tail &&
+                syncStart == 0 &&
+                syncEnd == 0 &&
                 (group > 0) ==
-                    (mib >= 96 && fixedRangeDrive(root.absolute.path)) &&
+                    (mib >= 64 && fixedRangeDrive(root.absolute.path)) &&
                 initial >= 0 &&
                 initial <= (mib << 20) + tail &&
                 (!Platform.isWindows || mib < 64 || initial == mib << 20);

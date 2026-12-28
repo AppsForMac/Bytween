@@ -67,6 +67,11 @@ func startConfig(config *C.char, bundle bool) C.longlong {
 	return C.longlong(id)
 }
 
+//export BytweenIOMicros
+func BytweenIOMicros() C.longlong {
+	return C.longlong(ioMicros())
+}
+
 //export BytweenPoll
 func BytweenPoll(id C.longlong, stop C.int) C.longlong {
 	v, ok := running.Load(int64(id))

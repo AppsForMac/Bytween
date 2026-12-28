@@ -23,6 +23,11 @@ import (
 
 func main() {}
 
+// Receiver-local diagnostic clock. No timestamps are sent to the peer.
+var ioOrigin = time.Now()
+
+func ioMicros() int64 { return time.Since(ioOrigin).Microseconds() }
+
 // Read several encrypted records per system call when data is available.
 // A buffered reader returns short data immediately. It never delays a
 // ticket or waits to fill a block. Deadlines and cancellation use raw.
@@ -271,7 +276,8 @@ func (op *operation) transfer(s spec, ln *net.TCPListener, done <-chan struct{})
 	if err != nil || !info.Mode().IsRegular() {
 		return invalid
 	}
-	var writes int64
+	traceWrites := receiving && os.Getenv("BYTWEEN_BUNDLE_TIMING") == "1"
+	var writes, totalWrite, longestStart, longestEnd int64
 	if receiving {
 		var pos, submitted int64
 		err = op.receiveFileRange(windowsWrites, s.Length, func(block []byte) error {
@@ -279,6 +285,10 @@ func (op *operation) transfer(s spec, ln *net.TCPListener, done <-chan struct{})
 			_, e := io.ReadFull(conn, block)
 			return e
 		}, func(block []byte) error {
+			var begin int64
+			if traceWrites {
+				begin = ioMicros()
+			}
 			if n, e := f.WriteAt(block, s.Offset+pos); e != nil {
 				return e
 			} else if n != len(block) {
@@ -286,6 +296,13 @@ func (op *operation) transfer(s spec, ln *net.TCPListener, done <-chan struct{})
 			}
 			if mac != nil {
 				mac.Write(block)
+			}
+			if traceWrites {
+				end := ioMicros()
+				totalWrite += end - begin
+				if writes == 0 || end-begin > longestEnd-longestStart {
+					longestStart, longestEnd = begin, end
+				}
 			}
 			writes++
 			pos += int64(len(block))
@@ -314,8 +331,8 @@ func (op *operation) transfer(s spec, ln *net.TCPListener, done <-chan struct{})
 			return err
 		}
 	}
-	if receiving && os.Getenv("BYTWEEN_BUNDLE_TIMING") == "1" {
-		fmt.Printf("OUTPUT_IO %d %t %d\n", s.Length, directOutput, writes)
+	if traceWrites {
+		fmt.Printf("OUTPUT_IO %d %t %d %d %d %d %d\n", s.Length, directOutput, writes, s.Offset, totalWrite, longestStart, longestEnd)
 	}
 	// File and journal flush follow in Dart. Only its HTTPS response is an ack.
 	return nil

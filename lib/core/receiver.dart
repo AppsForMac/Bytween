@@ -28,6 +28,10 @@ onBundleCheckpoint;
 /// Local diagnostic only. No device paths or identities.
 void Function(int bytes, int mode, int elapsedUs)? onRangePreparation;
 
+// Desktop diagnostics use the native monotonic clock to compare the
+// actual flush call with writes on other threads.
+int Function()? rangeClockMicros;
+
 /// Timings of one successful single-file range. Parallel ranges overlap.
 /// The worker interval includes negotiation, network I/O and native writes.
 void Function(
@@ -39,6 +43,9 @@ void Function(
   int initialBytes,
   int startedUs,
   int flushGroup,
+  int offset,
+  int syncStart,
+  int syncEnd,
 )?
 onRangeCheckpoint;
 
@@ -1387,25 +1394,28 @@ class Receiver {
         length >= parallelChunkSize;
     final clock = observe == null && !feedback ? null : Stopwatch();
     var workerUs = 0, flushUs = 0, journalUs = 0;
-    // With fewer than three ranges there cannot be two waiting behind
-    // the first flush. Keep the independent path for those transfers.
     final coordinate =
         feedback &&
-        job.total >= mediumParallelMinimum &&
+        job.total >= dualRangeMinimum &&
         fixedRangeDrive(file.absolute.path);
-    var flushGroup = 0;
+    var flushGroup = 0, syncStart = 0, syncEnd = 0;
+    Future<void> syncFile() async {
+      final tick = observe == null ? null : rangeClockMicros;
+      if (tick != null) syncStart = tick();
+      await handle.flush();
+      if (tick != null) syncEnd = tick();
+    }
+
     Future<void> checkpoint(int cursor) async {
       if (coordinate) {
         flushGroup = await _rangeFlushes.submit(
           job,
           file.absolute.path,
-          () async {
-            await handle.flush();
-          },
+          syncFile,
         );
         upload.checkInterrupted();
       } else {
-        await handle.flush();
+        await syncFile();
       }
       if (clock != null) flushUs = clock.elapsedMicroseconds - workerUs;
       if (parallel) {
@@ -1472,7 +1482,7 @@ class Receiver {
         final task = worker.finish(() => abort || upload.interrupted, (n) {
           inFlight += n;
           if (job.addTransferBytes(index, n)) _progress();
-        });
+        }, cadence: coordinate ? _rangeFlushes : null);
         try {
           response.headers.contentType = ContentType.json;
           for (var i = 0; i < parts; i++) {
@@ -1509,6 +1519,9 @@ class Receiver {
               stored,
               startedUs,
               flushGroup,
+              offset,
+              syncStart,
+              syncEnd,
             ),
           );
         }
