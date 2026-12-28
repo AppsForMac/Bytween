@@ -10,7 +10,7 @@ import (
 // paths, peer identifiers or transfer secrets are recorded.
 type fileTiming struct {
 	open, write, sync, close, queued, openWait, writeWait, beforeSync, publish time.Duration
-	direct                                                                     int
+	direct, through                                                            int
 }
 
 func (t *fileTiming) start() time.Time {
@@ -54,10 +54,11 @@ func (t *bundleTiming) report() {
 		total.close += v.close
 		total.queued += v.queued
 		total.direct += v.direct
+		total.through += v.through
 	}
 	wait := t.handles + t.ordered
-	fmt.Printf("BUNDLE_US %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d\n", len(t.files), time.Since(t.start).Microseconds(), wait.Microseconds(), total.open.Microseconds(), total.write.Microseconds(), total.sync.Microseconds(), total.close.Microseconds(), total.queued.Microseconds(), total.direct, total.openWait.Microseconds(),
-		t.handles.Microseconds(), total.writeWait.Microseconds(), t.ordered.Microseconds(), total.beforeSync.Microseconds(), total.publish.Microseconds())
+	fmt.Printf("BUNDLE_US %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d\n", len(t.files), time.Since(t.start).Microseconds(), wait.Microseconds(), total.open.Microseconds(), total.write.Microseconds(), total.sync.Microseconds(), total.close.Microseconds(), total.queued.Microseconds(), total.direct, total.openWait.Microseconds(),
+		t.handles.Microseconds(), total.writeWait.Microseconds(), t.ordered.Microseconds(), total.beforeSync.Microseconds(), total.publish.Microseconds(), total.through)
 }
 
 // The producer stamps each prefix before publishing the result channel.

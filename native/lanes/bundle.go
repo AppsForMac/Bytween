@@ -505,7 +505,7 @@ func (op *operation) saveSmall(item bundleFile, b *smallFileBlock, timing *fileT
 		return
 	}
 	started := timing.start()
-	f, err := openBundleOutput(item.Path)
+	f, err := openSmallOutput(item.Path, timing)
 	if timing != nil {
 		timing.open = time.Since(started)
 	}

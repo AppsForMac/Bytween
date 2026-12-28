@@ -364,3 +364,37 @@ func TestRangeLayoutFallbackAndBounds(t *testing.T) {
 		t.Fatal("fallback size")
 	}
 }
+
+func TestSingleWriteOutputAndAlias(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "single")
+	for _, size := range []int{smallFileBytes, 13, 1} {
+		timing := &fileTiming{}
+		f, err := openSmallOutput(path, timing)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := bytes.Repeat([]byte{byte(size + 1)}, size)
+		n, written := f.WriteAt(want, 0)
+		synced := f.Sync()
+		closed := f.Close()
+		if n != size || written != nil || synced != nil || closed != nil {
+			t.Fatal(n, written, synced, closed)
+		}
+		if timing.through < 0 || timing.through > 1 || (documentLeases && timing.through != 0) || directOutput {
+			t.Fatal("incorrect single-write policy", timing.through)
+		}
+		if got, err := os.ReadFile(path); err != nil || !bytes.Equal(got, want) {
+			t.Fatal("wrong single-write content or stale suffix", err)
+		}
+	}
+	if err := os.Link(path, path+".alias"); err != nil {
+		t.Skip(err)
+	}
+	if f, err := openSmallOutput(path+".alias", nil); err == nil {
+		f.Close()
+		t.Fatal("accepted hard link")
+	}
+	if got, err := os.ReadFile(path); err != nil || !bytes.Equal(got, []byte{2}) {
+		t.Fatal("modified original through alias", err)
+	}
+}

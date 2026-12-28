@@ -30,9 +30,39 @@ func openTransfer(path string, flags int) (*os.File, error) {
 	return openChecked(path, flags, false)
 }
 
+// Each small output has one cached write. Ask Windows to start persisting
+// it in WriteAt, while other files are still arriving. Keep the explicit
+// Sync and Close barriers, even when the filesystem accepts this hint.
+// Never apply it to multi-write streams, ranges or source handles.
+const writeThrough = 0x80000000 // FILE_FLAG_WRITE_THROUGH
+
+func openSmallOutput(path string, timing *fileTiming) (*os.File, error) {
+	return openCheckedHandle(path, os.O_WRONLY|os.O_CREATE, true, true, timing)
+}
+
 // Use the same open handle and metadata for validation and length.
 // Never truncate until the regular-file and single-link checks pass.
 func openChecked(path string, flags int, clearExisting bool) (*os.File, error) {
+	return openCheckedHandle(path, flags, clearExisting, false, nil)
+}
+
+func createTransfer(singleWrite bool, create func(uint32) (syscall.Handle, error)) (syscall.Handle, bool, error) {
+	if singleWrite {
+		h, err := create(transferAttrs | writeThrough)
+		// Some filesystems reject write-through. Only retry unsupported
+		// options at open, before any handle checks, truncation or writes.
+		switch err {
+		case syscall.Errno(1), syscall.Errno(50), syscall.Errno(87):
+			// ERROR_INVALID_FUNCTION, ERROR_NOT_SUPPORTED, ERROR_INVALID_PARAMETER.
+		default:
+			return h, err == nil, err
+		}
+	}
+	h, err := create(transferAttrs)
+	return h, false, err
+}
+
+func openCheckedHandle(path string, flags int, clearExisting, singleWrite bool, timing *fileTiming) (*os.File, error) {
 	if flags&os.O_TRUNC != 0 || (clearExisting && flags&os.O_WRONLY == 0) {
 		return nil, invalid
 	}
@@ -57,7 +87,9 @@ func openChecked(path string, flags int, clearExisting bool) (*os.File, error) {
 			mode = syscall.CREATE_NEW
 		}
 	}
-	h, err := syscall.CreateFile(name, access, syscall.FILE_SHARE_READ|syscall.FILE_SHARE_WRITE, nil, mode, transferAttrs, 0)
+	h, through, err := createTransfer(singleWrite, func(attrs uint32) (syscall.Handle, error) {
+		return syscall.CreateFile(name, access, syscall.FILE_SHARE_READ|syscall.FILE_SHARE_WRITE, nil, mode, attrs, 0)
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -74,6 +106,9 @@ func openChecked(path string, flags int, clearExisting bool) (*os.File, error) {
 			f.Close()
 			return nil, err
 		}
+	}
+	if timing != nil && through {
+		timing.through = 1
 	}
 	return f, nil
 }

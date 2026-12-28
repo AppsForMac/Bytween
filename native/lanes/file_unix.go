@@ -56,4 +56,8 @@ func (item bundleFile) source() (*os.File, error) {
 	return os.NewFile(uintptr(fd), "document"), nil
 }
 
+func openSmallOutput(path string, _ *fileTiming) (*os.File, error) {
+	return openBundleOutput(path)
+}
+
 const directOutput = false
