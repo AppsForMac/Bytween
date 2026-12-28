@@ -70,23 +70,50 @@ bool isLocal(String value) {
       (b[0] == 169 && b[1] == 254);
 }
 
+final _invalidNameChars = RegExp(r'[<>:"/\\|?*\x00-\x1f]');
+final _deviceName = RegExp(
+  r'^(CON|PRN|AUX|NUL|COM[1-9¹²³]|LPT[1-9¹²³])(?:\.|$)',
+  caseSensitive: false,
+);
+
+// One UTF-16 code unit needs at most three UTF-8 bytes. For longer
+// components, stop at the first rune that would exceed the byte budget.
+String _fitName(String name, int budget) {
+  if (name.length * 3 <= budget) return name;
+  var end = 0;
+  for (final rune in name.runes) {
+    budget -= switch (rune) {
+      <= 0x7f => 1,
+      <= 0x7ff => 2,
+      <= 0xffff => 3,
+      _ => 4,
+    };
+    if (budget < 0) return name.substring(0, end);
+    end += rune > 0xffff ? 2 : 1;
+  }
+  return name;
+}
+
+String _trimNameEnd(String value) {
+  var end = value.length;
+  while (end > 0) {
+    final c = value.codeUnitAt(end - 1);
+    if (c != 0x2e && c != 0x20) break;
+    end--;
+  }
+  if (end == 0) return '_';
+  return end == value.length ? value : value.substring(0, end);
+}
+
 String cleanName(String value) {
-  var name = value.replaceAll(RegExp(r'[<>:"/\\|?*\x00-\x1f]'), '_');
-  name = name.replaceFirst(RegExp(r'[. ]+$'), '');
-  if (name.isEmpty || name == '.' || name == '..') name = '_';
-  if (RegExp(
-    r'^(CON|PRN|AUX|NUL|COM[1-9¹²³]|LPT[1-9¹²³])(?:\.|$)',
-    caseSensitive: false,
-  ).hasMatch(name)) {
-    name = '_$name';
+  var name = _trimNameEnd(value);
+  if (_invalidNameChars.hasMatch(name)) {
+    name = name.replaceAll(_invalidNameChars, '_');
   }
-  while (utf8.encode(name).length > 180) {
-    name = String.fromCharCodes(name.runes.take(name.runes.length - 1));
-  }
-  // Cutting can leave a trailing dot or space, which Windows drops and
-  // which would make the name fail its own check in Entry.fromJson.
-  name = name.replaceFirst(RegExp(r'[. ]+$'), '');
-  return name.isEmpty ? '_' : name;
+  if (_deviceName.hasMatch(name)) name = '_$name';
+  final fitted = _fitName(name, 180);
+  // Cutting can expose a trailing dot or space, which Windows drops.
+  return fitted.length == name.length ? name : _trimNameEnd(fitted);
 }
 
 String safePath(String root, String relative) =>
@@ -197,10 +224,17 @@ class Entry {
   };
 
   static Entry fromJson(Map<String, dynamic> data, {bool local = false}) {
-    final path = data['path'] as String;
-    final size = data['size'] as int;
-    final directory = data['directory'] as bool;
-    final modified = data['modified'] as int?;
+    return Entry(
+      data['path'] as String,
+      data['size'] as int,
+      directory: data['directory'] as bool,
+      modified: data['modified'] as int?,
+      source: local ? data['source'] as String? : null,
+    ).._validateFields();
+  }
+
+  void _validateFields() {
+    final modified = this.modified;
     final parts = path.split('/');
     if (path.length > 1024 ||
         parts.length > 32 ||
@@ -212,13 +246,6 @@ class Entry {
             (modified < -8640000000000000 || modified > 8640000000000000))) {
       throw const FormatException('Invalid file manifest');
     }
-    return Entry(
-      path,
-      size,
-      directory: directory,
-      modified: modified,
-      source: local ? data['source'] as String? : null,
-    );
   }
 
   static void validate(List<Entry> entries) {
@@ -315,7 +342,7 @@ Future<List<Entry>> buildManifest(
 
   await walk(Stream.fromIterable(roots), '');
   for (final entry in entries) {
-    Entry.fromJson(entry.toJson());
+    entry._validateFields();
   }
   Entry.validate(entries);
   return entries;
@@ -323,16 +350,17 @@ Future<List<Entry>> buildManifest(
 
 String uniqueName(String name, Set<String> used) {
   if (used.add(name.toLowerCase())) return name;
+  final stem = p.basenameWithoutExtension(name);
+  final extension = p.extension(name);
+  final extensionBytes = utf8.encode(extension).length;
   for (var n = 2; ; n++) {
-    var stem = p.basenameWithoutExtension(name);
-    var extension = p.extension(name);
-    final suffix = ' ($n)$extension';
-    if (utf8.encode(suffix).length > 150) extension = '';
-    final ending = ' ($n)$extension';
-    while (utf8.encode('$stem$ending').length > 180) {
-      stem = String.fromCharCodes(stem.runes.take(stem.runes.length - 1));
-    }
-    final candidate = '$stem$ending';
+    final suffix = ' ($n)';
+    final keepExtension = suffix.length + extensionBytes <= 150;
+    final budget = 180 - suffix.length - (keepExtension ? extensionBytes : 0);
+    final prefix = _fitName(stem, budget);
+    final candidate = keepExtension
+        ? '$prefix$suffix$extension'
+        : '$prefix$suffix';
     if (used.add(candidate.toLowerCase())) return candidate;
   }
 }

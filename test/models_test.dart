@@ -195,6 +195,51 @@ void main() {
     },
   );
 
+  test('portable names fit whole Unicode characters into 180 bytes', () {
+    for (final (letter, width) in [('a', 1), ('é', 2), ('界', 3), ('🐦', 4)]) {
+      final exact = letter * (180 ~/ width);
+      expect(cleanName('${exact}x'), exact);
+      final prefix = 'a' * (181 - width);
+      expect(cleanName('$prefix${letter}z'), prefix);
+    }
+    expect(cleanName('界' * 10000), '界' * 60);
+    expect(cleanName('cOm¹.txt. '), '_cOm¹.txt');
+    expect(cleanName('nUL . '), '_nUL');
+    expect(cleanName('a?b\u0000. '), 'a_b_');
+    expect(cleanName(' . . '), '_');
+  });
+
+  test('duplicate suffixes share the byte budget with the extension', () {
+    final stem = '🐦' * 44;
+    final name = '$stem.dat';
+    final used = <String>{};
+    expect(uniqueName(name, used), name);
+    for (var i = 2; i <= 10; i++) {
+      final expected = '🐦' * (i == 10 ? 42 : 43);
+      expect(uniqueName(name, used), '$expected ($i).dat');
+    }
+    final longExtension = 'file.${'é' * 74}';
+    expect(uniqueName(longExtension, {longExtension}), 'file (2)');
+  });
+
+  test(
+    'local manifest rejects excessive depth just like received entries',
+    () async {
+      final root = await Directory.systemTemp.createTemp('depth');
+      addTearDown(() => root.delete(recursive: true));
+      final relative = List.filled(33, 'd').join('/');
+      await Directory('${root.path}/$relative').create(recursive: true);
+      await expectLater(
+        buildManifest(['${root.path}/d']),
+        throwsFormatException,
+      );
+      expect(
+        () => Entry.fromJson(Entry(relative, 0, directory: true).toJson()),
+        throwsFormatException,
+      );
+    },
+  );
+
   test('cleanName never ends a cut long name with a dot or space', () {
     for (final name in [
       '${'a' * 179}.txt',
