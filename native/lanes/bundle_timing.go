@@ -57,3 +57,46 @@ func (t *bundleTiming) report() {
 	fmt.Printf("BUNDLE_US %d %d %d %d %d %d %d %d %d %d %d %d %d\n", len(t.files), time.Since(t.start).Microseconds(), wait.Microseconds(), total.open.Microseconds(), total.write.Microseconds(), total.sync.Microseconds(), total.close.Microseconds(), total.queued.Microseconds(), total.direct, total.openWait.Microseconds(),
 		t.handles.Microseconds(), total.writeWait.Microseconds(), t.ordered.Microseconds())
 }
+
+// The producer stamps each prefix before notifying the result channel.
+// The reader consumes every earlier result before reading that timestamp.
+// This measures visibility to polling, not the time of a Dart checkpoint.
+type prefixTiming struct {
+	ready           [32]time.Time
+	advances, count int
+	longest, total  time.Duration
+}
+
+func newPrefixTiming() *prefixTiming {
+	if os.Getenv("BYTWEEN_BUNDLE_TIMING") != "1" {
+		return nil
+	}
+	return &prefixTiming{}
+}
+
+func (t *prefixTiming) published(first, end int) {
+	if t == nil {
+		return
+	}
+	now := time.Now()
+	t.advances++
+	for i := first; i < end; i++ {
+		t.ready[i] = now
+	}
+}
+
+func (t *prefixTiming) collected() {
+	if t == nil {
+		return
+	}
+	lag := time.Since(t.ready[t.count])
+	t.count++
+	t.total += lag
+	t.longest = max(t.longest, lag)
+}
+
+func (t *prefixTiming) report() {
+	if t != nil {
+		fmt.Printf("PREFIX_US %d %d %d %d\n", t.count, t.advances, t.total.Microseconds(), t.longest.Microseconds())
+	}
+}

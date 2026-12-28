@@ -380,3 +380,84 @@ func TestSmallOpenPrecedesWriter(t *testing.T) {
 		}
 	}
 }
+
+// The sender can stall between files. Durable progress must not wait for
+// the next read to complete, for either a small or streaming bundle.
+func TestBundleProgressDuringBlockedRead(t *testing.T) {
+	for _, size := range []int{smallFileBytes, blockBytes} {
+		t.Run(strconv.Itoa(size), func(t *testing.T) {
+			dir := t.TempDir()
+			first := bundleFile{Path: filepath.Join(dir, "first"), Size: int64(size)}
+			second := bundleFile{Path: filepath.Join(dir, "second"), Size: int64(size)}
+			s := spec{Files: []bundleFile{first, second}, Length: 2 * int64(size)}
+			op := &operation{stop: make(chan struct{})}
+			r, w := net.Pipe()
+			defer r.Close()
+			result := make(chan error, 1)
+			go func() { result <- op.receiveBundle(s, r) }()
+			defer func() {
+				w.Close()
+				if err := <-result; err == nil {
+					t.Error("accepted missing second file")
+				}
+			}()
+			data := bytes.Repeat([]byte{43}, size)
+			if _, err := w.Write(data); err != nil {
+				t.Fatal(err)
+			}
+			deadline := time.Now().Add(2 * time.Second)
+			for op.bytes.Load() == 0 && time.Now().Before(deadline) {
+				time.Sleep(time.Millisecond)
+			}
+			if n := op.bytes.Load(); n != first.Size {
+				t.Fatalf("expected only the closed prefix, got %d", n)
+			}
+			if got, err := os.ReadFile(first.Path); err != nil || !bytes.Equal(got, data) {
+				t.Fatal("invalid durable file", err)
+			}
+			if _, err := os.Stat(second.Path); !os.IsNotExist(err) {
+				t.Fatal("created incomplete file", err)
+			}
+		})
+	}
+}
+
+func TestBundlePrefixRejectsGaps(t *testing.T) {
+	op := &operation{}
+	files := make([]bundleFile, 32)
+	for i := range files {
+		files[i].Size = int64(i + 1)
+	}
+	p := bundlePrefix{op: op, files: files, timing: &prefixTiming{}}
+	for i := 31; i >= 2; i-- {
+		p.complete(i, nil)
+	}
+	if op.bytes.Load() != 0 {
+		t.Fatal("crossed unfinished first file")
+	}
+	p.complete(0, nil)
+	if p.complete(1, io.ErrShortWrite) != io.ErrShortWrite || op.bytes.Load() != 1 {
+		t.Fatal("advanced over a failed close")
+	}
+	if p.timing.advances != 1 {
+		t.Fatal("published a noncontiguous result")
+	}
+}
+
+func TestBundlePrefixReleasesAllClosedFiles(t *testing.T) {
+	op := &operation{}
+	files := make([]bundleFile, 32)
+	for i := range files {
+		files[i].Size = int64(i + 1)
+	}
+	p := bundlePrefix{op: op, files: files, timing: &prefixTiming{}}
+	for i := 31; i >= 0; i-- {
+		p.complete(i, nil)
+	}
+	for range files {
+		p.timing.collected()
+	}
+	if op.bytes.Load() != 528 || p.timing.advances != 1 || p.timing.count != 32 || p.timing.longest > p.timing.total {
+		t.Fatal("incorrect prefix or timer", p.timing)
+	}
+}

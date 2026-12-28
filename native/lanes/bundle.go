@@ -105,9 +105,36 @@ func (op *operation) sendBundle(s spec, write func([]byte) error) error {
 	}, write, nil)
 }
 
-type syncResult struct {
-	size int64
-	done chan error
+// A reader may be blocked on network input or waiting for a free handle.
+// Make a contiguous prefix visible to polling as soon as Sync and Close
+// succeed. The reader still drains all results in order and reports errors.
+type bundlePrefix struct {
+	mu     sync.Mutex
+	op     *operation
+	files  []bundleFile
+	closed uint32 // validBundle caps the file count at 32
+	next   int
+	timing *prefixTiming
+}
+
+func (p *bundlePrefix) complete(index int, err error) error {
+	if err != nil {
+		return err
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.closed |= 1 << index
+	first := p.next
+	var n int64
+	for p.next < len(p.files) && p.closed&(1<<p.next) != 0 {
+		n += p.files[p.next].Size
+		p.next++
+	}
+	if n != 0 {
+		p.op.bytes.Add(n)
+		p.timing.published(first, p.next)
+	}
+	return nil
 }
 
 // Retry only uncheckpointed regular files in the private staging tree.
@@ -196,7 +223,7 @@ func (slots flushSlots) flush(stop <-chan struct{}, syncFile func() error) error
 	}
 }
 
-// An ordered result is just a size and a completion channel. Don't tie
+// An ordered result is just a completion channel. Don't tie
 // buffer or file availability to the slowest earlier sync in the group.
 type smallWindow struct {
 	writers chan struct{}
@@ -209,7 +236,7 @@ func newSmallWindow(platform string) smallWindow {
 	case "darwin":
 		// Bound reads, opens and pending syncs together. Take a writer
 		// only after open completes. Any close releases capacity, but
-		// only the ordered collector advances durable progress.
+		// only the closed prefix advances durable progress.
 		return smallWindow{
 			writers: make(chan struct{}, 2),
 			handles: make(chan struct{}, pendingFiles),
@@ -358,7 +385,8 @@ func (op *operation) saveSmall(item bundleFile, b *smallFileBlock, timing *fileT
 // Overlap the next file with pending syncs. Report progress only through
 // the contiguous prefix whose sync AND close have both succeeded.
 func (op *operation) receiveBundle(s spec, conn net.Conn) error {
-	var pending []syncResult
+	var pending []chan error
+	prefix := bundlePrefix{op: op, files: s.Files, timing: newPrefixTiming()}
 	limit := pendingFiles
 	var trace *bundleTiming
 	var f *os.File
@@ -367,7 +395,7 @@ func (op *operation) receiveBundle(s spec, conn net.Conn) error {
 	collect := func(wait bool) error {
 		for len(pending) > 0 {
 			head := pending[0]
-			if !wait && len(pending) < limit && len(head.done) == 0 {
+			if !wait && len(pending) < limit && len(head) == 0 {
 				break
 			}
 			pending = pending[1:]
@@ -375,14 +403,14 @@ func (op *operation) receiveBundle(s spec, conn net.Conn) error {
 			if trace != nil {
 				started = time.Now()
 			}
-			err := <-head.done
+			err := <-head
 			if trace != nil {
 				trace.ordered += time.Since(started)
 			}
 			if err != nil {
 				return err
 			}
-			op.bytes.Add(head.size)
+			prefix.timing.collected()
 		}
 		return nil
 	}
@@ -391,11 +419,11 @@ func (op *operation) receiveBundle(s spec, conn net.Conn) error {
 			f.Close()
 		}
 		for _, p := range pending {
-			<-p.done
+			<-p
 		}
 	}()
-	// Independent files can open, write and sync concurrently. Only the
-	// ordered collector advances durable progress, even on failure or cancel.
+	// Independent files can open, write and sync concurrently. Always
+	// drain in order, even when a later file has already closed.
 	if fitsSmallWindow(s.Files) {
 		window := newSmallWindow(runtime.GOOS)
 		limit = window.results
@@ -421,14 +449,15 @@ func (op *operation) receiveBundle(s spec, conn net.Conn) error {
 				window.closed()
 				return err
 			}
-			p := syncResult{item.Size, make(chan error, 1)}
+			p := make(chan error, 1)
 			pending = append(pending, p)
-			go func() { p.done <- op.saveSmall(item, b, trace.file(i), window) }()
+			go func() { p <- prefix.complete(i, op.saveSmall(item, b, trace.file(i), window)) }()
 		}
 		if err := collect(true); err != nil {
 			return err
 		}
 		trace.report()
+		prefix.timing.report()
 		return nil
 	}
 	// Keep buffered byte progress separate from the durable prefix.
@@ -464,15 +493,15 @@ func (op *operation) receiveBundle(s spec, conn net.Conn) error {
 			b = b[n:]
 			pos += n
 			if pos == item.Size {
-				p := syncResult{item.Size, make(chan error, 1)}
+				p := make(chan error, 1)
 				pending = append(pending, p)
-				go func(file *os.File) {
+				go func(file *os.File, index int) {
 					err := bundleDisk.flushStream(op.stop, file.Sync)
 					if e := file.Close(); err == nil {
 						err = e
 					}
-					p.done <- err
-				}(f)
+					p <- prefix.complete(index, err)
+				}(f, i)
 				f = nil
 				i++
 				pos = 0
@@ -483,5 +512,9 @@ func (op *operation) receiveBundle(s spec, conn net.Conn) error {
 	if err != nil {
 		return err
 	}
-	return collect(true)
+	if err := collect(true); err != nil {
+		return err
+	}
+	prefix.timing.report()
+	return nil
 }

@@ -37,6 +37,7 @@ class Listener:
         self.layouts=queue.Queue()
         self.outputs=queue.Queue()
         self.bundle=queue.Queue()
+        self.prefix=queue.Queue()
         self.checkpoint=queue.Queue()
         self.journal=queue.Queue()
         self.proc=sp.Popen(cmd,env=env,stdin=sp.PIPE,stdout=sp.PIPE,text=True,bufsize=1)
@@ -55,6 +56,8 @@ class Listener:
                 self.outputs.put(line)
             if line.startswith('RANGE_US '):
                 self.ranges.put(line)
+            if line.startswith('PREFIX_US '):
+                self.prefix.put(line)
             if line.startswith('BUNDLE_US '):
                 self.bundle.put(line)
             if line.startswith('JOURNAL_US '):
@@ -222,6 +225,7 @@ def transfer(tool,src,expected,trial,size):
         # with the approval prompt, so no extra traffic goes over the wire.
         for key,channel,fields in [
             ('bundle_us',server.bundle,'files elapsed wait open write sync close queued direct open_wait handle_wait write_queue ordered_wait'),
+            ('prefix_us',server.prefix,'files advances total longest'),
             ('checkpoint_us',server.checkpoint,'files batches journal tail'),
         ]:
             if key=='bundle_us' and size>65536:
