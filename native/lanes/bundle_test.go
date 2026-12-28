@@ -150,12 +150,13 @@ func TestSmallWriteLimit(t *testing.T) {
 	}
 	for _, platform := range []string{"darwin", "windows", "linux", "android"} {
 		w := newSmallWindow(platform)
+		defer w.finish()
 		switch platform {
 		case "darwin", "windows":
 			if w.results != 2*pendingFiles || cap(w.handles) != pendingFiles {
 				t.Fatal("incorrect result or handle budget", platform)
 			}
-			if platform == "darwin" && cap(w.writers) != 2 || platform == "windows" && w.writers != nil {
+			if platform == "darwin" && (cap(w.writers) != pendingFiles || writersPerLane != 2) || platform == "windows" && w.writers != nil {
 				t.Fatal("incorrect writer budget", platform)
 			}
 		default:
@@ -166,29 +167,54 @@ func TestSmallWriteLimit(t *testing.T) {
 	}
 }
 
-func TestSmallReadAheadAndCloseReuse(t *testing.T) {
-	w := newSmallWindow("darwin")
-	// Busy writers must not block another read or consume its handle.
+// Hold both writers so later tasks must wait. No timing assumption about
+// when a goroutine starts is needed.
+func occupyWriters(t *testing.T, w smallWindow) chan struct{} {
+	t.Helper()
+	entered := make(chan struct{}, 2)
+	release := make(chan struct{}, 2)
 	for range 2 {
-		if !reserveSlot(nil, w.handles) || !reserveSlot(nil, w.writers) {
-			t.Fatal("missing write slot")
+		w.writers <- func() { entered <- struct{}{}; <-release }
+	}
+	for range 2 {
+		select {
+		case <-entered:
+		case <-time.After(3 * time.Second):
+			t.Fatal("missing writer")
 		}
 	}
-	if !reserveSlot(nil, w.handles) || len(w.writers) != cap(w.writers) {
-		t.Fatal("no read ahead")
+	return release
+}
+
+func TestSmallReadAheadAndCloseReuse(t *testing.T) {
+	w := newSmallWindow("darwin")
+	defer w.finish()
+	release := occupyWriters(t, w)
+	defer close(release)
+	for range pendingFiles {
+		if !reserveSlot(nil, w.handles) {
+			t.Fatal("missing handle")
+		}
 	}
-	w.written()
-	if !reserveSlot(nil, w.writers) || len(w.handles) != 3 {
+	// Read ahead while both writers are occupied. A third write must wait.
+	started := make(chan struct{})
+	w.writers <- func() { close(started) }
+	select {
+	case <-started:
+		t.Fatal("third concurrent writer")
+	case <-time.After(20 * time.Millisecond):
+	}
+	release <- struct{}{}
+	select {
+	case <-started:
+	case <-time.After(3 * time.Second):
+		t.Fatal("worker did not accept next file")
+	}
+	if len(w.handles) != pendingFiles {
 		t.Fatal("write returned handle before close")
 	}
-	w.written()
-	w.written()
-	for range pendingFiles - 3 {
-		reserveSlot(nil, w.handles)
-	}
-	// Keep the first sync pending and finish one later file.
 	w.closed()
-	if !reserveSlot(nil, w.handles) || len(w.handles) != pendingFiles || len(w.writers) != 0 {
+	if !reserveSlot(nil, w.handles) || len(w.handles) != pendingFiles {
 		t.Fatal("later close did not restore capacity")
 	}
 	for range pendingFiles {
@@ -196,9 +222,58 @@ func TestSmallReadAheadAndCloseReuse(t *testing.T) {
 	}
 }
 
+func TestQueuedWriteFailureAndReuse(t *testing.T) {
+	w := newSmallWindow("darwin")
+	defer w.finish()
+	op := &operation{stop: make(chan struct{})}
+	f, err := os.CreateTemp(t.TempDir(), "stage")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = f.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err = op.queueWrite(w.writers, f, []byte{1}, nil)(); err == nil {
+		t.Fatal("ignored closed file")
+	}
+	f, err = os.OpenFile(f.Name(), os.O_RDWR, 0600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	if err = op.queueWrite(w.writers, f, []byte{2}, nil)(); err != nil {
+		t.Fatal(err)
+	}
+	if got, e := os.ReadFile(f.Name()); e != nil || !bytes.Equal(got, []byte{2}) {
+		t.Fatal(got, e)
+	}
+}
+
+func TestWriterCancellationBeforeClaim(t *testing.T) {
+	op := &operation{stop: make(chan struct{})}
+	f, err := os.CreateTemp(t.TempDir(), "stage")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	jobs := make(chan func(), 1)
+	data := []byte{5}
+	wait := op.queueWrite(jobs, f, data, nil)
+	close(op.stop)
+	if err = wait(); err != invalid {
+		t.Fatal("accepted cancelled write", err)
+	}
+	data[0] = 8
+	(<-jobs)()
+	if info, e := f.Stat(); e != nil || info.Size() != 0 {
+		t.Fatal("stale write", e)
+	}
+}
+
 func TestSmallWindowCleanup(t *testing.T) {
 	for _, platform := range []string{"darwin", "windows"} {
 		w := newSmallWindow(platform)
+		defer w.finish()
 		op := &operation{stop: make(chan struct{})}
 		path := filepath.Join(t.TempDir(), "stage")
 		if err := os.WriteFile(path, []byte("stale tail"), 0600); err != nil {
@@ -227,25 +302,55 @@ func TestSmallWindowCleanup(t *testing.T) {
 func TestSmallWindowCancellation(t *testing.T) {
 	for _, platform := range []string{"darwin", "windows"} {
 		w := newSmallWindow(platform)
-		for _, slots := range []chan struct{}{w.handles, w.writers} {
-			stop := make(chan struct{})
-			for range cap(slots) {
-				reserveSlot(stop, slots)
-			}
-			if slots != nil {
-				done := make(chan bool, 1)
-				go func() { done <- reserveSlot(stop, slots) }()
-				close(stop)
-				if <-done || len(slots) != cap(slots) {
-					t.Fatal("cancelled waiter changed capacity")
-				}
-			} else {
-				close(stop)
-			}
-			if reserveSlot(stop, slots) {
-				t.Fatal("ignored cancellation")
-			}
+		defer w.finish()
+		stop := make(chan struct{})
+		for range cap(w.handles) {
+			reserveSlot(stop, w.handles)
 		}
+		done := make(chan bool, 1)
+		go func() { done <- reserveSlot(stop, w.handles) }()
+		close(stop)
+		if <-done || len(w.handles) != cap(w.handles) || reserveSlot(stop, w.handles) {
+			t.Fatal("cancelled waiter changed capacity")
+		}
+	}
+}
+
+func TestWriterStartsWithoutCaller(t *testing.T) {
+	w := newSmallWindow("darwin")
+	defer w.finish()
+	pool := newOpenPool(1)
+	defer close(pool.jobs)
+	op := &operation{stop: make(chan struct{})}
+	item := bundleFile{Path: filepath.Join(t.TempDir(), "stage"), Size: 1}
+	var wait func() error
+	timing := &fileTiming{}
+	f, err := openSmall(op.stop, item, pool, timing, func(file *os.File) {
+		wait = op.queueWrite(w.writers, file, []byte{9}, timing)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Observe the write through the size of the write-only handle.
+	// The caller has not collected the result or started sync yet.
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		info, e := f.Stat()
+		if e != nil || time.Now().After(deadline) {
+			f.Close()
+			t.Fatal("writer blocked on result collection", e)
+		}
+		if info.Size() == 1 {
+			break
+		}
+		time.Sleep(time.Millisecond)
+	}
+	err = wait()
+	if e := f.Close(); e != nil || err != nil || op.bytes.Load() != 0 || timing.sync != 0 {
+		t.Fatal("unexpected result or progress", err, e)
+	}
+	if data, e := os.ReadFile(item.Path); e != nil || !bytes.Equal(data, []byte{9}) {
+		t.Fatal(data, e)
 	}
 }
 
@@ -337,10 +442,10 @@ func TestSmallBundleTruncationAndStop(t *testing.T) {
 func TestSmallOpenPrecedesWriter(t *testing.T) {
 	for _, cancel := range []bool{false, true} {
 		w := newSmallWindow("darwin")
+		defer w.finish()
+		release := occupyWriters(t, w)
+		defer close(release)
 		op := &operation{stop: make(chan struct{})}
-		for range cap(w.writers) {
-			reserveSlot(nil, w.writers)
-		}
 		reserveSlot(nil, w.handles)
 		path := filepath.Join(t.TempDir(), "pending")
 		b := smallBlocks.Get().(*smallFileBlock)
@@ -348,32 +453,33 @@ func TestSmallOpenPrecedesWriter(t *testing.T) {
 		done := make(chan error, 1)
 		go func() { done <- op.saveSmall(bundleFile{Path: path, Size: 1}, b, nil, w) }()
 		deadline := time.Now().Add(3 * time.Second)
-		for {
-			info, err := os.Stat(path)
-			if err == nil && info.Size() == 0 {
-				break
-			}
-			if !os.IsNotExist(err) || time.Now().After(deadline) {
-				close(op.stop)
-				t.Fatal("expected an empty staged file before writer release", err, <-done)
-			}
+		for len(w.writers) == 0 && time.Now().Before(deadline) {
 			time.Sleep(time.Millisecond)
+		}
+		if info, e := os.Stat(path); e != nil || info.Size() != 0 || len(w.writers) != 1 {
+			close(op.stop)
+			t.Fatal("expected checked file before writer release", e, <-done)
 		}
 		if cancel {
 			close(op.stop)
 		} else {
-			w.written()
+			release <- struct{}{}
 		}
-		err := <-done
-		if cancel {
-			if err != invalid {
-				t.Fatal("unexpected cancellation", err)
+		select {
+		case err := <-done:
+			if (cancel && err != invalid) || (!cancel && err != nil) {
+				t.Fatal("unexpected save result", err)
 			}
-			w.written()
-		} else if err != nil {
-			t.Fatal(err)
+		case <-time.After(3 * time.Second):
+			t.Fatal("blocked behind writer")
 		}
-		w.written()
+		// Drain the cancelled task before inspecting the file.
+		if cancel {
+			release <- struct{}{}
+		}
+		drained := make(chan struct{})
+		w.writers <- func() { close(drained) }
+		<-drained
 		data, err := os.ReadFile(path)
 		if err != nil || (cancel && len(data) != 0) || (!cancel && !bytes.Equal(data, []byte{17})) || len(w.handles)+len(w.writers) != 0 {
 			t.Fatal("wrong payload or slot leak", cancel, data, err)

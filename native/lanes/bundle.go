@@ -207,36 +207,38 @@ func (p *openPool) submit(stop <-chan struct{}, open func()) bool {
 	}
 }
 
-func openSmall(stop <-chan struct{}, item bundleFile, pool *openPool, timing *fileTiming) (*os.File, error) {
-	if pool == nil {
-		return openBundleOutput(item.Path)
-	}
+// A checked file goes straight from its opener to the lane's writers.
+// The caller still owns Close and must wait for the submitted write.
+func openSmall(stop <-chan struct{}, item bundleFile, pool *openPool, timing *fileTiming, ready func(*os.File)) (*os.File, error) {
 	started := timing.start()
 	var f *os.File
 	var err error
-	var opened time.Time
-	done := make(chan struct{})
-	if !pool.submit(stop, func() {
-		defer close(done)
+	open := func() {
 		select {
 		case <-stop:
 			err = invalid
 			return
 		default:
 		}
-		if timing != nil {
+		if timing != nil && pool != nil {
 			timing.openWait = time.Since(started)
 		}
 		f, err = openBundleOutput(item.Path)
-		opened = timing.start()
-	}) {
-		return nil, invalid
+		if err == nil {
+			if timing != nil {
+				timing.open = time.Since(started)
+			}
+			ready(f)
+		}
 	}
-	// Once accepted, collect the handle even if cancelled. The writer checks
-	// stop again and owns Close on every exit, including cancellation.
-	<-done
-	if timing != nil && err == nil {
-		timing.handoff = time.Since(opened)
+	if pool == nil {
+		open()
+	} else {
+		done := make(chan struct{})
+		if !pool.submit(stop, func() { open(); close(done) }) {
+			return nil, invalid
+		}
+		<-done
 	}
 	return f, err
 }
@@ -270,7 +272,7 @@ func (slots flushSlots) flush(stop <-chan struct{}, syncFile func() error) error
 // An ordered result is just a completion channel. Don't tie
 // buffer or file availability to the slowest earlier sync in the group.
 type smallWindow struct {
-	writers chan struct{}
+	writers chan func()
 	handles chan struct{}
 	results int
 }
@@ -282,7 +284,7 @@ func newSmallWindow(platform string) smallWindow {
 		// only after open completes. Any close releases capacity, but
 		// only the closed prefix advances durable progress.
 		return smallWindow{
-			writers: make(chan struct{}, 2),
+			writers: newWriters(),
 			handles: make(chan struct{}, pendingFiles),
 			results: 2 * pendingFiles,
 		}
@@ -312,9 +314,26 @@ func reserveSlot(stop <-chan struct{}, slots chan struct{}) bool {
 	}
 }
 
-func (w smallWindow) written() {
+// Each queued write already owns one of the lane's eight handle slots.
+// Even with both writers busy an opener can enqueue without blocking
+// other lanes. Writers never wait for sync, close or an earlier result.
+const writersPerLane = 2
+
+func newWriters() chan func() {
+	jobs := make(chan func(), pendingFiles)
+	for range writersPerLane {
+		go func() {
+			for job := range jobs {
+				job()
+			}
+		}()
+	}
+	return jobs
+}
+
+func (w smallWindow) finish() {
 	if w.writers != nil {
-		<-w.writers
+		close(w.writers)
 	}
 }
 
@@ -346,6 +365,58 @@ func releaseSmall(b *smallFileBlock) {
 	smallBlocks.Put(b)
 }
 
+func (op *operation) writeSmall(f *os.File, data []byte, timing *fileTiming) error {
+	select {
+	case <-op.stop:
+		return invalid
+	default:
+	}
+	started := timing.start()
+	n, err := f.WriteAt(data, 0)
+	if err != nil {
+		return err
+	}
+	if n != len(data) {
+		return io.ErrShortWrite
+	}
+	if timing != nil {
+		timing.write = time.Since(started)
+	}
+	return nil
+}
+
+// A cancelled caller may reclaim an unstarted buffer immediately. Once
+// claimed by a writer, the write must finish before releasing the buffer
+// or closing the file. The queued callback becomes inert on cancellation.
+func (op *operation) queueWrite(jobs chan func(), f *os.File, data []byte, timing *fileTiming) func() error {
+	queued := timing.start()
+	var claim sync.Once
+	var err error
+	var finished time.Time
+	done := make(chan struct{})
+	jobs <- func() {
+		claim.Do(func() {
+			if timing != nil {
+				timing.writeWait = time.Since(queued)
+			}
+			err = op.writeSmall(f, data, timing)
+			finished = timing.start()
+			close(done)
+		})
+	}
+	return func() error {
+		select {
+		case <-op.stop:
+			claim.Do(func() { err = invalid })
+		case <-done:
+		}
+		if timing != nil && err == nil {
+			timing.resume = time.Since(finished)
+		}
+		return err
+	}
+}
+
 func (op *operation) saveSmall(item bundleFile, b *smallFileBlock, timing *fileTiming, window smallWindow) (err error) {
 	defer window.closed()
 	defer func() {
@@ -358,11 +429,23 @@ func (op *operation) saveSmall(item bundleFile, b *smallFileBlock, timing *fileT
 		return invalid
 	default:
 	}
-	started := timing.start()
-	f, err := openSmall(op.stop, item, bundleDisk.opens, timing)
+	var wait func() error
+	var f *os.File
+	if window.writers != nil {
+		f, err = openSmall(op.stop, item, bundleDisk.opens, timing, func(file *os.File) {
+			wait = op.queueWrite(window.writers, file, b[:item.Size], timing)
+		})
+	} else {
+		started := timing.start()
+		f, err = openBundleOutput(item.Path)
+		if timing != nil {
+			timing.open = time.Since(started)
+		}
+	}
 	if err != nil {
 		return err
 	}
+	var started time.Time
 	defer func() {
 		if e := f.Close(); err == nil {
 			err = e
@@ -371,37 +454,13 @@ func (op *operation) saveSmall(item bundleFile, b *smallFileBlock, timing *fileT
 			timing.close = time.Since(started)
 		}
 	}()
-	if timing != nil {
-		timing.open = time.Since(started)
-		started = time.Now()
+	if wait != nil {
+		err = wait()
+	} else {
+		err = op.writeSmall(f, b[:item.Size], timing)
 	}
-	// The handle slot already covers this buffer and open file. Do not
-	// occupy a writer during open, sync or close, including error paths.
-	if window.writers != nil {
-		if !reserveSlot(op.stop, window.writers) {
-			return invalid
-		}
-		if timing != nil {
-			timing.writeWait = time.Since(started)
-			started = time.Now()
-		}
-	}
-	select {
-	case <-op.stop:
-		window.written()
-		return invalid
-	default:
-	}
-	n, err := f.WriteAt(b[:item.Size], 0)
-	window.written()
 	if err != nil {
 		return err
-	}
-	if int64(n) != item.Size {
-		return io.ErrShortWrite
-	}
-	if timing != nil {
-		timing.write = time.Since(started)
 	}
 	releaseSmall(b)
 	b = nil
@@ -430,6 +489,7 @@ func (op *operation) saveSmall(item bundleFile, b *smallFileBlock, timing *fileT
 // the contiguous prefix whose sync AND close have both succeeded.
 func (op *operation) receiveBundle(s spec, conn net.Conn) error {
 	var pending []chan error
+	var window smallWindow
 	prefix := bundlePrefix{op: op, files: s.Files, timing: newPrefixTiming()}
 	limit := pendingFiles
 	var trace *bundleTiming
@@ -465,11 +525,12 @@ func (op *operation) receiveBundle(s spec, conn net.Conn) error {
 		for _, p := range pending {
 			<-p
 		}
+		window.finish()
 	}()
 	// Independent files can open, write and sync concurrently. Always
 	// drain in order, even when a later file has already closed.
 	if fitsSmallWindow(s.Files) {
-		window := newSmallWindow(runtime.GOOS)
+		window = newSmallWindow(runtime.GOOS)
 		limit = window.results
 		trace = newBundleTiming(len(s.Files))
 		for i, item := range s.Files {

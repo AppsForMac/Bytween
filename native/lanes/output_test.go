@@ -72,16 +72,16 @@ func TestOpenSlotsReleaseAndCancel(t *testing.T) {
 	close(stop)
 	path := filepath.Join(t.TempDir(), "out")
 	item := bundleFile{Path: path, Size: 14}
-	if _, err := openSmall(stop, item, gate, nil); err != invalid {
+	if _, err := openSmall(stop, item, gate, nil, func(*os.File) {}); err != invalid {
 		t.Fatal("ignored cancellation")
 	}
 	if _, err := os.Stat(path); !os.IsNotExist(err) {
 		t.Fatal("created file despite cancellation")
 	}
-	if _, err := openSmall(nil, bundleFile{Path: path + "/missing"}, gate, nil); err == nil {
+	if _, err := openSmall(nil, bundleFile{Path: path + "/missing"}, gate, nil, func(*os.File) {}); err == nil {
 		t.Fatal("must release on failure")
 	}
-	f, err := openSmall(nil, item, gate, nil)
+	f, err := openSmall(nil, item, gate, nil, func(*os.File) {})
 	if err != nil {
 		t.Fatal(err)
 	}

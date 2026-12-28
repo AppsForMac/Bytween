@@ -31,7 +31,7 @@ func TestBundleGateBounds(t *testing.T) {
 		}
 	}
 	item := bundleFile{Path: filepath.Join(t.TempDir(), "fourth")}
-	f, err := openSmall(nil, item, mac.opens, nil)
+	f, err := openSmall(nil, item, mac.opens, nil, func(*os.File) {})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -44,7 +44,7 @@ func TestBundleGateBounds(t *testing.T) {
 	stop := make(chan struct{})
 	close(stop)
 	item.Path += "-cancelled"
-	if _, err := openSmall(stop, item, mac.opens, nil); err != invalid {
+	if _, err := openSmall(stop, item, mac.opens, nil, func(*os.File) {}); err != invalid {
 		t.Fatal("cancelled open", err)
 	}
 	if _, err := os.Stat(item.Path); !os.IsNotExist(err) {
@@ -187,7 +187,7 @@ func TestOpenPoolBoundAndCancellation(t *testing.T) {
 	stop := make(chan struct{})
 	result := make(chan error, 1)
 	path := filepath.Join(t.TempDir(), "cancel")
-	go func() { _, err := openSmall(stop, bundleFile{Path: path}, pool, nil); result <- err }()
+	go func() { _, err := openSmall(stop, bundleFile{Path: path}, pool, nil, func(*os.File) {}); result <- err }()
 	close(stop)
 	select {
 	case err := <-result:
@@ -202,7 +202,7 @@ func TestOpenPoolBoundAndCancellation(t *testing.T) {
 	}
 	release <- struct{}{}
 	timing := &fileTiming{}
-	f, err := openSmall(nil, bundleFile{Path: path}, pool, timing)
+	f, err := openSmall(nil, bundleFile{Path: path}, pool, timing, func(*os.File) {})
 	if err != nil {
 		t.Fatal(err)
 	}
