@@ -302,3 +302,66 @@ func TestSizeFreshRefusesAliases(t *testing.T) {
 		t.Fatal("changed original")
 	}
 }
+
+func TestPrepareRangeLayout(t *testing.T) {
+	for _, hint := range []func(*os.File, int64) bool{prepareLayout, func(*os.File, int64) bool { return false }, func(*os.File, int64) bool { return true }} {
+		path := filepath.Join(t.TempDir(), "new")
+		const size = 8<<20 + 7
+		mode, err := prepareOutput(path, size, hint)
+		if err != nil || mode < 1 || mode > 2 {
+			t.Fatal(mode, err)
+		}
+		f, err := openTransfer(path, os.O_WRONLY)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = f.WriteAt([]byte("end"), size-3); err != nil {
+			t.Fatal(err)
+		}
+		if _, err = f.WriteAt([]byte("begin"), 0); err != nil {
+			t.Fatal(err)
+		}
+		if err = f.Sync(); err != nil {
+			t.Fatal(err)
+		}
+		if err = f.Close(); err != nil {
+			t.Fatal(err)
+		}
+		if _, err = prepareOutput(path, 1024, func(*os.File, int64) bool { t.Fatal("hint touched resumed file"); return true }); err == nil {
+			t.Fatal("replaced existing file")
+		}
+		b, err := os.ReadFile(path)
+		if err != nil || len(b) != size || string(b[:5]) != "begin" || string(b[size-3:]) != "end" {
+			t.Fatal("wrong range data", err)
+		}
+		for _, v := range b[5 : size-3] {
+			if v != 0 {
+				t.Fatal("unwritten bytes are not zero")
+			}
+		}
+	}
+}
+
+func TestRangeLayoutFallbackAndBounds(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "new")
+	calls := 0
+	hint := func(f *os.File, size int64) bool {
+		calls++
+		info, err := f.Stat()
+		if err != nil || info.Size() != 0 || size != 4096 {
+			t.Fatal("hint on wrong file")
+		}
+		return false
+	}
+	for _, size := range []int64{-1, 0, 512<<20 + 1} {
+		if mode, err := prepareOutput(path, size, hint); err == nil || mode != 0 || calls != 0 {
+			t.Fatal("unbounded allocation")
+		}
+	}
+	if mode, err := prepareOutput(path, 4096, hint); err != nil || mode != 1 || calls != 1 {
+		t.Fatal(mode, err)
+	}
+	if info, err := os.Stat(path); err != nil || info.Size() != 4096 {
+		t.Fatal("fallback size")
+	}
+}

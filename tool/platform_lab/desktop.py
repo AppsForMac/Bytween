@@ -34,6 +34,7 @@ class Listener:
             env['BYTWEEN_BUNDLE_TIMING']='1'
         self.offers=queue.Queue()
         self.ranges=queue.Queue()
+        self.layouts=queue.Queue()
         self.outputs=queue.Queue()
         self.bundle=queue.Queue()
         self.checkpoint=queue.Queue()
@@ -48,6 +49,8 @@ class Listener:
         for line in self.proc.stdout:
             if line.startswith('OFFER_US '):
                 self.offers.put(line)
+            if line.startswith('LAYOUT_US '):
+                self.layouts.put(line)
             if line.startswith('OUTPUT_IO '):
                 self.outputs.put(line)
             if line.startswith('RANGE_US '):
@@ -247,6 +250,10 @@ def transfer(tool,src,expected,trial,size):
         assert records==len(files) and server.journal.empty()
     assert {p.relative_to(target).as_posix():digest(p) for p in files}==expected,tool
     if tool=='Bytween' and len(files)==1:
+        if sys.platform=='win32' and size>=64<<20:
+            layout=server.layouts.get(timeout=2).split()[1:]
+            diagnostics['setup_us'].update(zip(('layoutBytes','layoutMode','layoutUs'),map(int,layout),strict=True))
+        assert server.layouts.empty()
         outputs=diagnostics['output_io']=[]
         for _ in range(diagnostics['native_ranges']):
             _,amount,direct,writes=server.outputs.get(timeout=2).split()

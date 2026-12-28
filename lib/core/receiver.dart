@@ -25,6 +25,9 @@ void Function(int readUs, int verifyUs, int prepareUs)? onOfferTiming;
 void Function(int files, int batches, int journalUs, int tailUs)?
 onBundleCheckpoint;
 
+/// Local diagnostic only. No device paths or identities.
+void Function(int bytes, int mode, int elapsedUs)? onRangePreparation;
+
 /// Timings of one successful single-file range. Parallel ranges overlap.
 /// The worker interval includes negotiation, network I/O and native writes.
 void Function(
@@ -807,17 +810,23 @@ class Receiver {
           await Directory(path).create();
         } else if (entry.size == 0) {
           await File(path).create(exclusive: true);
-        } else if (Platform.isWindows &&
-            hasRangeWorkers &&
+        } else if (hasRangeWorkers &&
             job.encrypted &&
-            job.entries.length == 1 &&
-            entry.size >= dualRangeMinimum) {
-          // Only new offers go through staging. Never resize a resumed file.
-          // The journal still starts at zero, even when the file is full size.
-          await sizeNewRangeFile(
-            File(path).absolute.path,
-            min(entry.size, parallelChunkWindow * parallelChunkSize),
-          );
+            job.entries.length == 1) {
+          final bytes = newRangeBytes(entry.size);
+          if (bytes > 0) {
+            final observe = onRangePreparation;
+            final clock = observe == null ? null : (Stopwatch()..start());
+            final mode = await sizeNewRangeFile(
+              File(path).absolute.path,
+              bytes,
+            );
+            if (observe != null) {
+              Zone.current.runGuarded(
+                () => observe(bytes, mode, clock!.elapsedMicroseconds),
+              );
+            }
+          }
         }
       }
     } catch (_) {

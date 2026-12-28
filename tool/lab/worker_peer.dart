@@ -29,6 +29,9 @@ Future<void> main(List<String> args) async {
     onOfferTiming = (read, verify, prepare) {
       stdout.writeln('OFFER_US $read $verify $prepare');
     };
+    onRangePreparation = (bytes, mode, elapsed) {
+      stdout.writeln('LAYOUT_US $bytes $mode $elapsed');
+    };
     onRangeCheckpoint = (parts, bytes, worker, flush, journal, initial) {
       stdout.writeln('RANGE_US $parts $bytes $worker $flush $journal $initial');
     };

@@ -71,16 +71,30 @@ func (op *operation) receiveFileRange(pool writePool, length int64, read func([]
 // The logical length never represents a durable offset. The ceiling is the
 // current forward window of sixteen 32 MiB ranges.
 func sizeNewOutput(path string, size int64) error {
+	_, err := prepareOutput(path, size, nil)
+	return err
+}
+
+// The optimization is optional. Never open a resumed file or infer a
+// checkpoint from preallocated space. 1 = regular sizing, 2 = optimized.
+func prepareOutput(path string, size int64, hint func(*os.File, int64) bool) (int, error) {
 	if size <= 0 || size > 512<<20 {
-		return invalid
+		return 0, invalid
 	}
 	f, err := openTransfer(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY)
 	if err != nil {
-		return err
+		return 0, err
+	}
+	mode := 1
+	if hint != nil && hint(f, size) {
+		mode = 2
 	}
 	err = f.Truncate(size)
 	if closeErr := f.Close(); err == nil {
 		err = closeErr
 	}
-	return err
+	if err != nil {
+		return 0, err
+	}
+	return mode, nil
 }

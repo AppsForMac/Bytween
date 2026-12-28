@@ -175,6 +175,10 @@ def startup_details(setup, launch, output):
     lines = [line.split() for line in output.splitlines()]
     offer, = [fields[1:] for fields in lines if fields[:1] == [b'OFFER_US']]
     setup['read'], setup['verify'], setup['prepare'] = map(int, offer)
+    layouts = [fields[1:] for fields in lines if fields[:1] == [b'LAYOUT_US']]
+    if layouts:
+        layout, = layouts
+        setup['layoutBytes'], setup['layoutMode'], setup['layoutUs'] = map(int, layout)
     return [list(map(int, fields[1:])) for fields in lines if fields[:1] == [b'RANGE_US']]
 
 

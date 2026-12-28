@@ -77,3 +77,12 @@ func openChecked(path string, flags int, clearExisting bool) (*os.File, error) {
 	}
 	return f, nil
 }
+
+// Mark the empty staging file sparse before setting EOF. A higher range can
+// then land first without materializing the unwritten, zero-filled prefix.
+// File systems without sparse files still use the normal truncate path.
+func prepareLayout(f *os.File, _ int64) bool {
+	const fsctlSetSparse = 0x0900c4
+	var returned uint32
+	return syscall.DeviceIoControl(syscall.Handle(f.Fd()), fsctlSetSparse, nil, 0, nil, 0, &returned, nil) == nil
+}

@@ -54,29 +54,59 @@ bool get hasDocumentWorkers =>
 
 bool get hasBundleWorkers => _bindings?.startBundle != null;
 
-// Only called for a fresh, approved staging directory. No allocation on
-// older native libraries or network shares. Keep file setup off the UI thread.
-Future<void> sizeNewRangeFile(String path, int bytes) async {
-  if (!Platform.isWindows ||
-      !RegExp(r'^[a-zA-Z]:[\\/]').hasMatch(path) ||
-      nativeTransport?.providesSymbol('BytweenSizeNewOutput') != true) {
-    return;
-  }
-  await Isolate.run(() => _sizeNew(path, bytes));
+// Only for fresh, approved staging files on supported local platforms.
+// Never infer a completed range from the initial length.
+int initialRangeBytes({
+  required bool windows,
+  required bool linuxX64,
+  required int size,
+}) {
+  if (!windows && !linuxX64) return 0;
+  if (size < (windows ? dualRangeMinimum : parallelFileMinimum)) return 0;
+  const window = parallelChunkWindow * parallelChunkSize;
+  return size < window ? size : window;
 }
 
-void _sizeNew(String path, int bytes) {
+int newRangeBytes(int size) => initialRangeBytes(
+  windows: Platform.isWindows,
+  linuxX64: Platform.isLinux && Abi.current() == Abi.linuxX64,
+  size: size,
+);
+
+bool isDrivePath(String path) => RegExp(r'^[a-zA-Z]:[\\/]').hasMatch(path);
+
+Future<int> sizeNewRangeFile(String path, int bytes) async {
+  if (bytes <= 0 ||
+      newRangeBytes(bytes) != bytes ||
+      (Platform.isWindows && !isDrivePath(path))) {
+    return 0;
+  }
+  const prepare = 'BytweenPrepareNewOutput';
+  const legacy = 'BytweenSizeNewOutput';
+  final symbol = nativeTransport?.providesSymbol(prepare) == true
+      ? prepare
+      : legacy;
+  if (symbol == legacy &&
+      (!Platform.isWindows ||
+          nativeTransport?.providesSymbol(legacy) != true)) {
+    return 0;
+  }
+  return Isolate.run(() => _sizeNew(path, bytes, symbol));
+}
+
+int _sizeNew(String path, int bytes, String symbol) {
   final create = nativeTransport!
       .lookupFunction<
         Int32 Function(Pointer<Utf8>, Int64),
         int Function(Pointer<Utf8>, int)
-      >('BytweenSizeNewOutput');
-  final ok = using(
+      >(symbol);
+  final mode = using(
     (arena) => create(path.toNativeUtf8(allocator: arena), bytes),
   );
-  if (ok != 1) {
+  if (mode != 1 && mode != 2) {
     throw FileSystemException('Could not prepare new receiving file.', path);
   }
+  return mode;
 }
 
 class RangeWorker {
@@ -110,10 +140,9 @@ class RangeWorker {
     if ((file == null) == (files == null)) return null;
     if (Platform.isWindows) {
       // Network shares and device paths use the existing Dart transport.
-      final drive = RegExp(r'^[a-zA-Z]:[\\/]');
-      if (file != null && !drive.hasMatch(file.absolute.path)) return null;
+      if (file != null && !isDrivePath(file.absolute.path)) return null;
       if (files != null &&
-          files.any((item) => !drive.hasMatch(item['path'] as String? ?? ''))) {
+          files.any((item) => !isDrivePath(item['path'] as String? ?? ''))) {
         return null;
       }
     }

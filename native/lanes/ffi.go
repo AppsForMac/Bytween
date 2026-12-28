@@ -91,3 +91,15 @@ func BytweenSizeNewOutput(path *C.char, size C.longlong) C.int {
 	}
 	return 1
 }
+
+//export BytweenPrepareNewOutput
+func BytweenPrepareNewOutput(path *C.char, size C.longlong) C.int {
+	if path == nil {
+		return 0
+	}
+	mode, err := prepareOutput(C.GoString(path), int64(size), prepareLayout)
+	if err != nil {
+		return 0
+	}
+	return C.int(mode)
+}
