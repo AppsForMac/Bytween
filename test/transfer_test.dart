@@ -188,6 +188,96 @@ void main() {
   });
 
   test(
+    'cold dial checks the live name and reuses only the verified socket',
+    () async {
+      await startReceiver(listen: false);
+      final server = await HttpServer.bindSecure(local, 0, receiverId.context);
+      addTearDown(() => server.close(force: true));
+      final phases = <String>[];
+      onSetupPhase = phases.add;
+      addTearDown(() => onSetupPhase = null);
+      final ports = <int>[];
+      server.listen((r) async {
+        expect(r.uri.path, '/v1/device');
+        expect(r.method, 'GET');
+        ports.add(r.connectionInfo!.remotePort);
+        await r.drain<void>();
+        r.response.write(
+          jsonEncode({'name': 'Live ${ports.length}', 'pin': receiverId.pin}),
+        );
+        await r.response.close();
+      });
+      final saved = Peer('Old', local, server.port, receiverId.pin);
+      final fresh = await recheckPeer(saved);
+      expect(fresh.name, 'Live 1');
+      expect(phases, ['probeStart', 'probeTcp', 'probeTls', 'probeReady']);
+      phases.clear();
+      final checked = await recheckPeer(fresh);
+      expect(checked.name, 'Live 2');
+      expect(phases, isEmpty);
+      expect(ports, [ports.first, ports.first]);
+    },
+  );
+
+  test(
+    'cold dial rejects another certificate before HTTP and job creation',
+    () async {
+      await startReceiver(listen: false);
+      final server = await HttpServer.bindSecure(local, 0, receiverId.context);
+      addTearDown(() => server.close(force: true));
+      final requests = <String>[];
+      server.listen((r) async {
+        requests.add(r.uri.path);
+        await r.response.close();
+      });
+      final sender = Sender(source, () => 'Sender', senderId, () {});
+      final file = await content('never-offered', 42);
+      final target = Peer('Saved', local, server.port, senderId.pin);
+      await expectLater(
+        sender.createVerified(target, [file.path], encrypted: true),
+        throwsA(
+          isA<TransferException>().having((e) => e.status, 'status', 403),
+        ),
+      );
+      expect(await source.read(), isEmpty);
+      expect(requests, isEmpty);
+    },
+  );
+
+  test(
+    'cold dial never follows device redirects or trusts a conflicting pin',
+    () async {
+      await startReceiver(listen: false);
+      final server = await HttpServer.bindSecure(local, 0, receiverId.context);
+      addTearDown(() => server.close(force: true));
+      final paths = <String>[];
+      server.listen((r) async {
+        paths.add(r.uri.path);
+        await r.drain<void>();
+        if (paths.length == 1) {
+          r.response.statusCode = 302;
+          r.response.headers.set('location', '/wrong');
+          r.response.write(jsonEncode({'error': 'Redirect refused'}));
+        } else {
+          r.response.write(
+            jsonEncode({'name': 'Changed', 'pin': senderId.pin}),
+          );
+        }
+        await r.response.close();
+      });
+      final saved = Peer('Receiver', local, server.port, receiverId.pin);
+      await expectLater(recheckPeer(saved), throwsA(isA<TransferException>()));
+      await expectLater(
+        recheckPeer(saved),
+        throwsA(
+          isA<TransferException>().having((e) => e.status, 'status', 403),
+        ),
+      );
+      expect(paths, ['/v1/device', '/v1/device']);
+    },
+  );
+
+  test(
     'signed file envelope preserves the original wire bytes and recipient',
     () async {
       await startReceiver(listen: false);

@@ -22,9 +22,11 @@ const _plainParallelLatency = Duration(milliseconds: 50);
 
 typedef SourceLease = ({File file, Future<void> Function()? close});
 
-HttpClient _client({bool secure = true}) =>
+HttpClient _client({bool secure = true, SecurityContext? context}) =>
     HttpClient(
-        context: secure ? SecurityContext(withTrustedRoots: false) : null,
+        context: secure
+            ? context ?? SecurityContext(withTrustedRoots: false)
+            : null,
       )
       ..findProxy = ((_) => 'DIRECT')
       ..connectionTimeout = const Duration(seconds: 5)
@@ -50,19 +52,37 @@ Future<ConnectionTask<Socket>> connectMobile(Peer peer, Uri uri) async {
   }
   final elapsed = Stopwatch()..start();
   final task = await Socket.startConnect(InternetAddress(peer.host), peer.port);
+  return _secureTask(task, peer.host, peer.pin, mobileClock: elapsed);
+}
+
+// No caller gets a usable socket until the certificate matches the saved pin.
+ConnectionTask<Socket> _secureTask(
+  ConnectionTask<Socket> task,
+  String host,
+  String pin, {
+  SecurityContext? context,
+  Stopwatch? mobileClock,
+  bool traceProbe = false,
+  void Function()? mismatch,
+}) {
   Socket? active;
   var cancelled = false;
   final connected = task.socket.then<Socket>((socket) async {
-    final tcp = elapsed.elapsedMicroseconds;
+    final tcp = mobileClock?.elapsedMicroseconds;
     active = socket;
     try {
       if (cancelled) throw const SocketException('Connection cancelled');
+      if (traceProbe) onSetupPhase?.call('probeTcp');
       socket.setOption(SocketOption.tcpNoDelay, true);
       final handshake = SecureSocket.secure(
         socket,
-        host: peer.host,
-        context: SecurityContext(withTrustedRoots: false),
-        onBadCertificate: (cert) => digest(cert.der) == peer.pin,
+        host: host,
+        context: context ?? SecurityContext(withTrustedRoots: false),
+        onBadCertificate: (cert) {
+          if (digest(cert.der) == pin) return true;
+          mismatch?.call();
+          return false;
+        },
       );
       final tls = await handshake.timeout(
         _probeTimeout,
@@ -74,10 +94,15 @@ Future<ConnectionTask<Socket>> connectMobile(Peer peer, Uri uri) async {
       );
       active = tls;
       final cert = tls.peerCertificate;
-      if (cancelled || cert == null || digest(cert.der) != peer.pin) {
+      if (cancelled) throw const SocketException('Connection cancelled');
+      if (cert == null || digest(cert.der) != pin) {
+        mismatch?.call();
         throw const HandshakeException('Device identity changed');
       }
-      onTransportReady?.call(tcp, elapsed.elapsedMicroseconds - tcp);
+      if (traceProbe) onSetupPhase?.call('probeTls');
+      if (mobileClock != null && tcp != null) {
+        onTransportReady?.call(tcp, mobileClock.elapsedMicroseconds - tcp);
+      }
       return tls;
     } catch (_) {
       active?.destroy();
@@ -85,6 +110,7 @@ Future<ConnectionTask<Socket>> connectMobile(Peer peer, Uri uri) async {
     }
   });
   return ConnectionTask.fromSocket(connected, () {
+    if (cancelled) return;
     cancelled = true;
     task.cancel();
     active?.destroy();
@@ -141,20 +167,71 @@ Future<Peer> _probe(
   }
   final reuse =
       previous != null && previous.invite == null && _probed[previous] != null;
-  final client = reuse ? _takeClient(previous, null) : _client();
   var handedOff = false;
   var identityMismatch = false;
-  client.badCertificateCallback = (certificate, address, _) {
-    if (address != host) return false;
-    identityMismatch = pin != null && digest(certificate.der) != pin;
-    return !identityMismatch;
-  };
+  HttpClient? client;
+  ConnectionTask<Socket>? pending;
   try {
-    final request = await client
-        .getUrl(
-          Uri(scheme: 'https', host: host, port: port, path: '/v1/device'),
-        )
-        .timeout(_probeTimeout);
+    final uri = Uri(
+      scheme: 'https',
+      host: host,
+      port: port,
+      path: '/v1/device',
+    );
+    if (!reuse && pin != null && isPin(pin)) {
+      // Overlap the TCP connection with TLS context and HTTP client setup.
+      // The first socket is exclusive to this exact read-only probe.
+      onSetupPhase?.call('probeStart');
+      final raw = await Socket.startConnect(InternetAddress(host), port);
+      pending = raw;
+      final context = SecurityContext(withTrustedRoots: false);
+      pending = _secureTask(
+        raw,
+        host,
+        pin,
+        context: context,
+        traceProbe: true,
+        mismatch: () => identityMismatch = true,
+      );
+      // Observe failures even if HTTP initialization fails before handoff.
+      pending.socket.ignore();
+      client = _client(context: context);
+      ConnectionTask<Socket>? first = pending;
+      client.connectionFactory = (address, proxy, _) async {
+        if (proxy != null || address.origin != uri.origin) {
+          throw const HandshakeException('Invalid probe connection');
+        }
+        final dial = first;
+        if (dial != null) {
+          if (address != uri) {
+            throw const HandshakeException('Invalid probe route');
+          }
+          first = null;
+          return dial;
+        }
+        // An existing HTTP pool can retain this factory for parallel
+        // uploads. Each additional socket must prove the same identity.
+        return _secureTask(
+          await Socket.startConnect(InternetAddress(host), port),
+          host,
+          pin,
+          context: context,
+        );
+      };
+    } else {
+      client = reuse ? _takeClient(previous, null) : _client();
+    }
+    client.badCertificateCallback = (certificate, address, _) {
+      if (address != host) return false;
+      identityMismatch = pin != null && digest(certificate.der) != pin;
+      return !identityMismatch;
+    };
+    final request = await client.getUrl(uri).timeout(_probeTimeout);
+    if (pending != null) {
+      pending = null;
+      client.connectionFactory = null;
+      onSetupPhase?.call('probeReady');
+    }
     request.followRedirects = false;
     final response = await request.close().timeout(_probeTimeout);
     final cert = response.certificate;
@@ -196,7 +273,8 @@ Future<Peer> _probe(
       503,
     );
   } finally {
-    if (!handedOff) client.close(force: true);
+    pending?.cancel();
+    if (!handedOff) client?.close(force: true);
   }
 }
 
