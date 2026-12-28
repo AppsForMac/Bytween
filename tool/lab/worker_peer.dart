@@ -59,8 +59,10 @@ Future<void> main(List<String> args) async {
         };
   }
   if (args.first == 'receive' && desktop) {
-    onJournalBatch = (records, wait, flush, elapsed, added) {
-      stdout.writeln('JOURNAL_US $records $wait $flush $elapsed $added');
+    onJournalBatch = (records, wait, flush, elapsed, added, shared) {
+      stdout.writeln(
+        'JOURNAL_US $records $wait $flush $elapsed $added $shared',
+      );
     };
     onBundleCheckpoint = (files, batches, journal, tail) {
       stdout.writeln('CHECKPOINT_US $files $batches $journal $tail');

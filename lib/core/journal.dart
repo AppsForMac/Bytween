@@ -46,7 +46,14 @@ Future<void> _writeLargeRecord(String path, Job job) => Isolate.run(
 );
 
 // Lab only. No paths, file contents or transfer identifiers are exposed.
-void Function(int records, int waitUs, int flushUs, int elapsedUs, int added)?
+void Function(
+  int records,
+  int waitUs,
+  int flushUs,
+  int elapsedUs,
+  int added,
+  int shared,
+)?
 onJournalBatch;
 
 final _queueClock = Stopwatch()..start();
@@ -76,6 +83,7 @@ class _BundleJoin {
 typedef _PendingCheckpoint = ({
   List<(int, int)> records,
   List<int> Function()? additional,
+  void Function()? beforeSeal,
   int queued,
   Completer<void> result,
 });
@@ -333,6 +341,9 @@ class Journal {
     Job job,
     List<int> batch, {
     required int activeBundles,
+    // Synchronously invite other ready bundles on this job. A callback
+    // must enqueue immediately or leave its prefix for a later write.
+    void Function()? beforeSeal,
     List<int> Function()? additional,
   }) async {
     if (batch.isEmpty) return const [];
@@ -342,6 +353,7 @@ class Journal {
       job,
       records,
       join: activeBundles > 1,
+      beforeSeal: beforeSeal,
       additional: additional,
     );
     return [for (final record in records) record.$1];
@@ -365,12 +377,14 @@ class Journal {
     Job job,
     List<(int, int)> records, {
     bool join = false,
+    void Function()? beforeSeal,
     List<int> Function()? additional,
   }) {
     final queue = _checkpointWrites.putIfAbsent(job.id, () => []);
     final result = Completer<void>();
     queue.add((
       records: records,
+      beforeSeal: beforeSeal,
       additional: additional,
       queued: onJournalBatch == null ? 0 : _queueClock.elapsedMicroseconds,
       result: result,
@@ -401,13 +415,29 @@ class Journal {
       final waitUs = observe == null
           ? 0
           : _queueClock.elapsedMicroseconds - queue.first.queued;
-      var syncUs = 0, recordCount = 0, added = 0;
+      var syncUs = 0, recordCount = 0, added = 0, shared = 0;
       try {
         final handle = await file.open(mode: FileMode.append);
         try {
           final previousLength = await handle.length();
-          // Concurrent uploads share one flush after each payload is durable.
-          count = queue.length;
+          // A sibling may have a short, durable prefix below its normal
+          // threshold. Take one snapshot, with no wait and no recursive
+          // invitations. Every new submission shares this write's outcome.
+          final pending = queue.length;
+          try {
+            for (var i = 0; i < pending; i++) {
+              final invite = queue[i].beforeSeal;
+              if (invite != null) {
+                invite();
+                break;
+              }
+            }
+          } finally {
+            count = queue.length;
+          }
+          for (var i = pending; i < count; i++) {
+            shared += queue[i].records.length;
+          }
 
           // Files can finish syncing while another batch is flushing or
           // this file is opening. Include only newly closed, gap-free files.
@@ -459,7 +489,7 @@ class Journal {
         final elapsed = clock.elapsedMicroseconds - start;
         // Diagnostics must never strand pending checkpoint completions.
         Zone.current.runGuarded(
-          () => observe(recordCount, waitUs, syncUs, elapsed, added),
+          () => observe(recordCount, waitUs, syncUs, elapsed, added, shared),
         );
       }
     }

@@ -297,7 +297,7 @@ void main() {
       );
       await journal.write(incoming);
       final counts = <int>[];
-      onJournalBatch = (count, wait, flush, total, added) {
+      onJournalBatch = (count, wait, flush, total, added, shared) {
         expect(wait, greaterThanOrEqualTo(0));
         expect(total, greaterThanOrEqualTo(flush));
         counts.add(count);
@@ -352,7 +352,7 @@ void main() {
         );
         await journal.write(incoming);
         final writes = <(int, int)>[];
-        onJournalBatch = (count, wait, flush, total, added) =>
+        onJournalBatch = (count, wait, flush, total, added, shared) =>
             writes.add((count, added));
         addTearDown(() => onJournalBatch = null);
         final order = [3, 1, 4, 0, 2];
@@ -431,6 +431,98 @@ void main() {
     },
   );
 
+  test(
+    'short sibling prefixes share a single durable append and replay',
+    () async {
+      final incoming = Job(
+        id: secret(),
+        token: secret(),
+        peer: job.peer,
+        encrypted: true,
+        incoming: true,
+        entries: List.generate(12, (i) => Entry('part-$i', 1024)),
+        state: JobState.interrupted,
+        created: DateTime.now(),
+      );
+      await journal.write(incoming);
+      final writes = <(int, int, int)>[];
+      onJournalBatch = (count, wait, flush, total, added, shared) =>
+          writes.add((count, added, shared));
+      addTearDown(() => onJournalBatch = null);
+      final closed = {8, 9, 11};
+      final order = [8, 9, 10, 11];
+      late Future<List<int>> other;
+      var calls = 0;
+      void invite() {
+        calls++;
+        other = journal.acknowledgeBundle(
+          incoming,
+          readyFiles(order, 0, closed),
+          activeBundles: 3,
+          beforeSeal: () => fail('Recursive invitation'),
+        );
+        scheduleMicrotask(() => closed.add(10));
+      }
+
+      final a = journal.acknowledgeBundle(
+        incoming,
+        [0, 1, 2],
+        activeBundles: 2,
+        beforeSeal: invite,
+        additional: () => [3],
+      );
+      final b = journal.acknowledgeBundle(
+        incoming,
+        [4, 5, 6, 7],
+        activeBundles: 2,
+        beforeSeal: invite,
+      );
+      expect(await a, [0, 1, 2, 3]);
+      expect(await b, [4, 5, 6, 7]);
+      expect(await other, [8, 9]);
+      expect(calls, 1);
+      expect(writes, [(10, 1, 2)]);
+      final restored = (await journal.read()).single;
+      expect(restored.offsets, [...List.filled(10, 1024), 0, 0]);
+      await journal.acknowledgeBundle(
+        restored,
+        readyFiles(order, 2, closed),
+        activeBundles: 1,
+      );
+      expect((await journal.read()).single.offsets, List.filled(12, 1024));
+      expect(writes, [(10, 1, 2), (2, 0, 0)]);
+    },
+  );
+
+  test(
+    'failed invitation settles every sibling and releases the journal',
+    () async {
+      final saved = File('${root.path}/transfers/in-${job.id}.offsets');
+      await journal.acknowledge(job, 0, 1024);
+      final prior = await saved.readAsBytes();
+      late Future<void> sibling;
+      await expectLater(
+        journal.acknowledgeBundle(
+          job,
+          [1],
+          activeBundles: 1,
+          beforeSeal: () {
+            sibling = expectLater(
+              journal.acknowledgeBundle(job, [2], activeBundles: 2),
+              throwsStateError,
+            );
+            throw StateError('invitation failed');
+          },
+        ),
+        throwsStateError,
+      );
+      await sibling;
+      expect(await saved.readAsBytes(), prior);
+      await journal.acknowledgeBundle(job, [1, 2], activeBundles: 1);
+      expect(await saved.length(), 48);
+    },
+  );
+
   test('only the last ready bundle releases an idle journal early', () async {
     final timers = <Timer>[];
     await runZoned(
@@ -467,7 +559,8 @@ void main() {
   test('missing siblings time out without delaying another job', () async {
     final other = Job.fromJson({...job.toJson(), 'id': secret()});
     final counts = <int>[];
-    onJournalBatch = (count, wait, flush, total, added) => counts.add(count);
+    onJournalBatch = (count, wait, flush, total, added, shared) =>
+        counts.add(count);
     addTearDown(() => onJournalBatch = null);
     await Future.wait([
       journal.acknowledgeBundle(job, [0, 1], activeBundles: 4),

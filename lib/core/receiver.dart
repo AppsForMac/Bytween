@@ -997,7 +997,7 @@ class Receiver {
       var journalUs = 0;
       var batches = 0;
 
-      void acknowledgeReady() {
+      void acknowledgeReady({bool sharing = false}) {
         if (acking != null || ackError != null || upload.interrupted) return;
         final batch = readyFiles(order, acked, flushed);
         if (batch.isEmpty) return;
@@ -1005,7 +1005,8 @@ class Receiver {
         // the checkpoint lag by both file count and bytes. Larger desktop
         // groups can share a journal sync across a full MiB of file data.
         final goal = min(Platform.isLinux ? 16 : 8, max(1, order.length ~/ 2));
-        if (batch.length < goal &&
+        if (!sharing &&
+            batch.length < goal &&
             acked + batch.length < order.length &&
             batch.fold<int>(0, (sum, i) => sum + job.entries[i].size) <
                 (Platform.isLinux ? 1024 : 512) * 1024) {
@@ -1017,6 +1018,13 @@ class Receiver {
             return journal.acknowledgeBundle(
               job,
               batch,
+              beforeSeal: Platform.isWindows && !sharing
+                  ? () {
+                      for (final sibling in _uploads[job.id]!.values) {
+                        sibling.sharePrefix?.call();
+                      }
+                    }
+                  : null,
               activeBundles: Platform.isWindows
                   ? _uploads[job.id]!.values
                         .where(
@@ -1106,6 +1114,12 @@ class Receiver {
           acknowledgeReady();
         }
 
+        // Only the native worker can publish synced, closed file boundaries.
+        // The ordinary acknowledgement guard excludes interrupted, failed
+        // and already submitted bundles, including the inviting upload.
+        if (Platform.isWindows) {
+          upload.sharePrefix = () => acknowledgeReady(sharing: true);
+        }
         final task = worker.finish(
           () => abort || upload.interrupted || ackError != null,
           advance,
@@ -1118,6 +1132,7 @@ class Receiver {
           response.write(' ');
           await response.flush();
           final success = await task;
+          upload.sharePrefix = null;
           final tail = observe == null ? null : (Stopwatch()..start());
           if (success) advance(length - synced);
           while (acking != null) {
@@ -1140,6 +1155,7 @@ class Receiver {
           );
           return {'completed': order};
         } finally {
+          upload.sharePrefix = null;
           abort = true;
           try {
             await task;
@@ -1745,6 +1761,7 @@ class _FileUpload {
   _FileUpload({this.bundle});
 
   final Set<int>? bundle;
+  void Function()? sharePrefix;
   final finished = Completer<void>();
   StreamIterator<Uint8List>? body;
   bool interrupted = false;
