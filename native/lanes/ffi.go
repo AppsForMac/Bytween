@@ -72,6 +72,11 @@ func BytweenIOMicros() C.longlong {
 	return C.longlong(ioMicros())
 }
 
+//export BytweenBundleSynced
+func BytweenBundleSynced(id C.longlong) C.longlong {
+	return C.longlong(syncedBundleBytes(int64(id)))
+}
+
 //export BytweenPoll
 func BytweenPoll(id C.longlong, stop C.int) C.longlong {
 	v, ok := running.Load(int64(id))

@@ -60,6 +60,40 @@ class BundleWrites {
   }
 }
 
+/// A native bundle publishes cumulative bytes only after sync and close.
+/// Regular polling reports deltas from its own last poll. An intervening
+/// journal snapshot can be ahead of that cursor, never added to it.
+class SyncedBundlePrefix {
+  SyncedBundlePrefix(this.order, this.sizeOf, this.flushed);
+
+  final List<int> order;
+  final int Function(int) sizeOf;
+  final Set<int> flushed;
+  int _polled = 0;
+  int _bytes = 0;
+  int _next = 0;
+
+  bool get complete => _next == order.length;
+
+  int progress(int delta) => include(_polled += delta);
+
+  int include(int total) {
+    if (total <= _bytes) return 0;
+    var end = _next;
+    var bytes = _bytes;
+    while (bytes < total && end < order.length) {
+      bytes += sizeOf(order[end++]);
+    }
+    if (bytes != total) throw StateError('Invalid synced file boundary');
+    final count = end - _next;
+    while (_next < end) {
+      flushed.add(order[_next++]);
+    }
+    _bytes = total;
+    return count;
+  }
+}
+
 /// Only the gap-free prefix can be recorded. When many files finish during
 /// a slow journal flush, the entire ready prefix can share the next append.
 List<int> readyFiles(List<int> order, int acknowledged, Set<int> flushed) {

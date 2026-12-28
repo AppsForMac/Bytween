@@ -22,7 +22,14 @@ void Function(int readUs, int verifyUs, int prepareUs)? onOfferTiming;
 
 /// Optional local observer for native bundle checkpoint latency. Durations
 /// include queueing, and may overlap other bundles or unfinished writes.
-void Function(int files, int batches, int journalUs, int tailUs)?
+void Function(
+  int files,
+  int batches,
+  int journalUs,
+  int tailUs,
+  int snapshots,
+  int refreshed,
+)?
 onBundleCheckpoint;
 
 // Optional HTTPS diagnostics. Count files that became durable while their
@@ -1100,28 +1107,28 @@ class Receiver {
         );
         if (worker == null) return {'unavailable': true};
         var abort = false;
-        var prefix = 0;
-        var synced = 0;
+        final prefix = SyncedBundlePrefix(
+          order,
+          (i) => job.entries[i].size,
+          flushed,
+        );
+        var snapshots = 0, refreshed = 0;
         void advance(int bytes) {
-          // Native progress ends exactly at a closed, synced file boundary.
-          // The final poll can report success instead of a byte count.
-          final end = synced + bytes;
-          while (synced < end) {
-            final index = order[prefix++];
-            synced += job.entries[index].size;
-            flushed.add(index);
-          }
-          if (synced != end) {
-            throw const TransferException('Invalid bundle progress');
-          }
-          acknowledgeReady();
+          if (prefix.progress(bytes) > 0) acknowledgeReady();
         }
 
-        // Only the native worker can publish synced, closed file boundaries.
-        // The ordinary acknowledgement guard excludes interrupted, failed
-        // and already submitted bundles, including the inviting upload.
+        // A timer may not yet have reported a file that finished during
+        // the previous journal flush. Take one nonblocking snapshot even
+        // for queued uploads so their additional() sees the same prefix.
         if (Platform.isWindows) {
-          upload.sharePrefix = () => acknowledgeReady(sharing: true);
+          upload.sharePrefix = () {
+            if (abort || upload.interrupted || ackError != null) return;
+            if (!prefix.complete) {
+              snapshots++;
+              refreshed += prefix.include(worker.syncedBundleBytes);
+            }
+            acknowledgeReady(sharing: true);
+          };
         }
         final task = worker.finish(
           () => abort || upload.interrupted || ackError != null,
@@ -1137,7 +1144,10 @@ class Receiver {
           final success = await task;
           upload.sharePrefix = null;
           final tail = observe == null ? null : (Stopwatch()..start());
-          if (success) advance(length - synced);
+          if (success) {
+            prefix.include(length);
+            acknowledgeReady();
+          }
           while (acking != null) {
             await acking;
           }
@@ -1155,6 +1165,8 @@ class Receiver {
             batches,
             journalUs,
             tail!.elapsedMicroseconds,
+            snapshots,
+            refreshed,
           );
           return {'completed': order};
         } finally {

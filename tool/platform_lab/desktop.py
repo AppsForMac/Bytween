@@ -230,7 +230,7 @@ def transfer(tool,src,expected,trial,size):
             ('stream_us',server.stream,'files bytes writes elapsed ordered open write sync queued close'),
             ('bundle_us',server.bundle,'files elapsed wait open write sync close queued direct open_wait handle_wait write_queue ordered_wait before_sync publish through'),
             ('prefix_us',server.prefix,'files advances total longest'),
-            ('checkpoint_us',server.checkpoint,'files batches journal tail'),
+            ('checkpoint_us',server.checkpoint,'files batches journal tail snapshots refreshed'),
         ]:
             if key=='stream_us' and size<=65536:
                 continue

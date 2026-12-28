@@ -962,3 +962,40 @@ func TestStreamWriteRecovery(t *testing.T) {
 		})
 	}
 }
+
+func TestBundleSnapshotIsReadOnly(t *testing.T) {
+	const id int64 = -123
+	if syncedBundleBytes(id) != 0 {
+		t.Fatal("unknown worker")
+	}
+	worker := &operation{bundleReceiver: true}
+	running.Store(id, worker)
+	defer running.Delete(id)
+	prefix := bundlePrefix{op: worker, files: []bundleFile{{Size: 7}, {Size: 13}, {Size: 11}}}
+	if err := prefix.complete(1, nil); err != nil || syncedBundleBytes(id) != 0 {
+		t.Fatal("snapshot crossed a gap", err)
+	}
+	if err := prefix.complete(0, nil); err != nil || syncedBundleBytes(id) != 20 {
+		t.Fatal("missing closed prefix", err)
+	}
+	if err := prefix.complete(2, invalid); err != invalid || syncedBundleBytes(id) != 20 {
+		t.Fatal("failed file exposed", err)
+	}
+	worker.status.Store(-3)
+	if syncedBundleBytes(id) != 0 || worker.status.Load() != -3 {
+		t.Fatal("consumed failed poll")
+	}
+	done := &operation{bundleReceiver: true}
+	done.bytes.Store(31)
+	done.status.Store(-1)
+	running.Store(id, done)
+	if syncedBundleBytes(id) != 31 || syncedBundleBytes(id) != 31 || done.status.Load() != -1 {
+		t.Fatal("consumed terminal success")
+	}
+	other := &operation{}
+	other.bytes.Store(42)
+	running.Store(id, other)
+	if syncedBundleBytes(id) != 0 {
+		t.Fatal("ordinary buffered bytes exposed")
+	}
+}

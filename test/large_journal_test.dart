@@ -33,6 +33,81 @@ void main() {
   tearDown(() async {
     await root.delete(recursive: true);
   });
+  test('snapshot and later native deltas never count a file twice', () {
+    final closed = <int>{};
+    final prefix = SyncedBundlePrefix(
+      [2, 0, 1, 3],
+      (i) => [10, 4, 7, 2][i],
+      closed,
+    );
+    expect(prefix.progress(7), 1);
+    expect(prefix.include(21), 2);
+    expect(prefix.include(0), 0);
+    expect(prefix.progress(10), 0);
+    expect(prefix.progress(4), 0);
+    expect(closed, {2, 0, 1});
+    expect(prefix.complete, isFalse);
+    expect(prefix.include(23), 1);
+    expect(prefix.progress(2), 0);
+    expect(prefix.complete, isTrue);
+    expect(closed, {2, 0, 1, 3});
+  });
+
+  test('invalid snapshot publishes no partial boundary', () {
+    final closed = <int>{};
+    final prefix = SyncedBundlePrefix([1, 2], (_) => 10, closed);
+    expect(() => prefix.include(11), throwsStateError);
+    expect(() => prefix.include(21), throwsStateError);
+    expect(closed, isEmpty);
+    expect(prefix.progress(10), 1);
+    expect(closed, {1});
+    expect(prefix.complete, isFalse);
+  });
+
+  test(
+    'snapshot joins the pending write and replays only closed files',
+    () async {
+      final incoming = Job(
+        id: secret(),
+        token: secret(),
+        peer: job.peer,
+        encrypted: true,
+        incoming: true,
+        entries: List.generate(4, (i) => Entry('part-$i', 1024)),
+        state: JobState.interrupted,
+        created: DateTime.now(),
+      );
+      await journal.write(incoming);
+      final order = [1, 2, 3];
+      final closed = <int>{};
+      final prefix = SyncedBundlePrefix(order, (_) => 1024, closed);
+      expect(prefix.progress(1024), 1);
+      final writes = <(int, int)>[];
+      onJournalBatch = (n, wait, flush, total, added, shared) =>
+          writes.add((n, added));
+      addTearDown(() => onJournalBatch = null);
+      final first = journal.acknowledgeBundle(
+        incoming,
+        [0],
+        activeBundles: 2,
+        beforeSeal: () {
+          expect(prefix.include(2048), 1);
+        },
+      );
+      final second = journal.acknowledgeBundle(
+        incoming,
+        [1],
+        activeBundles: 2,
+        additional: () => readyFiles(order, 1, closed),
+      );
+      expect(await first, [0]);
+      expect(await second, [1, 2]);
+      expect(prefix.progress(1024), 0);
+      expect(writes, [(3, 1)]);
+      expect((await journal.read()).single.offsets, [1024, 1024, 1024, 0]);
+    },
+  );
+
   test(
     'range flush shares the first call only for ready workers on a tick',
     () async {

@@ -20,6 +20,11 @@ class _Bindings {
               int Function(Pointer<Utf8>)
             >('BytweenStartBundle')
           : null,
+      bundleSynced = lib.providesSymbol('BytweenBundleSynced')
+          ? lib.lookupFunction<Int64 Function(Int64), int Function(int)>(
+              'BytweenBundleSynced',
+            )
+          : null,
       start = lib
           .lookupFunction<
             Int64 Function(Pointer<Utf8>),
@@ -32,6 +37,7 @@ class _Bindings {
   final int Function(Pointer<Utf8>) start;
   final int Function(Pointer<Utf8>)? startBundle;
   final int Function(int, int) poll;
+  final int Function(int)? bundleSynced;
 }
 
 _Bindings? _load() {
@@ -222,6 +228,10 @@ class RangeWorker {
   bool bundleFailed = false;
   WorkerDeadline? deadline;
   int get port => id & 65535;
+
+  // This optional snapshot leaves the normal terminal poll to finish().
+  int get syncedBundleBytes => _bindings?.bundleSynced?.call(id) ?? 0;
+
   static int _next = 0;
   static RangeWorker? open({
     File? file,

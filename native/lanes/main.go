@@ -107,11 +107,26 @@ type spec struct {
 }
 
 type operation struct {
-	bytes         atomic.Int64
-	status        atomic.Int64
-	bundleStarted bool // owned by transfer until it returns
-	stop          chan struct{}
-	once          sync.Once
+	bundleReceiver bool // immutable after publication in running
+	bytes          atomic.Int64
+	status         atomic.Int64
+	bundleStarted  bool // owned by transfer until it returns
+	stop           chan struct{}
+	once           sync.Once
+}
+
+// A journal snapshot must never consume a terminal poll or mistake an
+// ordinary worker's buffered byte counter for a closed file prefix.
+func syncedBundleBytes(id int64) int64 {
+	v, ok := running.Load(id)
+	if !ok {
+		return 0
+	}
+	op := v.(*operation)
+	if !op.bundleReceiver || op.status.Load() < -1 {
+		return 0
+	}
+	return op.bytes.Load()
 }
 
 var running sync.Map
@@ -191,7 +206,7 @@ func start(s spec) (int64, error) {
 		return 0, invalid
 	}
 	id := sequence.Add(1)<<16 | int64(port)
-	op := &operation{stop: make(chan struct{})}
+	op := &operation{stop: make(chan struct{}), bundleReceiver: ln != nil && s.Files != nil}
 	running.Store(id, op)
 	go func() {
 		defer func() { <-slots }()

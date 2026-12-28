@@ -152,13 +152,20 @@ Future<void> main() async {
       var acknowledged = 0;
       var durableFiles = 0;
       var traces = 0;
-      onBundleCheckpoint = (files, batches, journal, tail) {
-        if (batches < 1 || batches > files || journal < 0 || tail < 0) {
-          throw StateError('Invalid bundle checkpoint measurements');
-        }
-        durableFiles += files;
-        traces++;
-      };
+      onBundleCheckpoint =
+          (files, batches, journal, tail, snapshots, refreshed) {
+            if (snapshots < 0 ||
+                refreshed < 0 ||
+                refreshed > files ||
+                (snapshots == 0 && refreshed > 0)) {
+              throw StateError('Invalid synced bundle progress');
+            }
+            if (batches < 1 || batches > files || journal < 0 || tail < 0) {
+              throw StateError('Invalid bundle checkpoint measurements');
+            }
+            durableFiles += files;
+            traces++;
+          };
       onUploadAcknowledged = (name) {
         if (name == 'workerBundle') acknowledged++;
       };

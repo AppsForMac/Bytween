@@ -65,8 +65,10 @@ Future<void> main(List<String> args) async {
         'JOURNAL_US $records $wait $flush $elapsed $added $shared',
       );
     };
-    onBundleCheckpoint = (files, batches, journal, tail) {
-      stdout.writeln('CHECKPOINT_US $files $batches $journal $tail');
+    onBundleCheckpoint = (files, batches, journal, tail, snapshots, refreshed) {
+      stdout.writeln(
+        'CHECKPOINT_US $files $batches $journal $tail $snapshots $refreshed',
+      );
     };
   }
   await peer.runLab(
