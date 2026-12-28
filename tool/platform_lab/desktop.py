@@ -37,6 +37,7 @@ class Listener:
         self.layouts=queue.Queue()
         self.outputs=queue.Queue()
         self.bundle=queue.Queue()
+        self.stream=queue.Queue()
         self.prefix=queue.Queue()
         self.checkpoint=queue.Queue()
         self.journal=queue.Queue()
@@ -58,6 +59,8 @@ class Listener:
                 self.ranges.put(line)
             if line.startswith('PREFIX_US '):
                 self.prefix.put(line)
+            if line.startswith('STREAM_US '):
+                self.stream.put(line)
             if line.startswith('BUNDLE_US '):
                 self.bundle.put(line)
             if line.startswith('JOURNAL_US '):
@@ -180,7 +183,7 @@ def transfer(tool,src,expected,trial,size):
         server=servers[tool]
         server.approval=None
         if tool=='Bytween':
-            assert server.bundle.empty() and server.checkpoint.empty() and server.journal.empty()
+            assert server.stream.empty() and server.bundle.empty() and server.checkpoint.empty() and server.journal.empty()
         cmd=[binary(tool),'send']
         if tool=='WireFerry':
             cmd += [address,'41817']
@@ -224,10 +227,13 @@ def transfer(tool,src,expected,trial,size):
         # Read diagnostics after both clocks. The reader thread is shared
         # with the approval prompt, so no extra traffic goes over the wire.
         for key,channel,fields in [
+            ('stream_us',server.stream,'files bytes writes elapsed ordered open write sync queued close'),
             ('bundle_us',server.bundle,'files elapsed wait open write sync close queued direct open_wait handle_wait write_queue ordered_wait before_sync publish through'),
             ('prefix_us',server.prefix,'files advances total longest'),
             ('checkpoint_us',server.checkpoint,'files batches journal tail'),
         ]:
+            if key=='stream_us' and size<=65536:
+                continue
             if key=='bundle_us' and size>65536:
                 continue
             traces=diagnostics[key]=[]

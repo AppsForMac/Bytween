@@ -882,3 +882,83 @@ func TestQueuedSyncRetainsHandleOnStop(t *testing.T) {
 		t.Fatal(f.calls, err)
 	}
 }
+
+func TestStreamWriteBoundaries(t *testing.T) {
+	pool := newWritePool(1)
+	files := []bundleFile{{Size: writeBytes}, {Size: 2 * writeBytes}, {Size: 13}}
+	if streamPool(pool, files) != pool || streamPool(nil, files) != nil {
+		t.Fatal("short tail or unavailable pool")
+	}
+	files[1].Size--
+	if streamPool(pool, files) != nil {
+		t.Fatal("combined across an interior file boundary")
+	}
+}
+
+func TestStreamWriteRecovery(t *testing.T) {
+	for _, tc := range []struct {
+		name                string
+		first, second, sent int
+		exhausted           bool
+	}{
+		{"aligned", 2 * writeBytes, 2 * writeBytes, 2 * writeBytes, false},
+		{"tail", 2 * writeBytes, 13, 13, false},
+		{"interrupted", 2 * writeBytes, 2 * writeBytes, blockBytes, false},
+		{"fallback", blockBytes, 2 * writeBytes, 0, false},
+		{"busy", writeBytes, writeBytes, writeBytes, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("BYTWEEN_BUNDLE_TIMING", "1")
+			dir := t.TempDir()
+			first := bundleFile{Path: filepath.Join(dir, "first"), Size: int64(tc.first)}
+			second := bundleFile{Path: filepath.Join(dir, "second"), Size: int64(tc.second)}
+			s := spec{Files: []bundleFile{first, second}, Length: first.Size + second.Size}
+			pool := newWritePool(1)
+			if tc.exhausted {
+				<-pool
+			}
+			op := &operation{stop: make(chan struct{})}
+			r, w := net.Pipe()
+			defer r.Close()
+			defer w.Close()
+			data := append(bytes.Repeat([]byte{19}, tc.first), bytes.Repeat([]byte{53}, tc.sent)...)
+			done := make(chan error, 1)
+			go func() { _, err := w.Write(data); w.Close(); done <- err }()
+			err := op.receiveBundleWithPool(s, r, pool)
+			r.Close()
+			if e := <-done; e != nil {
+				t.Fatal(e)
+			}
+			if got, e := os.ReadFile(first.Path); e != nil || !bytes.Equal(got, data[:tc.first]) {
+				t.Fatal("bad first file", e)
+			}
+			if tc.sent == tc.second {
+				if err != nil || op.bytes.Load() != s.Length {
+					t.Fatal("missing final prefix", err)
+				}
+				if got, e := os.ReadFile(second.Path); e != nil || !bytes.Equal(got, data[tc.first:]) {
+					t.Fatal("bad second file", e)
+				}
+			} else {
+				if err == nil || op.bytes.Load() != first.Size {
+					t.Fatal("incorrect interrupted prefix", err)
+				}
+				if _, e := os.Stat(second.Path); !os.IsNotExist(e) {
+					t.Fatal("opened an incomplete block", e)
+				}
+			}
+			if !tc.exhausted {
+				if len(pool) != 1 {
+					t.Fatal("lost write pair")
+				}
+				pair := <-pool
+				if (pair != nil) != (tc.first%writeBytes == 0) {
+					t.Fatal("unexpected pool selection")
+				}
+				if pair != nil && *pair != (writePair{}) {
+					t.Fatal("retained payload")
+				}
+			}
+		})
+	}
+}

@@ -10,7 +10,7 @@ import (
 // paths, peer identifiers or transfer secrets are recorded.
 type fileTiming struct {
 	open, write, sync, close, queued, openWait, writeWait, beforeSync, publish time.Duration
-	direct, through                                                            int
+	calls, direct, through                                                     int
 }
 
 func (t *fileTiming) start() time.Time {
@@ -102,4 +102,22 @@ func (t *prefixTiming) report() {
 	if t != nil {
 		fmt.Printf("PREFIX_US %d %d %d %d\n", t.count, t.advances, t.total.Microseconds(), t.longest.Microseconds())
 	}
+}
+
+// File operations can overlap across a stream. Only elapsed and ordered
+// describe wall time. Queue time is included in sync.
+func (t *bundleTiming) reportStream(size int64) {
+	if t == nil {
+		return
+	}
+	var total fileTiming
+	for _, v := range t.files {
+		total.calls += v.calls
+		total.open += v.open
+		total.write += v.write
+		total.sync += v.sync
+		total.close += v.close
+		total.queued += v.queued
+	}
+	fmt.Printf("STREAM_US %d %d %d %d %d %d %d %d %d %d\n", len(t.files), size, total.calls, time.Since(t.start).Microseconds(), t.ordered.Microseconds(), total.open.Microseconds(), total.write.Microseconds(), total.sync.Microseconds(), total.queued.Microseconds(), total.close.Microseconds())
 }

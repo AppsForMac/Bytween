@@ -532,6 +532,24 @@ func (p *bundlePrefix) result(index int, timing *fileTiming, out chan<- error) f
 // Overlap the next file with pending syncs. Report progress only through
 // the contiguous prefix whose sync AND close have both succeeded.
 func (op *operation) receiveBundle(s spec, conn net.Conn) error {
+	return op.receiveBundleWithPool(s, conn, windowsWrites)
+}
+
+// Only combine writes if no network block group will straddle a file
+// boundary. A truncated stream must never hold back the preceding file.
+// The final file can end in a short group.
+func streamPool(pool writePool, files []bundleFile) writePool {
+	if pool != nil {
+		for i, item := range files {
+			if i+1 < len(files) && item.Size%writeBytes != 0 {
+				return nil
+			}
+		}
+	}
+	return pool
+}
+
+func (op *operation) receiveBundleWithPool(s spec, conn net.Conn, pool writePool) error {
 	var pending []chan error
 	var window smallWindow
 	prefix := bundlePrefix{op: op, files: s.Files, timing: newPrefixTiming()}
@@ -612,7 +630,8 @@ func (op *operation) receiveBundle(s spec, conn net.Conn) error {
 	}
 	// Keep buffered byte progress separate from the durable prefix.
 	pipe := &operation{stop: op.stop}
-	err := pipe.receiveRange(s.Length, func(b []byte) error {
+	trace = newBundleTiming(len(s.Files))
+	err := pipe.receiveFileRange(streamPool(pool, s.Files), s.Length, func(b []byte) error {
 		conn.SetReadDeadline(time.Now().Add(20 * time.Second))
 		_, err := io.ReadFull(conn, b)
 		return err
@@ -629,16 +648,27 @@ func (op *operation) receiveBundle(s spec, conn net.Conn) error {
 					return err
 				}
 				var err error
+				timing := trace.file(i)
+				started := timing.start()
 				f, err = openBundleOutput(item.Path)
+				if timing != nil {
+					timing.open = time.Since(started)
+				}
 				if err != nil {
 					return err
 				}
 			}
 			n := min(int64(len(b)), item.Size-pos)
+			timing := trace.file(i)
+			started := timing.start()
 			if got, err := f.Write(b[:n]); err != nil {
 				return err
 			} else if int64(got) != n {
 				return io.ErrShortWrite
+			}
+			if timing != nil {
+				timing.write += time.Since(started)
+				timing.calls++
 			}
 			b = b[n:]
 			pos += n
@@ -646,9 +676,23 @@ func (op *operation) receiveBundle(s spec, conn net.Conn) error {
 				p := make(chan error, 1)
 				pending = append(pending, p)
 				go func(file *os.File, index int) {
-					err := bundleDisk.flushStream(op.stop, file.Sync)
+					t := trace.file(index)
+					start := t.start()
+					err := bundleDisk.flushStream(op.stop, func() error {
+						if t != nil {
+							t.queued = time.Since(start)
+						}
+						return file.Sync()
+					})
+					if t != nil {
+						t.sync = time.Since(start)
+					}
+					start = t.start()
 					if e := file.Close(); err == nil {
 						err = e
+					}
+					if t != nil {
+						t.close = time.Since(start)
 					}
 					p <- prefix.complete(index, err)
 				}(f, i)
@@ -665,6 +709,7 @@ func (op *operation) receiveBundle(s spec, conn net.Conn) error {
 	if err := collect(true); err != nil {
 		return err
 	}
+	trace.reportStream(s.Length)
 	prefix.timing.report()
 	return nil
 }
