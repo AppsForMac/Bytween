@@ -19,21 +19,28 @@ func TestBundleGateBounds(t *testing.T) {
 		}
 	}
 	mac := newBundleGates("darwin")
-	if cap(mac.opens) != 4 || mac.streams != nil || mac.flushes != nil {
+	if mac.opens.limit != 4 || cap(mac.opens.jobs) != 0 || mac.streams != nil || mac.flushes != nil {
 		t.Fatal("incorrect open budget")
 	}
+	defer close(mac.opens.jobs)
+	release := make(chan struct{})
+	defer close(release)
 	for range 3 {
-		mac.opens <- struct{}{}
+		if !mac.opens.submit(nil, func() { <-release }) {
+			t.Fatal("missing opener")
+		}
 	}
 	item := bundleFile{Path: filepath.Join(t.TempDir(), "fourth")}
 	f, err := openSmall(nil, item, mac.opens, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := f.Close(); err != nil || len(mac.opens) != 3 {
+	if err := f.Close(); err != nil {
 		t.Fatal("open slot leaked", err)
 	}
-	mac.opens <- struct{}{}
+	if !mac.opens.submit(nil, func() { <-release }) {
+		t.Fatal("fourth opener failed to return")
+	}
 	stop := make(chan struct{})
 	close(stop)
 	item.Path += "-cancelled"
@@ -161,5 +168,64 @@ func TestFailedFlushReleasesCapacity(t *testing.T) {
 	}
 	if calls != 2 {
 		t.Fatal("missing sync")
+	}
+}
+
+// A busy writer cannot hold an opener after it has accepted the result.
+func TestOpenPoolBoundAndCancellation(t *testing.T) {
+	pool := newOpenPool(4)
+	defer close(pool.jobs)
+	occupied := make(chan struct{}, 4)
+	release := make(chan struct{})
+	defer close(release)
+	for range 4 {
+		pool.submit(nil, func() { occupied <- struct{}{}; <-release })
+	}
+	for range 4 {
+		<-occupied
+	}
+	stop := make(chan struct{})
+	result := make(chan error, 1)
+	path := filepath.Join(t.TempDir(), "cancel")
+	go func() { _, err := openSmall(stop, bundleFile{Path: path}, pool, nil); result <- err }()
+	close(stop)
+	select {
+	case err := <-result:
+		if err != invalid {
+			t.Fatal(err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("cancellation stuck behind full pool")
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatal("created cancelled file", err)
+	}
+	release <- struct{}{}
+	timing := &fileTiming{}
+	f, err := openSmall(nil, bundleFile{Path: path}, pool, timing)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	if !pool.submit(nil, func() {}) {
+		t.Fatal("opener held until close")
+	}
+}
+
+func TestOpenPoolDrainsAcceptedWork(t *testing.T) {
+	pool := newOpenPool(1)
+	defer close(pool.jobs)
+	stop := make(chan struct{})
+	entered, release, finished := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	if !pool.submit(stop, func() { close(entered); <-release; close(finished) }) {
+		t.Fatal("work rejected")
+	}
+	<-entered
+	close(stop)
+	close(release)
+	select {
+	case <-finished:
+	case <-time.After(2 * time.Second):
+		t.Fatal("lost accepted work")
 	}
 }

@@ -66,8 +66,8 @@ func TestPayloadRejectsHardlink(t *testing.T) {
 }
 
 func TestOpenSlotsReleaseAndCancel(t *testing.T) {
-	gate := make(chan struct{}, 1)
-	gate <- struct{}{}
+	gate := newOpenPool(1)
+	defer close(gate.jobs)
 	stop := make(chan struct{})
 	close(stop)
 	path := filepath.Join(t.TempDir(), "out")
@@ -78,8 +78,7 @@ func TestOpenSlotsReleaseAndCancel(t *testing.T) {
 	if _, err := os.Stat(path); !os.IsNotExist(err) {
 		t.Fatal("created file despite cancellation")
 	}
-	<-gate
-	if _, err := openSmall(nil, bundleFile{Path: path + "/missing"}, gate, nil); err == nil || len(gate) != 0 {
+	if _, err := openSmall(nil, bundleFile{Path: path + "/missing"}, gate, nil); err == nil {
 		t.Fatal("must release on failure")
 	}
 	f, err := openSmall(nil, item, gate, nil)
@@ -87,7 +86,7 @@ func TestOpenSlotsReleaseAndCancel(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer f.Close()
-	if len(gate) != 0 {
+	if !gate.submit(nil, func() {}) {
 		t.Fatal("slot held during write")
 	}
 }

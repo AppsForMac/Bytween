@@ -153,7 +153,7 @@ type flushSlots chan struct{}
 // These limits are shared across connections. Keep the per-connection
 // buffers, handles and ordered result windows independent of disk capacity.
 type bundleGates struct {
-	opens            chan struct{}
+	opens            *openPool
 	flushes, streams flushSlots
 }
 
@@ -162,7 +162,7 @@ func newBundleGates(platform string) bundleGates {
 	case "darwin":
 		// Share four opens across connections. Release this gate before
 		// waiting for either writer on the lane.
-		return bundleGates{opens: make(chan struct{}, 4)}
+		return bundleGates{opens: newOpenPool(4)}
 	case "windows":
 		// Two windows of small files can sync concurrently. Larger
 		// streaming bundles still share at most one window between them.
@@ -176,25 +176,69 @@ func newBundleGates(platform string) bundleGates {
 
 var bundleDisk = newBundleGates(runtime.GOOS)
 
-func openSmall(stop <-chan struct{}, item bundleFile, gate chan struct{}, timing *fileTiming) (*os.File, error) {
-	if gate != nil {
-		started := timing.start()
-		select {
-		case <-stop:
-			return nil, invalid
-		case gate <- struct{}{}:
-			defer func() { <-gate }()
-			if timing != nil {
-				timing.openWait = time.Since(started)
-			}
+// Each opener immediately takes another waiting file instead of passing a
+// permit to a sleeping writer. The unbuffered channel keeps queued work with
+// its caller, which already owns a bounded handle slot and can still cancel.
+type openPool struct {
+	limit int
+	jobs  chan func()
+	once  sync.Once
+}
+
+func newOpenPool(limit int) *openPool {
+	return &openPool{limit: limit, jobs: make(chan func())}
+}
+
+func (p *openPool) submit(stop <-chan struct{}, open func()) bool {
+	p.once.Do(func() {
+		for range p.limit {
+			go func() {
+				for job := range p.jobs {
+					job()
+				}
+			}()
 		}
+	})
+	select {
+	case <-stop:
+		return false
+	case p.jobs <- open:
+		return true
+	}
+}
+
+func openSmall(stop <-chan struct{}, item bundleFile, pool *openPool, timing *fileTiming) (*os.File, error) {
+	if pool == nil {
+		return openBundleOutput(item.Path)
+	}
+	started := timing.start()
+	var f *os.File
+	var err error
+	var opened time.Time
+	done := make(chan struct{})
+	if !pool.submit(stop, func() {
+		defer close(done)
 		select {
 		case <-stop:
-			return nil, invalid
+			err = invalid
+			return
 		default:
 		}
+		if timing != nil {
+			timing.openWait = time.Since(started)
+		}
+		f, err = openBundleOutput(item.Path)
+		opened = timing.start()
+	}) {
+		return nil, invalid
 	}
-	return openBundleOutput(item.Path)
+	// Once accepted, collect the handle even if cancelled. The writer checks
+	// stop again and owns Close on every exit, including cancellation.
+	<-done
+	if timing != nil && err == nil {
+		timing.handoff = time.Since(opened)
+	}
+	return f, err
 }
 
 // Acquire the narrower gate first so a waiting stream cannot reserve a
