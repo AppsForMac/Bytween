@@ -830,9 +830,7 @@ class Sender {
             );
             if (reply['unavailable'] == true && !channels.stopping) {
               onWorkerFailure?.call(
-                reply['deadline'] == true
-                    ? 'receiverDeadlineFallback'
-                    : 'fallback',
+                workerFallbackCause(reply['deadline'], reply['deadlinePhase']),
               );
               workers = false;
               job.removeTransferBytes(index, queued);

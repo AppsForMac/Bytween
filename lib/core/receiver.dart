@@ -1510,7 +1510,13 @@ class Receiver {
           response.write(' ');
           await response.flush();
           if (!await task) {
-            return {'unavailable': true, if (worker.timedOut) 'deadline': true};
+            final deadline = worker.deadline;
+            return {
+              'unavailable': true,
+              if (deadline != null) 'deadline': true,
+              if (deadline != null && deadline != WorkerDeadline.unknown)
+                'deadlinePhase': deadline.name,
+            };
           }
         } finally {
           abort = true;

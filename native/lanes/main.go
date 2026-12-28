@@ -81,11 +81,37 @@ func listen(ip string, port int) (*net.TCPListener, error) {
 // ticket and handshake bounded, separately from the payload idle timeout.
 const setupTimeout = 10 * time.Second
 
+// Only classify deadlines at the network operation that failed. Do not
+// expose endpoint details or mistake a local file failure for a stalled peer.
+type receiveDeadline struct {
+	error
+	status int64
+}
+
+func (d receiveDeadline) Unwrap() error { return d.error }
+
+const (
+	acceptDeadline  int64 = -5
+	authDeadline    int64 = -6
+	payloadDeadline int64 = -7
+)
+
+func receiveResult(err error, status int64) error {
+	if err != nil && errors.Is(err, os.ErrDeadlineExceeded) {
+		return receiveDeadline{err, status}
+	}
+	return err
+}
+
 func failureStatus(err error, bundleStarted bool) int64 {
 	if bundleStarted {
 		return -3 // Never fall back after a bundle has started writing.
 	}
 	if errors.Is(err, os.ErrDeadlineExceeded) {
+		var d receiveDeadline
+		if errors.As(err, &d) {
+			return d.status
+		}
 		return -4
 	}
 	return -2
@@ -150,7 +176,7 @@ func (op *operation) transfer(s spec, ln *net.TCPListener, done <-chan struct{})
 		ln.SetDeadline(time.Now().Add(setupTimeout))
 		conn, err = ln.Accept()
 		if err != nil {
-			return err
+			return receiveResult(err, acceptDeadline)
 		}
 		ln.Close()
 		if !conn.RemoteAddr().(*net.TCPAddr).IP.Equal(net.ParseIP(s.Host)) {
@@ -199,7 +225,7 @@ func (op *operation) transfer(s spec, ln *net.TCPListener, done <-chan struct{})
 			conn = tls.Server(transport, cfg)
 			var ticket [32]byte
 			if _, err = io.ReadFull(conn, ticket[:]); err != nil {
-				return err
+				return receiveResult(err, authDeadline)
 			}
 			if !hmac.Equal(ticket[:], []byte(s.Ticket)) {
 				return invalid
@@ -283,7 +309,7 @@ func (op *operation) transfer(s spec, ln *net.TCPListener, done <-chan struct{})
 		err = op.receiveFileRange(windowsWrites, s.Length, func(block []byte) error {
 			raw.SetDeadline(time.Now().Add(20 * time.Second))
 			_, e := io.ReadFull(conn, block)
-			return e
+			return receiveResult(e, payloadDeadline)
 		}, func(block []byte) error {
 			var begin int64
 			if traceWrites {

@@ -187,11 +187,40 @@ int _sizeNew(String path, int bytes, String symbol) {
   return mode;
 }
 
+// Native poll results. Older libraries only distinguish a generic timeout.
+// Keep the wire field optional and diagnostics restricted to known labels.
+enum WorkerDeadline {
+  unknown(-4),
+  accept(-5),
+  auth(-6),
+  payload(-7);
+
+  const WorkerDeadline(this.code);
+  final int code;
+
+  static WorkerDeadline? decode(int status) {
+    for (final stage in values) {
+      if (stage.code == status) return stage;
+    }
+    return null;
+  }
+}
+
+String workerFallbackCause(Object? deadline, Object? phase) {
+  if (deadline != true) return 'fallback';
+  for (final stage in WorkerDeadline.values) {
+    if (stage != WorkerDeadline.unknown && stage.name == phase) {
+      return 'receiverDeadlineFallback.${stage.name}';
+    }
+  }
+  return 'receiverDeadlineFallback';
+}
+
 class RangeWorker {
   RangeWorker._(this.id);
   final int id;
   bool bundleFailed = false;
-  bool timedOut = false;
+  WorkerDeadline? deadline;
   int get port => id & 65535;
   static int _next = 0;
   static RangeWorker? open({
@@ -285,12 +314,12 @@ class RangeWorker {
         if (n < 0) {
           done = true;
           bundleFailed = n == -3;
-          timedOut = n == -4;
+          deadline = WorkerDeadline.decode(n);
           if (n == -1) {
             completedWorkerRanges++;
           } else {
             onWorkerFailure?.call(
-              n == -4
+              deadline != null
                   ? 'deadline'
                   : n == -3
                   ? 'bundle'
@@ -373,7 +402,8 @@ List<LaneEndpoint>? readLanes(HttpHeaders headers, int parts) {
 // partial allocation failure cancel already-open listeners before returning.
 class RangeGroup {
   final _workers = <RangeWorker>[];
-  bool get timedOut => _workers.any((worker) => worker.timedOut);
+  WorkerDeadline? get deadline =>
+      _workers.map((w) => w.deadline).nonNulls.firstOrNull;
   final endpoints = <LaneEndpoint>[];
   static Future<RangeGroup?> open({
     required File file,

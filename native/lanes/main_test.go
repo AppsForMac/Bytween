@@ -75,6 +75,19 @@ func TestFailureStatus(t *testing.T) {
 	}
 }
 
+func TestReceiveDeadlineStage(t *testing.T) {
+	timeout := &net.OpError{Op: "read", Err: os.ErrDeadlineExceeded}
+	for i, stage := range []int64{acceptDeadline, authDeadline, payloadDeadline} {
+		err := receiveResult(timeout, stage)
+		if failureStatus(err, false) != -5-int64(i) || failureStatus(err, true) != -3 {
+			t.Fatal("incorrect timeout status or unsafe bundle fallback", stage)
+		}
+		if receiveResult(nil, stage) != nil || receiveResult(invalid, stage) != invalid || failureStatus(receiveResult(net.ErrClosed, stage), false) != -2 {
+			t.Fatal("non-timeout classified as deadline", stage)
+		}
+	}
+}
+
 func TestRange(t *testing.T) {
 	for _, plain := range []bool{false, true} {
 		s, d := pair(t)

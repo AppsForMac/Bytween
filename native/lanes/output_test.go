@@ -380,7 +380,7 @@ func TestSingleWriteOutputAndAlias(t *testing.T) {
 		if n != size || written != nil || synced != nil || closed != nil {
 			t.Fatal(n, written, synced, closed)
 		}
-		if timing.through < 0 || timing.through > 1 || (documentLeases && timing.through != 0) || directOutput {
+		if timing.through != 0 || directOutput {
 			t.Fatal("incorrect single-write policy", timing.through)
 		}
 		if got, err := os.ReadFile(path); err != nil || !bytes.Equal(got, want) {

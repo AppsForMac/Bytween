@@ -3,6 +3,36 @@ import 'package:bytween/core/range_worker.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  test(
+    'deadline diagnostics preserve fallback and reject untrusted labels',
+    () {
+      for (final code in [0, 1024, -1, -2, -3, -8]) {
+        expect(WorkerDeadline.decode(code), isNull);
+      }
+      expect(WorkerDeadline.decode(-4), WorkerDeadline.unknown);
+      for (final (code, phase) in [
+        (-5, 'accept'),
+        (-6, 'auth'),
+        (-7, 'payload'),
+      ]) {
+        expect(WorkerDeadline.decode(code)?.name, phase);
+        expect(
+          workerFallbackCause(true, phase),
+          'receiverDeadlineFallback.$phase',
+        );
+        expect(workerFallbackCause(null, phase), 'fallback');
+      }
+      for (final phase in [
+        null,
+        'unknown',
+        'other',
+        123,
+        ['payload'],
+      ]) {
+        expect(workerFallbackCause(true, phase), 'receiverDeadlineFallback');
+      }
+    },
+  );
   test('only eligible encrypted single files split, bounded by range size', () {
     int parts(
       int size, {
