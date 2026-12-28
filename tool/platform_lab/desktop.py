@@ -136,7 +136,7 @@ def range_timings(channel,workers,size):
     sockets=total=0
     while sockets<workers:
         values=channel.get(timeout=2).split()[1:]
-        row=dict(zip(('parts','bytes','worker','flush','journal','initial'),map(int,values),strict=True))
+        row=dict(zip(('parts','bytes','worker','flush','journal','initial','started'),map(int,values),strict=True))
         assert min(row.values())>=0 and row['parts']>0 and row['bytes']>0
         assert row['initial']<=size
         sockets+=row['parts']
@@ -243,8 +243,8 @@ def transfer(tool,src,expected,trial,size):
         batches=diagnostics['journal_batches_us']=[]
         while records<len(files):
             parts=server.journal.get(timeout=2).split()[1:]
-            entry=dict(zip(('records','wait','flush','elapsed'),map(int,parts),strict=True))
-            assert entry['records']>0 and entry['elapsed']>=entry['flush']>=0 and entry['wait']>=0
+            entry=dict(zip(('records','wait','flush','elapsed','added'),map(int,parts),strict=True))
+            assert 0<=entry['added']<entry['records'] and entry['elapsed']>=entry['flush']>=0 and entry['wait']>=0
             records+=entry['records']
             batches.append(entry)
         assert records==len(files) and server.journal.empty()

@@ -37,8 +37,12 @@ void Function(
   int flushUs,
   int journalUs,
   int initialBytes,
+  int startedUs,
 )?
 onRangeCheckpoint;
+
+// Monotonic origin shared by this isolate's overlapping range traces.
+final _rangeTimeline = Stopwatch()..start();
 
 const maxBundleFileBytes = 2 * 1024 * 1024;
 const maxBundleBytes = 16 * 1024 * 1024;
@@ -999,27 +1003,41 @@ class Receiver {
           return;
         }
         final clock = observe == null ? null : (Stopwatch()..start());
-        final saved = Platform.isWindows && workerHost != null
-            ? journal.acknowledgeBundle(
-                job,
-                batch,
-                activeBundles: _uploads[job.id]!.values
-                    .where((item) => item.bundle != null && !item.interrupted)
-                    .length,
-              )
-            : Future.wait([
-                for (final index in batch)
-                  journal.acknowledge(job, index, job.entries[index].size),
-              ]);
-        acking = saved
+        Future<List<int>> savePrefix() async {
+          if (workerHost != null) {
+            return journal.acknowledgeBundle(
+              job,
+              batch,
+              activeBundles: Platform.isWindows
+                  ? _uploads[job.id]!.values
+                        .where(
+                          (item) => item.bundle != null && !item.interrupted,
+                        )
+                        .length
+                  : 1,
+              // There is just one pending submission per bundle. While
+              // queued, only its contiguous synced prefix can grow.
+              additional: () => upload.interrupted
+                  ? const []
+                  : readyFiles(order, acked + batch.length, flushed),
+            );
+          }
+          await Future.wait([
+            for (final index in batch)
+              journal.acknowledge(job, index, job.entries[index].size),
+          ]);
+          return batch;
+        }
+
+        acking = savePrefix()
             .then<void>(
-              (_) {
+              (saved) {
                 if (clock != null) {
                   journalUs += clock.elapsedMicroseconds;
                   batches++;
                 }
-                acked += batch.length;
-                for (final index in batch) {
+                acked += saved.length;
+                for (final index in saved) {
                   job.offsets[index] = job.entries[index].size;
                   job.removeTransferBytes(index, written.remove(index) ?? 0);
                 }
@@ -1415,6 +1433,9 @@ class Receiver {
                 parts != rangeParts(job, length, parallel: parallel))) {
           throw const TransferException('Invalid worker count');
         }
+        final startedUs = observe == null
+            ? 0
+            : _rangeTimeline.elapsedMicroseconds;
         clock?.start();
         final worker = await RangeGroup.open(
           file: file,
@@ -1459,7 +1480,15 @@ class Receiver {
         await checkpoint(offset + length);
         if (observe != null) {
           Zone.current.runGuarded(
-            () => observe(parts, length, workerUs, flushUs, journalUs, stored),
+            () => observe(
+              parts,
+              length,
+              workerUs,
+              flushUs,
+              journalUs,
+              stored,
+              startedUs,
+            ),
           );
         }
         return {

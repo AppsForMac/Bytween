@@ -32,13 +32,16 @@ Future<void> main(List<String> args) async {
     onRangePreparation = (bytes, mode, elapsed) {
       stdout.writeln('LAYOUT_US $bytes $mode $elapsed');
     };
-    onRangeCheckpoint = (parts, bytes, worker, flush, journal, initial) {
-      stdout.writeln('RANGE_US $parts $bytes $worker $flush $journal $initial');
-    };
+    onRangeCheckpoint =
+        (parts, bytes, worker, flush, journal, initial, started) {
+          stdout.writeln(
+            'RANGE_US $parts $bytes $worker $flush $journal $initial $started',
+          );
+        };
   }
   if (args.first == 'receive' && desktop) {
-    onJournalBatch = (records, wait, flush, elapsed) {
-      stdout.writeln('JOURNAL_US $records $wait $flush $elapsed');
+    onJournalBatch = (records, wait, flush, elapsed, added) {
+      stdout.writeln('JOURNAL_US $records $wait $flush $elapsed $added');
     };
     onBundleCheckpoint = (files, batches, journal, tail) {
       stdout.writeln('CHECKPOINT_US $files $batches $journal $tail');

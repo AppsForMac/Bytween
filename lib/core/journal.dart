@@ -46,7 +46,7 @@ Future<void> _writeLargeRecord(String path, Job job) => Isolate.run(
 );
 
 // Lab only. No paths, file contents or transfer identifiers are exposed.
-void Function(int records, int waitUs, int flushUs, int elapsedUs)?
+void Function(int records, int waitUs, int flushUs, int elapsedUs, int added)?
 onJournalBatch;
 
 final _queueClock = Stopwatch()..start();
@@ -71,6 +71,15 @@ class _BundleJoin {
   }
 }
 
+// A single queue entry may cover one range or a whole native bundle.
+// Freeze the prefix before encoding. No later completion can enter that write.
+typedef _PendingCheckpoint = ({
+  List<(int, int)> records,
+  List<int> Function()? additional,
+  int queued,
+  Completer<void> result,
+});
+
 class Journal {
   Journal(this.root, this.received);
 
@@ -92,11 +101,7 @@ class Journal {
     job.localBatch = secret();
   }
 
-  final _checkpointWrites =
-      <
-        String,
-        List<({int index, int offset, int queued, Completer<void> result})>
-      >{};
+  final _checkpointWrites = <String, List<_PendingCheckpoint>>{};
 
   Directory get _records => Directory(p.join(root.path, 'transfers'));
   Directory get imports => Directory(p.join(root.path, 'imports'));
@@ -324,22 +329,22 @@ class Journal {
   // not files, so a single large batch cannot open the gate by itself.
   final _joining = <String, _BundleJoin>{};
 
-  Future<void> acknowledgeBundle(
+  Future<List<int>> acknowledgeBundle(
     Job job,
     List<int> batch, {
     required int activeBundles,
+    List<int> Function()? additional,
   }) async {
-    if (batch.isEmpty) return;
+    if (batch.isEmpty) return const [];
+    final records = [for (final i in batch) (i, job.entries[i].size)];
     _joining[job.id]?.arrive(activeBundles);
-    await Future.wait([
-      for (final index in batch)
-        _recordCheckpoint(
-          job,
-          index,
-          job.entries[index].size,
-          join: activeBundles > 1,
-        ),
-    ]);
+    await _enqueue(
+      job,
+      records,
+      join: activeBundles > 1,
+      additional: additional,
+    );
+    return [for (final record in records) record.$1];
   }
 
   Future<void> acknowledgeChunk(Job job, int index, int end) =>
@@ -353,17 +358,20 @@ class Journal {
     job.completedChunks.remove(index);
   }
 
-  Future<void> _recordCheckpoint(
+  Future<void> _recordCheckpoint(Job job, int index, int offset) =>
+      _enqueue(job, [(index, offset)]);
+
+  Future<void> _enqueue(
     Job job,
-    int index,
-    int offset, {
+    List<(int, int)> records, {
     bool join = false,
+    List<int> Function()? additional,
   }) {
     final queue = _checkpointWrites.putIfAbsent(job.id, () => []);
     final result = Completer<void>();
     queue.add((
-      index: index,
-      offset: offset,
+      records: records,
+      additional: additional,
       queued: onJournalBatch == null ? 0 : _queueClock.elapsedMicroseconds,
       result: result,
     ));
@@ -375,7 +383,7 @@ class Journal {
 
   Future<void> _flushCheckpoints(
     Job job,
-    List<({int index, int offset, int queued, Completer<void> result})> queue,
+    List<_PendingCheckpoint> queue,
     bool join,
   ) async {
     final file = _checkpoints(job);
@@ -393,7 +401,7 @@ class Journal {
       final waitUs = observe == null
           ? 0
           : _queueClock.elapsedMicroseconds - queue.first.queued;
-      var syncUs = 0;
+      var syncUs = 0, recordCount = 0, added = 0;
       try {
         final handle = await file.open(mode: FileMode.append);
         try {
@@ -401,13 +409,30 @@ class Journal {
           // Concurrent uploads share one flush after each payload is durable.
           count = queue.length;
 
-          final bytes = Uint8List(count * 16);
-          for (var i = 0; i < count; i++) {
-            final payload = Uint8List.sublistView(bytes, i * 16, (i + 1) * 16);
-            final record = ByteData.sublistView(payload)
-              ..setUint32(0, queue[i].index)
-              ..setUint64(4, queue[i].offset);
-            record.setUint32(12, _checksum(payload));
+          // Files can finish syncing while another batch is flushing or
+          // this file is opening. Include only newly closed, gap-free files.
+          // Never wait for another payload or grow a write once submitted.
+          for (final item in queue.take(count)) {
+            final more = item.additional?.call();
+            if (more != null) {
+              for (final i in more) {
+                item.records.add((i, job.entries[i].size));
+              }
+              added += more.length;
+            }
+            recordCount += item.records.length;
+          }
+          final bytes = Uint8List(recordCount * 16);
+          var cursor = 0;
+          for (final item in queue.take(count)) {
+            for (final (index, offset) in item.records) {
+              final payload = Uint8List.sublistView(bytes, cursor, cursor + 16);
+              final record = ByteData.sublistView(payload)
+                ..setUint32(0, index)
+                ..setUint64(4, offset);
+              record.setUint32(12, _checksum(payload));
+              cursor += 16;
+            }
           }
           try {
             await handle.writeFrom(bytes);
@@ -433,7 +458,9 @@ class Journal {
       if (observe != null && clock != null) {
         final elapsed = clock.elapsedMicroseconds - start;
         // Diagnostics must never strand pending checkpoint completions.
-        Zone.current.runGuarded(() => observe(count, waitUs, syncUs, elapsed));
+        Zone.current.runGuarded(
+          () => observe(recordCount, waitUs, syncUs, elapsed, added),
+        );
       }
     }
     _checkpointWrites.remove(job.id);

@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:bytween/core/bundle_writes.dart';
 import 'package:bytween/core/journal.dart';
 import 'package:bytween/core/models.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -84,7 +85,7 @@ void main() {
       );
       await journal.write(incoming);
       final counts = <int>[];
-      onJournalBatch = (count, wait, flush, total) {
+      onJournalBatch = (count, wait, flush, total, added) {
         expect(wait, greaterThanOrEqualTo(0));
         expect(total, greaterThanOrEqualTo(flush));
         counts.add(count);
@@ -120,6 +121,101 @@ void main() {
       await obstruction.delete();
       await journal.acknowledgeBundle(job, [0], activeBundles: 1);
       expect(await File(obstruction.path).length(), 16);
+    },
+  );
+
+  for (final interrupted in [false, true]) {
+    test(
+      'queued prefix seals before append with interrupted=$interrupted',
+      () async {
+        final incoming = Job(
+          id: secret(),
+          token: secret(),
+          peer: job.peer,
+          encrypted: true,
+          incoming: true,
+          state: JobState.interrupted,
+          created: DateTime.now(),
+          entries: List.generate(6, (i) => Entry('file-$i', 10 + i)),
+        );
+        await journal.write(incoming);
+        final writes = <(int, int)>[];
+        onJournalBatch = (count, wait, flush, total, added) =>
+            writes.add((count, added));
+        addTearDown(() => onJournalBatch = null);
+        final order = [3, 1, 4, 0, 2];
+        final closed = {3};
+        var cancelled = false;
+        var calls = 0;
+        final first = journal.acknowledgeBundle(
+          incoming,
+          readyFiles(order, 0, closed),
+          activeBundles: 2,
+          additional: () {
+            calls++;
+            final next = cancelled ? <int>[] : readyFiles(order, 1, closed);
+            // A file finishing after selection cannot enter this append.
+            scheduleMicrotask(() => closed.add(0));
+            return next;
+          },
+        );
+        closed.addAll([1, 4, 2]);
+        cancelled = interrupted;
+        expect(calls, 0);
+        final sibling = journal.acknowledgeBundle(incoming, [
+          5,
+        ], activeBundles: 2);
+        expect(await first, interrupted ? [3] : [3, 1, 4]);
+        expect(await sibling, [5]);
+        expect(calls, 1);
+        expect(writes, [interrupted ? (2, 0) : (4, 2)]);
+        final restored = (await journal.read()).single;
+        expect(
+          restored.offsets,
+          interrupted ? [0, 0, 0, 13, 0, 15] : [0, 11, 0, 13, 14, 15],
+        );
+        final rest = readyFiles(order, interrupted ? 1 : 3, closed);
+        await journal.acknowledgeBundle(restored, rest, activeBundles: 1);
+        expect((await journal.read()).single.offsets, [10, 11, 12, 13, 14, 15]);
+        expect(
+          await File('${root.path}/transfers/in-${incoming.id}.offsets')
+              .length(),
+          6 * 16,
+        );
+      },
+    );
+  }
+
+  test(
+    'failed prefix selection leaves no partial batch or stuck caller',
+    () async {
+      final saved = File('${root.path}/transfers/in-${job.id}.offsets');
+      await journal.acknowledge(job, 0, 1024);
+      final before = await saved.readAsBytes();
+      await Future.wait([
+        expectLater(
+          journal.acknowledgeBundle(
+            job,
+            [1],
+            activeBundles: 2,
+            additional: () => throw StateError('failed selection'),
+          ),
+          throwsStateError,
+        ),
+        expectLater(
+          journal.acknowledgeBundle(job, [3], activeBundles: 2),
+          throwsStateError,
+        ),
+      ]);
+      expect(await saved.readAsBytes(), before);
+      final fixed = await journal.acknowledgeBundle(
+        job,
+        [1],
+        activeBundles: 1,
+        additional: () => [2],
+      );
+      expect(fixed, [1, 2]);
+      expect(await saved.length(), 3 * 16);
     },
   );
 
@@ -159,7 +255,7 @@ void main() {
   test('missing siblings time out without delaying another job', () async {
     final other = Job.fromJson({...job.toJson(), 'id': secret()});
     final counts = <int>[];
-    onJournalBatch = (count, wait, flush, total) => counts.add(count);
+    onJournalBatch = (count, wait, flush, total, added) => counts.add(count);
     addTearDown(() => onJournalBatch = null);
     await Future.wait([
       journal.acknowledgeBundle(job, [0, 1], activeBundles: 4),

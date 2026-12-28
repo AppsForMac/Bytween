@@ -71,7 +71,7 @@ class Receiver:
                 break
             if not chunk:
                 break
-            self.tail = (self.tail + chunk)[-2800:]
+            self.tail = (self.tail + chunk)[-4096:]
             buf = (buf + chunk)[-4096:]
             if b'Ready' in buf:
                 self.ready.set()
