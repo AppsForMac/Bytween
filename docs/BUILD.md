@@ -9,7 +9,7 @@ Use Flutter 3.50.1 with its bundled Dart SDK. The [native workflow](../.github/w
 ```sh
 git clone https://github.com/AppsForMac/Bytween.git
 cd Bytween
-git checkout --detach v1.2.0
+git checkout --detach v1.2.0  # original packages
 flutter doctor -v
 flutter pub get --enforce-lockfile
 dart format --output=none --set-exit-if-changed lib test tool
@@ -76,22 +76,29 @@ Use macOS with Xcode, its simulator runtime and CocoaPods. Run `flutter build io
 
 For a device, open `ios/Runner.xcworkspace`. Select an Apple team with App Groups support for Runner, Share and TransferActivity. Use unique bundle IDs you control, keeping the extension IDs under the Runner ID. Register one shared App Group for Runner and Share. Change the group in `ios/Share/Share.entitlements` and `ios/Share/ShareInbox.swift` together if using your own identifier. Confirm the resulting provisioning profiles. Select your connected iPhone or iPad and run the Runner scheme. iOS 15 is the app minimum. Live Activities require 16.2+. Test the Share Sheet and Local Network prompt on hardware. App Store or TestFlight delivery requires separate distribution signing.
 
-The Windows package script needs x64 MinGW-w64 GCC on PATH in addition to Go. It includes the same native DLL in the installer and portable ZIP. macOS 12 keeps the Dart transport. On macOS 13 and later, the local ad-hoc package script embeds a library matching the app architectures before signing. For distribution signing, build the library with `bash tool/mac-lanes.sh <Frameworks-folder> arm64 x86_64` and sign it with the intended distribution identity before signing the app. The DMG script leaves distribution signatures untouched.
+On Windows use MinGW-w64 GCC for x64 or LLVM MinGW for ARM64, plus native Go. It includes the same native DLL in the installer and portable ZIP. macOS 12 keeps the Dart transport. On macOS 13 and later, the local ad-hoc package script embeds a library matching the app architectures before signing. For distribution signing, build the library with `bash tool/mac-lanes.sh <Frameworks-folder> arm64 x86_64` and sign it with the intended distribution identity before signing the app. The DMG script leaves distribution signatures untouched.
 
 ## macOS
 
 On a Mac with Xcode and CocoaPods, run `bash tool/build-macos-dmg.sh`. Find the disk image under `build/`. Check the architectures of the Mach-O executable using `lipo -archs build/macos/Build/Products/Release/Bytween.app/Contents/MacOS/Bytween`. The local packaging script does not notarize. For managed distribution, sign with an appropriate Developer ID and complete Apple's notarization process before publishing.
 
+## ARM64 desktops
+
+Use a native ARM64 host. For the extra Linux and Windows 1.2.0 packages, replace the tag checkout above with `git checkout --detach e2387136ed44197d826a88f13c5889f962378e36` before building. The [ARM64 workflow](https://github.com/AppsForMac/Bytween/blob/e2387136ed44197d826a88f13c5889f962378e36/.github/workflows/arm64.yml) pins the Flutter revision and the Windows compiler archive. For 1.2.0 these packaging scripts were added after the release tag. The app source and locked dependencies match the tag.
+
+- On Linux `uname -m` should report `aarch64`. Build the packages below. Run `bash tool/check-appimage.sh` with zsync, desktop-file-utils, xvfb, xdotool, gnome-keyring and dbus-x11 installed. It checks the update channel, compares binaries across all three formats and tests file handoff to a running app.
+- On Windows 11 use native ARM64 PowerShell, Visual Studio ARM64 C++ build tools and the ARM64 redistributable files. Put `aarch64-w64-mingw32-clang` on PATH. Run `./tool/build-windows.ps1`. The 32-bit installer checks for Windows on ARM before installing the native ARM64 app. Extract the portable ZIP before running it.
+
 ## Windows
 
-Use Windows x64, Visual Studio with Desktop development with C++, the Windows SDK and NSIS 3. In PowerShell:
+Use Windows x64 or ARM64, Visual Studio with Desktop development with C++, the Windows SDK and NSIS 3. In PowerShell:
 
 ```powershell
 $env:NSIS_X86_STUB = '1'
 powershell -ExecutionPolicy Bypass -File tool/build-windows.ps1
 ```
 
-The script builds the x64 app and packages the full runtime in `build/*Setup.exe`. The environment variable selects the commonly installed NSIS installer stub. The app remains x64. Sign separately for publisher verification.
+The script builds the app for the host processor and packages the full runtime in `build/*Setup.exe`. The environment variable selects the commonly installed NSIS installer stub. Sign separately for publisher verification.
 
 Test Windows setup on a disposable machine with the previous edition installed. A same-edition upgrade should replace the program and preserve the inbox. Setup must stop before writing files when a different edition is installed. In silent mode, check for exit code 3 on edition conflict and 4 if the setup lock is unavailable. Test both an older installation without an Edition value and a current one. Check that uninstall leaves an unrelated DLL in the installation folder. When plugins change, compare the bundle against the explicit DLL list in the uninstaller.
 
@@ -99,7 +106,7 @@ Test Windows setup on a disposable machine with the previous edition installed. 
 
 The packaging script builds the range library into the Linux bundle. Bytween 1.2 can use the distribution's OpenSSL 3 library (`libssl.so.3`) at runtime. Keep your OS security updates current. No OpenSSL headers or extra manual linking are required. If unavailable, Bytween uses Dart TLS. To compare both paths on Linux, run `flutter test` and `flutter test --dart-define=BYTWEEN_DART_TLS=true`. The two OpenSSL-specific tests skip when the library is disabled. See the [transport notes](PROTOCOL.md#encrypted-transport-and-compatibility).
 
-Use Ubuntu 24.04 x86-64 or an equivalent desktop environment. Install Flutter and these build dependencies:
+Use Ubuntu 24.04 x86-64 or ARM64 or an equivalent desktop environment. Install Flutter and these build dependencies:
 
 ```sh
 sudo apt update
@@ -119,5 +126,5 @@ Find the archive and package in `build/packages/`. For runtime prerequisites see
 ## Release packages
 
 Run the Windows script above for both Setup and the portable ZIP. Distribute the ZIP intact.
-On Linux x86-64 run bash tool/build-linux.sh then bash tool/build-appimage.sh from the repository root with appimagetool and zsyncmake on PATH. Publish both the AppImage and its .zsync under the matching stable vVERSION tag without renaming them. Check the update channel after publishing.
+On Linux x86-64 or ARM64 run bash tool/build-linux.sh then bash tool/build-appimage.sh from the repository root with appimagetool and zsyncmake on PATH. Publish both the AppImage and its .zsync under the matching stable vVERSION tag without renaming them. Check the update channel after publishing.
 For direct Android downloads set BYTWEEN_KEYSTORE and BYTWEEN_PASSWORD_FILE to the existing release files, set ANDROID_HOME and put Go on PATH. Run bash tool/build-android.sh. All four builds share the same version code so switching to universal in a future release remains possible. Increment the build number for every release. Verify all four APKs with `apksigner verify --print-certs`. Compare the signing certificate fingerprint with the previous published build and check that the application ID matches and the version code increased before testing an in-place upgrade.

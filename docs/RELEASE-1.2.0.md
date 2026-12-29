@@ -2,7 +2,16 @@
 
 29 December 2026 · [Downloads](https://github.com/AppsForMac/Bytween/releases/tag/v1.2.0) · [Install or update](INSTALL.md) · [Changes](../CHANGELOG.md) · [Build from source](BUILD.md)
 
-## Choose a download
+## ARM64 additions
+
+The extra desktop packages use the same 1.2.0 application source. See the [ARM64 build instructions](BUILD.md#arm64-desktops) and use [SHA256SUMS-ARM64.txt](https://github.com/AppsForMac/Bytween/releases/download/v1.2.0/SHA256SUMS-ARM64.txt) for these files.
+
+- On 64-bit ARM Linux use `Linux-arm64.deb`, `Linux-aarch64.tar.gz` or `Linux-aarch64.AppImage`. The matching `.zsync` file is for updaters.
+- On Windows 11 ARM64 use `Windows-arm64-Setup.exe` or `Windows-arm64-Portable.zip`.
+
+The [packaging revision](https://github.com/AppsForMac/Bytween/commit/e2387136ed44197d826a88f13c5889f962378e36) changed the desktop packaging scripts and added the [ARM64 build jobs](https://github.com/AppsForMac/Bytween/actions/runs/52591755801). Both hosts passed the native worker suite and 12 recovery and download-folder tests. Linux launched the extracted AppImage and tested file handoff. The three Linux formats contain identical program binaries. The Windows portable app opened a responsive window and its program files match the installer payload. Installation and upgrade on physical ARM hardware have not been tested. The original tag and downloads are unchanged.
+
+## Original downloads
 
 The table omits the common `Bytween-1.2.0-` prefix. Choose one package per device. Keep your existing installation and back up important files before updating.
 

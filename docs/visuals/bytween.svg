@@ -1,0 +1,41 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="342" viewBox="0 0 1200 342" role="img" aria-labelledby="title desc">
+  <title id="title">Bytween 1.2.0</title>
+  <desc id="desc">A turquoise and violet paper plane flies between connected points on a dark grid. Encrypted file transfer over your own network.</desc>
+  <defs>
+    <linearGradient id="night" x2="1" y2=".5"><stop stop-color="#090f20"/><stop offset="1" stop-color="#111c38"/></linearGradient>
+    <radialGradient id="glow"><stop stop-color="#1a707b" stop-opacity=".48"/><stop offset="1" stop-color="#18234b" stop-opacity="0"/></radialGradient>
+    <linearGradient id="wing" x2="1" y2=".4"><stop stop-color="#8affdf"/><stop offset="1" stop-color="#27e5c9"/></linearGradient>
+    <linearGradient id="fold" x2="0" y2="1"><stop stop-color="#006878"/><stop offset="1" stop-color="#30efce"/></linearGradient>
+    <linearGradient id="tail"><stop stop-color="#a9afff"/><stop offset="1" stop-color="#6375ff"/></linearGradient>
+    <pattern id="grid" width="32" height="32" patternUnits="userSpaceOnUse"><circle cx="1.5" cy="1.5" r="1.4" fill="#b4d4ff" opacity=".23"/></pattern>
+    <clipPath id="frame"><rect width="1200" height="342" rx="24"/></clipPath>
+    <g id="point">
+      <circle r="16" fill="#42edd1" opacity=".12"/><circle r="8" fill="#0d1e32" stroke="#42edd1" stroke-width="2"/><circle r="3" fill="#42edd1"/>
+    </g>
+  </defs>
+  <g clip-path="url(#frame)">
+    <rect width="1200" height="342" fill="url(#night)"/>
+    <ellipse cx="942" cy="153" rx="461" ry="324" fill="url(#glow)"/>
+    <rect x="535" width="665" height="342" fill="url(#grid)"/>
+    <g fill="none" stroke="#8ea7ff" opacity=".17" transform="rotate(-24 929 174)">
+      <ellipse cx="929" cy="174" rx="242" ry="156"/><ellipse cx="929" cy="174" rx="305" ry="202"/><ellipse cx="929" cy="174" rx="382" ry="245"/>
+    </g>
+    <path d="M554 372 Q610 294 676 270 C811 221 730 102 668 166 S715 306 876 204 M1046 129 Q1160 74 1225 30" fill="none" stroke="#58e7d5" stroke-width="2.5" stroke-dasharray="5 9" stroke-linecap="round"/>
+    <use href="#point" x="676" y="270"/><use href="#point" x="1148" y="76"/>
+    <g transform="translate(732 5) rotate(-12 180 180) scale(.36)">
+      <path d="M324 529Q237 623 269 641L888 467 474 409Z" fill="url(#fold)"/>
+      <path d="M168 283Q114 273 138 349C176 452 261 537 349 530L888 467Q909 441 865 431Z" fill="url(#wing)"/>
+      <path d="M377 641L889 467 440 758C328 815 279 706 377 641Z" fill="url(#tail)"/>
+    </g>
+    <g font-family="Arial, Helvetica, sans-serif">
+      <g fill="#55f1d5"><path d="M65 61h24m-12-12v24" stroke="#55f1d5" stroke-width="3"/>
+        <text x="105" y="68" font-size="18" letter-spacing="3" font-weight="bold">LOCAL NETWORK</text>
+      </g>
+      <text x="59" y="186" font-size="110" letter-spacing="-5" font-weight="bold" fill="#f6f8ff">Bytween</text>
+      <rect x="511" y="133" width="92" height="38" rx="19" fill="#222c52" stroke="#6375ad"/>
+      <text x="557" y="159" font-size="21" text-anchor="middle" fill="#cad1ff" font-weight="bold">v1.2.0</text>
+      <text x="66" y="251" font-size="31" fill="#f5f8ff">Encrypted file transfer.</text>
+      <text x="66" y="292" font-size="31" fill="#8caccd">From one device to another.</text>
+    </g>
+  </g>
+</svg>

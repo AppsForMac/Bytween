@@ -22,6 +22,7 @@
 
 ### Distribution
 
+- Added after the original tag on 30 December 2026, [Linux and Windows ARM64 packages](docs/RELEASE-1.2.0.md#arm64-additions) use the same app code. Check these extra downloads with `SHA256SUMS-ARM64.txt`.
 - Add a separate Android build recipe, open-source QR scanner and store metadata for F-Droid review. The signed GitHub APKs use the regular Android build.
 - Include the recorded transfer samples and an offline script to check the README figures.
 

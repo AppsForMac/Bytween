@@ -1,93 +1,112 @@
 <div align="center">
-  <img src="assets/brand/mark.png" width="80" alt="">
-  <h1>Bytween</h1>
-  <p><strong>From your laptop to the living room TV.</strong><br>Send files and folders directly over Wi-Fi or Ethernet. No account or cloud upload.</p>
+  <img src="docs/visuals/bytween.svg" width="100%" alt="Bytween 1.2.0 · Encrypted file transfer over your local network">
+  <h1>Bytween · Local file sharing for phones, computers and TVs</h1>
+  <p>Send a folder from your laptop to a phone or a video straight to Android TV.<br>Use Wi-Fi, Ethernet or a private hotspot. No account, cloud storage or internet connection required.</p>
   <p>
-    <a href="https://github.com/AppsForMac/Bytween/releases/latest"><strong>Latest stable download</strong></a> ·
-    <a href="docs/INSTALL.md">Install</a> ·
-    <a href="#supported-platforms">Platforms</a> ·
-    <a href="#transfer-times">Transfer times</a> ·
-    <a href="https://github.com/AppsForMac/Bytween/issues/new?title=Feature+request%3A+">Request a feature</a>
+    <a href="https://github.com/AppsForMac/Bytween/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/AppsForMac/Bytween?style=for-the-badge&amp;labelColor=111b32&amp;color=50e9cd"></a>
+    <a href="https://github.com/AppsForMac/Bytween/releases"><img alt="GitHub release downloads" src="https://img.shields.io/github/downloads/AppsForMac/Bytween/total?style=for-the-badge&amp;labelColor=111b32&amp;color=aab7ff"></a>
+    <a href="https://github.com/AppsForMac/Bytween/actions/workflows/native.yml"><img alt="Native builds on main" src="https://img.shields.io/github/actions/workflow/status/AppsForMac/Bytween/native.yml?branch=main&amp;style=for-the-badge&amp;labelColor=111b32&amp;label=builds"></a>
+    <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/github/license/AppsForMac/Bytween?style=for-the-badge&amp;labelColor=111b32&amp;color=50e9cd"></a>
   </p>
+  <p><strong><a href="#supported-platforms">Downloads</a> · <a href="#first-transfer">Quick start</a> · <a href="#inside-a-transfer">Architecture</a> · <a href="#transfer-times">Benchmarks</a> · <a href="#resume-integrity">Resume tests</a> · <a href="#faq">FAQ</a></strong></p>
 </div>
-
-## Bytween 1.2.0
-
-[Download 1.2.0](https://github.com/AppsForMac/Bytween/releases/tag/v1.2.0) · [What changed](CHANGELOG.md) · [Build details and checksums](docs/RELEASE-1.2.0.md) · [F-Droid preparation](docs/FDROID.md)
-
-Send a folder from your computer, pick up a paused transfer or share a short note from your clipboard. Version 1.2 focuses on transfer speed and making it easier to pair devices and find received files.
-
-- **Large transfers** can use parallel encrypted connections. Windows and supported Macs now have native transfer workers. Verified checkpoints let you resume interrupted transfers.
-- **Connecting** shows the verification code in the receiving app when you select the device. Check both screens before you accept.
-- **Finding files** is easier on desktop. New transfers default to **Downloads → Bytween** on installed Windows, macOS and Linux apps. Existing files and paused transfers stay where they are.
-- **Sending from a file manager** opens a draft. On Windows use **Send to → Send with Bytween**. On macOS use **Services → Send with Bytween**. The Debian package adds actions for Dolphin and Thunar. Choose a device and confirm before anything leaves your computer.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/screens/night.png">
-  <img src="docs/screens/send.png" width="100%" alt="Bytween on desktop with a folder drop area and two nearby devices, Living room TV and Pixel">
+  <img src="docs/screens/send.png" width="100%" alt="Bytween desktop with a folder ready to send and two nearby devices, Living room TV and Pixel">
 </picture>
-
-**Send an album in one go.** Choose a folder and Bytween keeps its subfolders together. The receiver gets an independent copy. Adding photos later won’t give anyone access to the originals.
-
-**Pick up where you left off.** Pause a large video, queue another file or resume after a connection drops. Search your transfer history by file or device.
-
-**Share clipboard text.** On phones and computers, choose **Paste text** to read the clipboard, review or type up to 64 KiB, then choose **Add to transfer** and send. Android also accepts text from the system Share menu. On the receiving device, open **Transfers → Copy text**, review it and choose **Copy to clipboard**. Bytween sends an encrypted transfer and saves the text as a regular UTF-8 `.txt` file, so older versions can open it too. The file stays in the receiving folder. Clipboard sharing is manual.
-
-**Use the TV remote.** Review an incoming request, accept it and export the files to Downloads. Open the video in your preferred player.
-
-<p align="center">
-  <a href="docs/screens/phone.png"><img src="docs/screens/phone.png" width="20%" alt="Phone showing a paused video transfer at 416 of 640 MB and a Resume button"></a>
-  &nbsp;
-  <a href="docs/screens/lounge.png"><img src="docs/screens/lounge.png" width="75%" alt="Android TV ready to receive a file from a nearby laptop"></a>
-</p>
-
-[Light desktop](docs/screens/send.png) · [Dark desktop](docs/screens/night.png) · [Transfer history](docs/screens/transfers.png) · [Phone](docs/screens/phone.png) · [Android TV](docs/screens/lounge.png)
-
-*Screens rendered from the open-source app with sample devices and files. The TV image shows the remote layout.*
-
-## First transfer
-
-1. Open Bytween on both devices on the same trusted Wi-Fi, Ethernet network or private hotspot.
-2. On the receiver, open **My QR** and check that **Receive** is on.
-3. Choose **Add files** or **Add folder** on the sender. On desktop, you can drag files into the window.
-4. Select the other device. On first connection, the receiver shows its code automatically in Bytween. If the card is missing, open **My QR** there. Compare the codes on both screens or scan the receiver’s QR code. Stop if the codes differ.
-5. Choose **Send files**. Review the request on the other device and choose **Accept**. Follow progress under **Transfers**.
-
-**Edition guide.** This repository contains the free, open-source transfer app. Persistent shared folders, remote browsing, guest links and streaming from a shared library to a TV belong to the separate Enterprise preview.
-
-On Mac and Windows the desktop notch starts off, including after upgrading from the previous default. Turn it on under **Settings → Desktop notch (Experimental)**.
 
 ## Supported platforms
 
-| Device | Distribution | Requirements |
+**[Bytween 1.2.0](https://github.com/AppsForMac/Bytween/releases/tag/v1.2.0)** · [Installation and upgrades](docs/INSTALL.md) · [Changelog](CHANGELOG.md) · [Build record](docs/RELEASE-1.2.0.md)
+
+| Device | Choose a download | Requirements |
+| :--- | :--- | :--- |
+| Android phones, tablets and TV | [Universal APK](https://github.com/AppsForMac/Bytween/releases/download/v1.2.0/Bytween-1.2.0-Android-and-TV.apk) · [ARM64](https://github.com/AppsForMac/Bytween/releases/download/v1.2.0/Bytween-1.2.0-Android-arm64-v8a.apk) · [ARMv7](https://github.com/AppsForMac/Bytween/releases/download/v1.2.0/Bytween-1.2.0-Android-armeabi-v7a.apk) · [x86-64](https://github.com/AppsForMac/Bytween/releases/download/v1.2.0/Bytween-1.2.0-Android-x86_64.apk) | Android 7+, including compatible Google TV and Fire TV devices |
+| Windows x64 | [Installer](https://github.com/AppsForMac/Bytween/releases/download/v1.2.0/Bytween-1.2.0-Windows-x64-Setup.exe) · [Portable ZIP](https://github.com/AppsForMac/Bytween/releases/download/v1.2.0/Bytween-1.2.0-Windows-x64-Portable.zip) | Windows 10 or 11 |
+| Windows ARM64 | [Installer](https://github.com/AppsForMac/Bytween/releases/download/v1.2.0/Bytween-1.2.0-Windows-arm64-Setup.exe) · [Portable ZIP](https://github.com/AppsForMac/Bytween/releases/download/v1.2.0/Bytween-1.2.0-Windows-arm64-Portable.zip) | Windows 11 on ARM |
+| Mac | [Universal DMG](https://github.com/AppsForMac/Bytween/releases/download/v1.2.0/Bytween-1.2.0-macOS.dmg) | macOS 12+, Apple silicon or Intel |
+| Linux x86-64 | [AppImage](https://github.com/AppsForMac/Bytween/releases/download/v1.2.0/Bytween-1.2.0-Linux-x86_64.AppImage) · [Debian](https://github.com/AppsForMac/Bytween/releases/download/v1.2.0/Bytween-1.2.0-Linux-amd64.deb) · [Archive](https://github.com/AppsForMac/Bytween/releases/download/v1.2.0/Bytween-1.2.0-Linux-x86_64.tar.gz) | GTK 3 and an unlocked Secret Service keyring |
+| Linux ARM64 | [AppImage](https://github.com/AppsForMac/Bytween/releases/download/v1.2.0/Bytween-1.2.0-Linux-aarch64.AppImage) · [Debian](https://github.com/AppsForMac/Bytween/releases/download/v1.2.0/Bytween-1.2.0-Linux-arm64.deb) · [Archive](https://github.com/AppsForMac/Bytween/releases/download/v1.2.0/Bytween-1.2.0-Linux-aarch64.tar.gz) | 64-bit ARM desktop with the same Linux dependencies |
+| iPhone and iPad | [Xcode Simulator ZIP](https://github.com/AppsForMac/Bytween/releases/download/v1.2.0/Bytween-1.2.0-iOS-Simulator.zip) · [Build for a device](docs/BUILD.md#ios) | iOS 15+. A physical device requires Apple signing |
+
+Choose the **universal APK** if you’re unsure which Android processor you have. On Linux, run `uname -m` to choose between `x86_64` and `aarch64` (ARM64). The `.zsync` files are for AppImage updaters.
+
+> [!IMPORTANT]
+> Check your download against [Linux and Windows ARM64 checksums](https://github.com/AppsForMac/Bytween/releases/download/v1.2.0/SHA256SUMS-ARM64.txt) or [all original 1.2.0 checksums](https://github.com/AppsForMac/Bytween/releases/download/v1.2.0/SHA256SUMS.txt). Windows downloads are unsigned. The Mac app is ad hoc signed and has no Apple notarization. [Verification commands](docs/INSTALL.md#check-your-download)
+
+## First transfer
+
+1. **Connect** both devices to the same trusted network. Open Bytween on each and check **My QR → Receive** on the destination.
+2. **Choose** files or a folder. Drop them into the desktop window or use **Add files** or **Add folder**.
+3. **Verify** the destination. Select the nearby device and compare the code shown on both screens, or scan a fresh QR from the receiver. Stop if the codes differ.
+4. **Send** with **Send files** and choose **Accept** on the receiver. Watch **Transfers** on either device. Keep both apps open.
+
+<p align="center">
+  <a href="docs/screens/phone.png"><img src="docs/screens/phone.png" width="20%" alt="Phone showing a paused 640 MB transfer with Resume available"></a>
+  &nbsp;
+  <a href="docs/screens/lounge.png"><img src="docs/screens/lounge.png" width="75%" alt="Android TV ready to receive a file using the remote"></a>
+</p>
+
+<p align="center"><a href="docs/screens/send.png">Light desktop</a> · <a href="docs/screens/night.png">Dark desktop</a> · <a href="docs/screens/transfers.png">Transfer history</a> · <a href="docs/screens/phone.png">Phone</a> · <a href="docs/screens/lounge.png">TV</a><br><sub>Rendered in Bytween with sample files and devices.</sub></p>
+
+## Bytween 1.2.0
+
+- **Send from a file manager.** Windows **Send to** and Mac **Services** offer **Send with Bytween**. The Debian package adds actions for Dolphin and Thunar. Each opens a draft for review.
+- **Send a note.** Choose **Paste text**, review or edit up to 64 KiB, then **Add to transfer**. The receiver gets a UTF-8 text file and can choose **Transfers → Copy text**. Android also accepts text from the Share menu. Clipboard sharing is manual.
+- **Receive on TV.** Use the remote to accept a batch, export it to Downloads and open it in your preferred player. TVs without a file picker can send a previously received batch from the inbox.
+- **Find your files.** Installed desktop apps use **Downloads → Bytween** for new transfers. Custom folders and paused transfers keep their locations. The optional desktop notch on Windows and Mac starts off.
+- **Resume a large transfer.** Bytween can send several parts of a file in parallel and record completed ranges on disk. Leave the source unchanged and reconnect to resume.
+
+## Inside a transfer
+
+Bytween copies the files you select. The recipient gets an independent copy, including subfolders. A transfer gives the other device no ongoing access to your disk.
+
+```mermaid
+sequenceDiagram
+    participant S as Sender
+    participant R as Receiver
+    S->>R: Discover locally or connect by address
+    S->>R: Connect over TLS
+    R-->>S: Present certificate for verification
+    S->>R: Signed list of paths and sizes
+    R->>R: Check consent and destination
+    R-->>S: Approval and saved byte ranges
+    loop Missing data only
+        S->>R: Encrypted file bytes over TLS
+        R->>R: Write data and save progress
+        R-->>S: Acknowledge completed ranges
+    end
+```
+
+| Layer | How it works | Source |
 | --- | --- | --- |
-| Android phone or tablet | Universal or processor-specific APK | Android 7+, ARM32, ARM64 or x86-64 |
-| Android TV, Google TV, Android-based Fire TV | Same APK, remote navigation | Android 7+ and APK support |
-| iPhone and iPad | Xcode project and simulator build | iOS 15+ and Apple signing for a device |
-| Mac | Disk image | macOS 12+, see signing notes |
-| Windows | x64 installer or portable ZIP | Windows 10 or 11 |
-| Linux | AppImage, Debian package or portable archive | Modern x86-64 desktop with a Secret Service keyring |
+| Discovery | Local IPv4, DNS service discovery and UDP beacons. Use QR or an address when discovery is blocked but peers can still connect. | [Beacons](lib/core/lan_beacon.dart) · [QR](lib/core/compact_qr.dart) |
+| Identity | Each installation has its own key. Pinning remembers the verified certificate fingerprint. Device names alone grant no access. | [Identity](lib/core/identity.dart) · [Signed offers](lib/core/offer_signatures.dart) |
+| Transfer | Flutter and Dart handle the interface and transfer state. Eligible encrypted files use parallel ranges with native Go workers where supported. Direct Linux connections can use OpenSSL 3. | [Sender](lib/core/sender.dart) · [Receiver](lib/core/receiver.dart) · [Workers](native/lanes) |
+| Recovery | A local journal tracks saved progress. A fresh process reads it to determine which ranges remain. | [Journal](lib/core/journal.dart) · [Protocol](docs/PROTOCOL.md) |
 
-For Android phones and TVs, choose **Android-and-TV** if you are unsure which APK to install. For Windows, choose **Setup** or extract **Portable**. The iOS ZIP runs only in Xcode’s Simulator. The Mac download is ad hoc signed and lacks Apple notarization. Windows downloads lack a publisher signature.
+<details>
+<summary>Range sizes, approval limits and network ports</summary>
 
-Use the [installation guide](docs/INSTALL.md) for per-platform steps, signatures, limitations, save locations and network troubleshooting. See [release notes](https://github.com/AppsForMac/Bytween/releases) for the exact builds tested.
+- A batch can contain up to 10,000 entries including directories, with up to 8 MiB of control data. Filesystem and storage limits still apply.
+- For eligible encrypted batches from 24 MiB to below 64 MiB, compatible peers can send up to four 8 MiB ranges at a time. Large files use 32 MiB ranges. Older peers can transfer sequentially.
+- Up to four requests can await approval for 90 seconds each. Auto-accept is opt-in per verified device under **Settings → Receiving files**. Remove a saved device to revoke it.
+- Discovery uses UDP 5353 and 47438. The preferred listener is TCP 47437. Check the port shown in the app. Never forward these ports from the internet.
 
-## Practical details
-
-- When cancelling a transfer, choose whether to keep completed files.
-- Pair by local discovery, QR or address. By default, each transfer needs approval. Under **Settings → Receiving files → Auto-accept**, enable individual saved devices after comparing their codes. Removing a saved device also revokes its auto-accept setting.
-- In **Settings → Receiving files**, check where incoming files go. Installed Windows, macOS and Linux apps default to **Downloads → Bytween**. Windows and Linux also support custom folders. Android can automatically copy finished batches to a folder you grant access to, or to Downloads on Android 10 and later. Android keeps its inbox copy too. Select **Inbox only** to stop extra copies. Some TVs have no folder picker.
-- Personalize **Settings → Color theme** with Ink & Ember (default), Glacier Blue, Cherry Cola, Lavender, Tropical Aqua, Desert Sand, Peach Sorbet, Olive Luxe, Electric Cyan or Pistachio. Appearance follows the system or stays light or dark.
-- Keep both apps open. Each batch supports up to 10,000 entries, including directories, within an 8 MiB control message. Device storage and filesystem limits apply.
-- TV file pickers vary by manufacturer. You can receive without a picker and send a previously received batch from the inbox.
+</details>
 
 ## Shared Wi-Fi
 
-Receive starts enabled. Nearby devices may see your device name and discovery details. Use a trusted network, check both screens before accepting and switch Receive off when finished. When the network blocks devices from reaching each other, pairing by address or QR cannot restore connectivity. Use a private hotspot you control. See [how Bytween verifies a device](docs/PROTOCOL.md).
+Receive starts enabled. Other devices on the network may see your name and discovery details. Check both screens, keep QR codes private and turn Receive off when finished. An unexpected identity change calls for a fresh verification. [Security policy](SECURITY.md)
 
 ## Transfer times
 
-We compared a [1.2 preview](https://github.com/AppsForMac/Bytween/tree/844769ba92d0afc2d74b790457e9da098837f9fe) with [1.0.2](https://github.com/AppsForMac/Bytween/tree/d81d4b967b7259db728a39bf8ff2385c30cc2976) on GitHub-hosted runners. The preview predates the final feature changes and the F-Droid build. These measurements describe those two revisions only. Real networks, devices and disks will differ.
+We measured **elapsed time through disk sync** for the [1.2 preview](https://github.com/AppsForMac/Bytween/tree/844769ba92d0afc2d74b790457e9da098837f9fe) and [1.0.2](https://github.com/AppsForMac/Bytween/tree/d81d4b967b7259db728a39bf8ff2385c30cc2976) on GitHub-hosted machines. The preview predates final feature changes. These results do not measure the signed downloads or the new ARM64 packages.
+
+The largest drop was on macOS, where a 64 MiB file took **0.2002 s** instead of **1.0014 s**. Small files were a mixed result. For 128 files of 64 KiB each, time fell on Linux but rose on macOS and Windows. Compare versions within a row because the hosts differ.
+
+![Time saved through disk sync in all 23 completed comparisons. Linux 128 MiB and both macOS and Windows small-file batches were slower. Exact times follow.](docs/visuals/time-saved.svg)
 
 <!-- measurements:start -->
 
@@ -130,7 +149,7 @@ The preview took less time through disk sync in **14 of 17 desktop workloads** a
 
 **Coverage.** The desktop tests ran both ends on one machine. The Android tests sent files from an emulator to its Linux host. The 256 MiB Android test had two worker failures out of eight. Its file hash matched, but the run was incomplete and has no score. A separate build verification job also failed in this preview. These timings do not certify release readiness.
 
-**Reproduce the table** from the root of the source with Python 3.9 or newer. No network or external Python packages are needed.
+**Reproduce the table and charts** from the root of the source with Python 3.9 or newer. No network or external Python packages are needed.
 
 ```sh
 python3 -B tool/replay_metrics.py
@@ -139,10 +158,69 @@ python3 -B tool/replay_metrics.py --check
 
 The [measurement guide](docs/measurements/README.md) explains how to verify the original archives, review every trial and repeat the experiment. [Linux and Android run](https://github.com/AppsForMac/Bytween/actions/runs/52461524089) · [Windows and macOS run](https://github.com/AppsForMac/Bytween/actions/runs/52461524109)
 
-## Project
+## Resume integrity
 
-[Build from source](docs/BUILD.md) · [Native builds](https://github.com/AppsForMac/Bytween/actions/workflows/native.yml) · [Contribute](CONTRIBUTING.md) · [Report a bug](https://github.com/AppsForMac/Bytween/issues/new)
+**9 of 9 interrupted transfers matched the original, byte for byte.** Each sent a 671,087,909-byte file over an encrypted connection. The test stopped the process after checkpoint 1, 6 or 12, restarted both peers and checked that only missing ranges completed. Each trial compared the full file, SHA-256 hash and CRC32 checksum. Both checks detected all nine one-bit changes in separate test copies.
 
-[How transfers work](docs/PROTOCOL.md) · [Security](SECURITY.md) · [Release history](CHANGELOG.md) · [Third-party notices](third_party/README.md)
+![Nine restart trials on Linux x64, macOS ARM64 and Windows x64. Between 32 and 512 MiB had already been saved at interruption. The remainder completed after restart.](docs/visuals/resume.svg)
 
-Bytween is available under the [MIT license](LICENSE). Geist is distributed under the [SIL Open Font License](assets/fonts/Geist-OFL.txt). Vendored plugins retain their original licenses.
+Each **cut** marks the checkpoint at which the process stopped. Several writes can finish together, so one checkpoint can cover different amounts of data. The bars show saved and remaining file bytes, excluding network overhead. Each test used one hosted machine. The operating system stayed running throughout.
+
+[Trial data](docs/measurements/resume.csv) · [GitHub run](https://github.com/AppsForMac/Bytween/actions/runs/52587194008) · [Test method and commands](https://github.com/AppsForMac/Bytween/blob/5020736a3ef1fc667ccee52d669aa5fb469f4644/docs/benchmarks/resume.md)
+
+<details>
+<summary>Exact hashes, source revision and exclusions</summary>
+
+The [test revision](https://github.com/AppsForMac/Bytween/commit/5020736a3ef1fc667ccee52d669aa5fb469f4644) uses the same application, native workers and dependencies as 1.2.0. The fixture’s SHA-256 was `3bdb83e9b216bdebf48b02b9a37ffacc512ce51afc87cbe32b3d965241267936` and CRC32 was `38250fbb`.
+
+In an [earlier run](https://github.com/AppsForMac/Bytween/actions/runs/52586570770), the smaller file could finish before the interruption. That entire run is excluded. The revised test requires both saved and missing ranges before restart. Recovery from power loss and mobile suspension remains untested here.
+
+</details>
+
+## FAQ
+
+<details>
+<summary><strong>What happens when two files have the same name?</strong></summary>
+
+Each new transfer has its own destination. Sending a folder again creates a separate batch. If two top-level selections in one batch share a name, Bytween adds a number such as `photo (2).jpg`. Files in distinct subfolders keep their separate paths. The destination filesystem may require name adjustments. [Naming rules](lib/core/models.dart)
+
+</details>
+
+<details>
+<summary><strong>Why can’t I see the other device?</strong></summary>
+
+Check **Receive**, local network permissions and whether the other device is awake. Try **Add device** with its address and port. Guest Wi-Fi, VPNs and network isolation can block direct connections even when you scan a QR. Try a private hotspot you control. [Troubleshooting](docs/INSTALL.md#pair-and-verify)
+
+</details>
+
+<details>
+<summary><strong>Where did my files go?</strong></summary>
+
+Choose **Show files** on desktop. In **Settings → Receiving files**, Windows and Linux support custom folders. Portable Windows keeps its default beside the app. Android can copy finished transfers from its private inbox to an approved folder or Downloads on Android 10+. Allow space for both copies. On iOS, open **Files → On My iPhone/iPad → Bytween → Received**.
+
+</details>
+
+<details>
+<summary><strong>Can I pause, cancel or automatically accept transfers?</strong></summary>
+
+Use **Transfers** to pause or resume. Reconnect the original drive if needed. Cancellation lets you keep completed files. Enable auto-accept only for a verified device you control. An unattended receiver can run out of space.
+
+</details>
+
+## Build and contribute
+
+Use **Flutter 3.50.1** with its bundled Dart SDK. The packaged native transfer workers use **Go 1.27.5**. From a full clone, start with these checks.
+
+```sh
+flutter pub get --enforce-lockfile
+flutter analyze
+flutter test
+(cd native/lanes && go test ./...)
+python3 -B tool/replay_metrics.py --check
+```
+
+[Platform build instructions](docs/BUILD.md) · [ARM64 packaging](docs/BUILD.md#arm64-desktops) · [F-Droid preparation](docs/FDROID.md) · [CI](https://github.com/AppsForMac/Bytween/actions/workflows/native.yml)
+
+[Contribute](CONTRIBUTING.md) · [Report a bug](https://github.com/AppsForMac/Bytween/issues/new) · [Request a feature](https://github.com/AppsForMac/Bytween/issues/new?title=Feature+request%3A+) · [Security](SECURITY.md)
+
+Bytween is available under the [MIT license](LICENSE). Geist uses the [SIL Open Font License](assets/fonts/Geist-OFL.txt). Bundled plugins retain their [original licenses](third_party/README.md).

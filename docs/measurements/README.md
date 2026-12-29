@@ -7,7 +7,11 @@ python3 -B tool/replay_metrics.py --check
 python3 -B tool/replay_metrics.py
 ```
 
-Use `--write` to replace just the marked results in the README. The source archive carries the same logs. A replay reproduces the calculations. A new run on another machine will have different timings.
+Use `--write` to regenerate the marked results in the README and the two SVG charts under `docs/visuals`. The source archive carries the same logs. A replay reproduces the calculations. A new run on another machine will have different timings.
+
+## Resume evidence
+
+The separate [resume chart](../../README.md#resume-integrity) uses [nine trial records](resume.csv) from the [restart test](https://github.com/AppsForMac/Bytween/actions/runs/52587194008). The chart generator verifies the pinned CSV digest, original and final checksums, changed-bit controls and byte counts. It plots saved and remaining file bytes for each trial. The times in the CSV exclude startup and journal loading. These records are separate from the preview timings. For a new test, use the [pinned instructions](https://github.com/AppsForMac/Bytween/blob/5020736a3ef1fc667ccee52d669aa5fb469f4644/docs/benchmarks/resume.md).
 
 ## Where the numbers came from
 

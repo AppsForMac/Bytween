@@ -1,6 +1,6 @@
 # Install Bytween
 
-Start at [Releases](https://github.com/AppsForMac/Bytween/releases/latest). Download the package for each device and the matching `SHA256SUMS.txt`. Source archives are for building the app. Use the same release on both devices.
+Start at [Releases](https://github.com/AppsForMac/Bytween/releases/latest). Download the package for each device and its checksum list. Use `SHA256SUMS-ARM64.txt` for the additional Linux and Windows ARM64 builds of 1.2.0. Use `SHA256SUMS.txt` for the original downloads, including Android and macOS. Source archives are for building the app. Use the same release on both devices.
 
 ## Updating to 1.2
 
@@ -21,8 +21,8 @@ Under **Auto-accept**, compare the saved device code with the other screen and s
 ## Package options
 
 - Android and TV users can choose arm64-v8a for a 64-bit ARM OS, armeabi-v7a for a 32-bit ARM OS or x86_64 for Intel/AMD Android. Choose Android-and-TV if unsure. Install one APK. Android extracts compressed libraries during installation, so allow more free space than the download size.
-- Windows x64 users can extract the portable ZIP to a writable private folder. Read [PORTABLE.txt](../tool/PORTABLE.txt) before moving or updating. The passphrase protects the device key only.
-- Linux x86-64 users can make the AppImage executable and run it on a compatible GTK desktop with libsecret and an unlocked keyring. Compatible updaters use the matching .zsync from the latest stable release. Keep backups and verify downloads.
+- Windows x64 and ARM64 users can extract the portable ZIP to a writable private folder. Read [PORTABLE.txt](../tool/PORTABLE.txt) before moving or updating. The passphrase protects the device key only.
+- Linux x86-64 and ARM64 users can make the AppImage executable and run it on a compatible GTK desktop with libsecret and an unlocked keyring. Compatible updaters use the matching .zsync from the latest stable release. Keep backups and verify downloads.
 
 ## Check your download
 
@@ -66,11 +66,11 @@ Open the **macOS.dmg** on macOS 12 or later, drag **Bytween** to Applications an
 
 Use one installed edition at a time. Free and Enterprise share the Windows installation folder and shortcuts. Updated installers stop if they detect another edition. Older setup files can overwrite an existing installation. To switch, first export any files you need and back up your data, then uninstall the current edition from Installed apps. A change of edition does not migrate Enterprise settings.
 
-Close running copies. Open **Windows-x64-Setup.exe** on Windows 10 or 11 x64. Setup requires an administrator to install into Program Files and configure inbound firewall rules on private/domain networks. The optional public-network component is off by default. Leave it off on shared Wi-Fi. When publisher verification is required, ask your administrator to build and sign the [source](BUILD.md). Start Bytween from the Start menu. Right-click a file in Explorer and use **Send to → Send with Bytween** to prepare a draft. **Show files** opens a completed batch.
+Close running copies. Open **Windows-x64-Setup.exe** on Windows 10 or 11 x64. On Windows 11 with an ARM processor, use **Windows-arm64-Setup.exe**. Setup requires an administrator to install into Program Files and configure inbound firewall rules on private/domain networks. The optional public-network component is off by default. Leave it off on shared Wi-Fi. When publisher verification is required, ask your administrator to build and sign the [source](BUILD.md). Start Bytween from the Start menu. Right-click a file in Explorer and use **Send to → Send with Bytween** to prepare a draft. **Show files** opens a completed batch.
 
 ## Linux
 
-Use an x86-64 graphical desktop with a running Secret Service keyring. The package is built on Ubuntu 24.04. On a compatible Debian-based desktop, run:
+Use an x86-64 or ARM64 graphical desktop with a running Secret Service keyring. The package is built on Ubuntu 24.04. Check `uname -m`. For `aarch64`, choose the aarch64 AppImage or archive, or replace `amd64` with `arm64` in the command below. For `x86_64` on a compatible Debian-based desktop, run
 
 ```sh
 sudo apt install ./Bytween-1.2.0-Linux-amd64.deb

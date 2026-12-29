@@ -98,7 +98,7 @@ def measure(name, samples, commit):
     return results
 
 
-def render(archives=None):
+def results_for(archives=None):
     manifest = json.loads((DATA / 'sources.json').read_text())
     check(set(manifest['archives']) == set(SOURCES), 'Unexpected archive list')
     results = []
@@ -106,6 +106,12 @@ def render(archives=None):
         samples = read_samples(name, manifest['archives'][name], archives)
         results.extend(measure(name, samples, manifest['preview']))
     check(len(set(row[:3] for row in results)) == 23, 'Duplicate or missing workload')
+    return results
+
+
+def render(archives=None, *, records=None):
+    results = results_for(archives) if records is None else records
+
     def wins(rows):
         return sum(row[4] < row[3] for row in rows)
     lines = [START, '', f"The preview took less time through disk sync in **{wins(results[:17])} "
@@ -130,8 +136,11 @@ if __name__ == '__main__':
     options.add_argument('--write', action='store_true', help='regenerate the marked README section')
     options.add_argument('--check', action='store_true', help='fail if README timings differ')
     args = parser.parse_args()
-    output = render(args.archives)
+    records = results_for(args.archives)
+    output = render(records=records)
     if args.check or args.write:
+        from readme_charts import sync_charts
+        sync_charts(records, args.write)
         path = ROOT / 'README.md'
         doc = path.read_text(encoding='utf-8')
         check(doc.count(START) == doc.count(END) == 1 and doc.index(START) < doc.index(END),

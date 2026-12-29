@@ -1,0 +1,92 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="1104" viewBox="0 0 1000 1104" role="img" aria-labelledby="title desc">
+<title id="title">Time saved through disk sync</title><desc id="desc">1.2 preview vs 1.0.2   /   Five paired trials per row   /   Positive means less time</desc>
+<rect width="100%" height="100%" rx="20" fill="#0b1428"/>
+<g font-family="Arial, Helvetica, sans-serif" fill="#f2f6ff">
+<text x="34" y="49" font-size="30" fill="#f2f6ff" font-weight="700" text-anchor="start">Time saved through disk sync</text>
+<text x="34" y="82" font-size="19" fill="#b0c4df" font-weight="400" text-anchor="start">1.2 preview vs 1.0.2   /   Five paired trials per row   /   Positive means less time</text>
+<text x="34" y="127" font-size="18" fill="#b0c4df" font-weight="400" text-anchor="start">Files × size</text>
+<text x="299" y="127" font-size="17" fill="#ffb38a" font-weight="700" text-anchor="end">Slower</text>
+<text x="359" y="127" font-size="17" fill="#b0c4df" font-weight="400" text-anchor="start">0</text>
+<text x="389" y="127" font-size="17" fill="#49e4c5" font-weight="700" text-anchor="start">Faster</text>
+<text x="966" y="127" font-size="18" fill="#b0c4df" font-weight="700" text-anchor="end">Saved</text>
+<text x="34" y="164" font-size="21" fill="#f2f6ff" font-weight="700" text-anchor="start">Linux</text>
+<path d="M364 171v161" stroke="#879bb8"/>
+<text x="34" y="196" font-size="19" fill="#b0c4df" font-weight="400" text-anchor="start">1 × 128 MiB</text>
+<rect x="354.00" y="182" width="10.00" height="14" rx="4" fill="#ffb38a"/>
+<text x="966" y="196" font-size="19" fill="#ffb38a" font-weight="700" text-anchor="end">-1.69%</text>
+<text x="34" y="228" font-size="19" fill="#b0c4df" font-weight="400" text-anchor="start">1 × 512 MiB</text>
+<rect x="364.00" y="214" width="6.59" height="14" rx="4" fill="#49e4c5"/>
+<text x="966" y="228" font-size="19" fill="#49e4c5" font-weight="700" text-anchor="end">+1.12%</text>
+<text x="34" y="260" font-size="19" fill="#b0c4df" font-weight="400" text-anchor="start">1 × 1024 MiB</text>
+<rect x="364.00" y="246" width="8.06" height="14" rx="4" fill="#49e4c5"/>
+<text x="966" y="260" font-size="19" fill="#49e4c5" font-weight="700" text-anchor="end">+1.37%</text>
+<text x="34" y="292" font-size="19" fill="#b0c4df" font-weight="400" text-anchor="start">4 × 64 MiB</text>
+<rect x="364.00" y="278" width="112.56" height="14" rx="4" fill="#49e4c5"/>
+<text x="966" y="292" font-size="19" fill="#49e4c5" font-weight="700" text-anchor="end">+19.08%</text>
+<text x="34" y="324" font-size="19" fill="#b0c4df" font-weight="400" text-anchor="start">128 × 64 KiB</text>
+<rect x="364.00" y="310" width="246.43" height="14" rx="4" fill="#49e4c5"/>
+<text x="966" y="324" font-size="19" fill="#49e4c5" font-weight="700" text-anchor="end">+41.77%</text>
+<text x="34" y="365" font-size="21" fill="#f2f6ff" font-weight="700" text-anchor="start">Linux limited</text>
+<path d="M364 372v65" stroke="#879bb8"/>
+<text x="34" y="397" font-size="19" fill="#b0c4df" font-weight="400" text-anchor="start">1 × 32 MiB</text>
+<rect x="364.00" y="383" width="60.35" height="14" rx="4" fill="#49e4c5"/>
+<text x="966" y="397" font-size="19" fill="#49e4c5" font-weight="700" text-anchor="end">+10.23%</text>
+<text x="34" y="429" font-size="19" fill="#b0c4df" font-weight="400" text-anchor="start">32 × 64 KiB</text>
+<rect x="364.00" y="415" width="147.22" height="14" rx="4" fill="#49e4c5"/>
+<text x="966" y="429" font-size="19" fill="#49e4c5" font-weight="700" text-anchor="end">+24.95%</text>
+<text x="34" y="470" font-size="21" fill="#f2f6ff" font-weight="700" text-anchor="start">macOS</text>
+<path d="M364 477v161" stroke="#879bb8"/>
+<text x="34" y="502" font-size="19" fill="#b0c4df" font-weight="400" text-anchor="start">1 × 8 MiB</text>
+<rect x="364.00" y="488" width="385.08" height="14" rx="4" fill="#49e4c5"/>
+<text x="966" y="502" font-size="19" fill="#49e4c5" font-weight="700" text-anchor="end">+65.27%</text>
+<text x="34" y="534" font-size="19" fill="#b0c4df" font-weight="400" text-anchor="start">1 × 64 MiB</text>
+<rect x="364.00" y="520" width="472.05" height="14" rx="4" fill="#49e4c5"/>
+<text x="966" y="534" font-size="19" fill="#49e4c5" font-weight="700" text-anchor="end">+80.01%</text>
+<text x="34" y="566" font-size="19" fill="#b0c4df" font-weight="400" text-anchor="start">1 × 256 MiB</text>
+<rect x="364.00" y="552" width="462.48" height="14" rx="4" fill="#49e4c5"/>
+<text x="966" y="566" font-size="19" fill="#49e4c5" font-weight="700" text-anchor="end">+78.39%</text>
+<text x="34" y="598" font-size="19" fill="#b0c4df" font-weight="400" text-anchor="start">32 × 2 MiB</text>
+<rect x="364.00" y="584" width="458.91" height="14" rx="4" fill="#49e4c5"/>
+<text x="966" y="598" font-size="19" fill="#49e4c5" font-weight="700" text-anchor="end">+77.78%</text>
+<text x="34" y="630" font-size="19" fill="#b0c4df" font-weight="400" text-anchor="start">128 × 64 KiB</text>
+<rect x="325.02" y="616" width="38.98" height="14" rx="4" fill="#ffb38a"/>
+<text x="966" y="630" font-size="19" fill="#ffb38a" font-weight="700" text-anchor="end">-6.61%</text>
+<text x="34" y="671" font-size="21" fill="#f2f6ff" font-weight="700" text-anchor="start">Windows</text>
+<path d="M364 678v161" stroke="#879bb8"/>
+<text x="34" y="703" font-size="19" fill="#b0c4df" font-weight="400" text-anchor="start">1 × 8 MiB</text>
+<rect x="364.00" y="689" width="236.55" height="14" rx="4" fill="#49e4c5"/>
+<text x="966" y="703" font-size="19" fill="#49e4c5" font-weight="700" text-anchor="end">+40.09%</text>
+<text x="34" y="735" font-size="19" fill="#b0c4df" font-weight="400" text-anchor="start">1 × 64 MiB</text>
+<rect x="364.00" y="721" width="345.85" height="14" rx="4" fill="#49e4c5"/>
+<text x="966" y="735" font-size="19" fill="#49e4c5" font-weight="700" text-anchor="end">+58.62%</text>
+<text x="34" y="767" font-size="19" fill="#b0c4df" font-weight="400" text-anchor="start">1 × 256 MiB</text>
+<rect x="364.00" y="753" width="244.96" height="14" rx="4" fill="#49e4c5"/>
+<text x="966" y="767" font-size="19" fill="#49e4c5" font-weight="700" text-anchor="end">+41.52%</text>
+<text x="34" y="799" font-size="19" fill="#b0c4df" font-weight="400" text-anchor="start">32 × 2 MiB</text>
+<rect x="364.00" y="785" width="195.73" height="14" rx="4" fill="#49e4c5"/>
+<text x="966" y="799" font-size="19" fill="#49e4c5" font-weight="700" text-anchor="end">+33.17%</text>
+<text x="34" y="831" font-size="19" fill="#b0c4df" font-weight="400" text-anchor="start">128 × 64 KiB</text>
+<rect x="287.28" y="817" width="76.72" height="14" rx="4" fill="#ffb38a"/>
+<text x="966" y="831" font-size="19" fill="#ffb38a" font-weight="700" text-anchor="end">-13.00%</text>
+<text x="34" y="872" font-size="21" fill="#f2f6ff" font-weight="700" text-anchor="start">Android emulator</text>
+<path d="M364 879v193" stroke="#879bb8"/>
+<text x="34" y="904" font-size="19" fill="#b0c4df" font-weight="400" text-anchor="start">1 × 8 MiB</text>
+<rect x="364.00" y="890" width="189.79" height="14" rx="4" fill="#49e4c5"/>
+<text x="966" y="904" font-size="19" fill="#49e4c5" font-weight="700" text-anchor="end">+32.17%</text>
+<text x="34" y="936" font-size="19" fill="#b0c4df" font-weight="400" text-anchor="start">16 × 512 KiB</text>
+<rect x="364.00" y="922" width="142.70" height="14" rx="4" fill="#49e4c5"/>
+<text x="966" y="936" font-size="19" fill="#49e4c5" font-weight="700" text-anchor="end">+24.19%</text>
+<text x="34" y="968" font-size="19" fill="#b0c4df" font-weight="400" text-anchor="start">64 × 128 KiB</text>
+<rect x="364.00" y="954" width="160.21" height="14" rx="4" fill="#49e4c5"/>
+<text x="966" y="968" font-size="19" fill="#49e4c5" font-weight="700" text-anchor="end">+27.15%</text>
+<text x="34" y="1000" font-size="19" fill="#b0c4df" font-weight="400" text-anchor="start">256 × 32 KiB</text>
+<rect x="364.00" y="986" width="171.95" height="14" rx="4" fill="#49e4c5"/>
+<text x="966" y="1000" font-size="19" fill="#49e4c5" font-weight="700" text-anchor="end">+29.14%</text>
+<text x="34" y="1032" font-size="19" fill="#b0c4df" font-weight="400" text-anchor="start">1 × 64 MiB</text>
+<rect x="364.00" y="1018" width="133.45" height="14" rx="4" fill="#49e4c5"/>
+<text x="966" y="1032" font-size="19" fill="#49e4c5" font-weight="700" text-anchor="end">+22.62%</text>
+<text x="34" y="1064" font-size="19" fill="#b0c4df" font-weight="400" text-anchor="start">32 × 2 MiB</text>
+<rect x="364.00" y="1050" width="79.34" height="14" rx="4" fill="#49e4c5"/>
+<text x="966" y="1064" font-size="19" fill="#49e4c5" font-weight="700" text-anchor="end">+13.45%</text>
+</g>
+</svg>
