@@ -11,9 +11,11 @@
   </p>
 </div>
 
-## Bytween 1.2.0 · in development
+## Bytween 1.2.0
 
-The latest stable download is **1.0.2**. This page describes the 1.2 source. You can [build it locally](docs/BUILD.md) or [review the Android build for F-Droid](docs/FDROID.md).
+[Download 1.2.0](https://github.com/AppsForMac/Bytween/releases/tag/v1.2.0) · [What changed](CHANGELOG.md) · [Build details and checksums](docs/RELEASE-1.2.0.md) · [F-Droid preparation](docs/FDROID.md)
+
+Send a folder from your computer, pick up a paused transfer or share a short note from your clipboard. Version 1.2 focuses on transfer speed and making it easier to pair devices and find received files.
 
 - **Large transfers** can use parallel encrypted connections. Windows and supported Macs now have native transfer workers. Verified checkpoints let you resume interrupted transfers.
 - **Connecting** shows the verification code in the receiving app when you select the device. Check both screens before you accept.
@@ -65,6 +67,8 @@ On Mac and Windows the desktop notch starts off, including after upgrading from 
 | Mac | Disk image | macOS 12+, see signing notes |
 | Windows | x64 installer or portable ZIP | Windows 10 or 11 |
 | Linux | AppImage, Debian package or portable archive | Modern x86-64 desktop with a Secret Service keyring |
+
+For Android phones and TVs, choose **Android-and-TV** if you are unsure which APK to install. For Windows, choose **Setup** or extract **Portable**. The iOS ZIP runs only in Xcode’s Simulator. The Mac download is ad hoc signed and lacks Apple notarization. Windows downloads lack a publisher signature.
 
 Use the [installation guide](docs/INSTALL.md) for per-platform steps, signatures, limitations, save locations and network troubleshooting. See [release notes](https://github.com/AppsForMac/Bytween/releases) for the exact builds tested.
 

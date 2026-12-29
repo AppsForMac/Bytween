@@ -1,5 +1,7 @@
 # Build and release Bytween
 
+See the [1.2.0 build record](RELEASE-1.2.0.md) for package contents, signing and test coverage.
+
 The downloadable source archive includes the app, tests, licenses and platform build scripts. The [README replay](measurements/README.md) and its trial logs are included. The complete lab and comparison workflows require a full Git checkout. Neither is required to build the app.
 
 Use Flutter 3.50.1 with its bundled Dart SDK. The [native workflow](../.github/workflows/native.yml) records the CI hosts, tool versions and package commands. Follow the [Flutter setup guide](https://docs.flutter.dev/get-started/install) for your host and target.
@@ -7,7 +9,7 @@ Use Flutter 3.50.1 with its bundled Dart SDK. The [native workflow](../.github/w
 ```sh
 git clone https://github.com/AppsForMac/Bytween.git
 cd Bytween
-# For a published build, check out the matching release tag before continuing.
+git checkout --detach v1.2.0
 flutter doctor -v
 flutter pub get --enforce-lockfile
 dart format --output=none --set-exit-if-changed lib test tool
@@ -58,8 +60,10 @@ Use an Android 7+ emulator or authorized device. The same project declares the T
 For your own release, provision an external PKCS12 keystore with key alias `bytween` and matching store/key password. Set `BYTWEEN_KEYSTORE` to the absolute keystore path and `BYTWEEN_PASSWORD_FILE` to a private text file containing that password. Never commit them. Back them up securely for future updates. Without these settings the build is unsuitable for distribution.
 
 ```sh
-flutter build apk --release
-apksigner verify --print-certs build/app/outputs/flutter-apk/app-release.apk
+bash tool/build-android.sh
+for apk in build/packages/Bytween-1.2.0-Android-*.apk; do
+  apksigner verify --print-certs "$apk" || exit 1
+done
 ```
 
 ### F-Droid Android build
@@ -93,7 +97,7 @@ Test Windows setup on a disposable machine with the previous edition installed. 
 
 ## Linux
 
-The packaging script builds the range library into the Linux bundle. The current main branch can use the distribution's OpenSSL 3 library (`libssl.so.3`) at runtime. Keep your OS security updates current. No OpenSSL headers or extra manual linking are required. If unavailable, Bytween uses Dart TLS. To compare both paths on Linux, run `flutter test` and `flutter test --dart-define=BYTWEEN_DART_TLS=true`. The two OpenSSL-specific tests skip when the library is disabled. See the [transport notes](PROTOCOL.md#encrypted-transport-and-compatibility).
+The packaging script builds the range library into the Linux bundle. Bytween 1.2 can use the distribution's OpenSSL 3 library (`libssl.so.3`) at runtime. Keep your OS security updates current. No OpenSSL headers or extra manual linking are required. If unavailable, Bytween uses Dart TLS. To compare both paths on Linux, run `flutter test` and `flutter test --dart-define=BYTWEEN_DART_TLS=true`. The two OpenSSL-specific tests skip when the library is disabled. See the [transport notes](PROTOCOL.md#encrypted-transport-and-compatibility).
 
 Use Ubuntu 24.04 x86-64 or an equivalent desktop environment. Install Flutter and these build dependencies:
 

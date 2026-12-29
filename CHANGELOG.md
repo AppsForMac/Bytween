@@ -1,6 +1,10 @@
 # Release history
 
-## 1.2.0 (unreleased)
+## 1.2.0 · 29 December 2026
+
+[Downloads](https://github.com/AppsForMac/Bytween/releases/tag/v1.2.0) · [Builds, checksums and test coverage](docs/RELEASE-1.2.0.md)
+
+### Sending and receiving
 
 - Start with the desktop notch off, including after an upgrade. Enable it in Settings under Desktop notch (Experimental).
 - Prepare a draft from the file manager in Dolphin or Thunar with the Linux Debian package.
@@ -9,9 +13,17 @@
 - Choose Paste text on Send to review clipboard contents before attaching them.
 - Share text directly and preview it before copying. Received text is saved as a text file. The clipboard is never shared automatically.
 - Accept incoming transfers on Android without opening a second app window. Send text from the Android share menu.
+
+### Transfer engine
+
 - Add native encrypted file transfers on Windows and supported Macs. Keep the portable transfer path available when native support is unavailable.
 - Limit concurrent disk flushes on Windows and reduce buffering for iOS batches. Large encrypted transfers can adjust to a busy Windows receiver.
 - Keep sender verification, receiver approval and durable resume checkpoints in place during parallel transfers.
+
+### Distribution
+
+- Add a separate Android build recipe, open-source QR scanner and store metadata for F-Droid review. The signed GitHub APKs use the regular Android build.
+- Include the recorded transfer samples and an offline script to check the README figures.
 
 ## 1.0.2
 

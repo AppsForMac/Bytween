@@ -1,6 +1,8 @@
 # Android build for F-Droid
 
-**Status** · Candidate for review. The proposed [build metadata](../tool/fdroid/metadata/io.github.appsformac.bytween.yml) points to a future `v1.2.0` tag. There is no F-Droid listing for this candidate. A release maintainer must confirm the public source revision before submitting the recipe.
+**Status** · Preparing to apply. The proposed [build metadata](../tool/fdroid/metadata/io.github.appsformac.bytween.yml) targets `v1.2.0`. The GitHub Android packages use the regular build. F-Droid has not reviewed or published this variant.
+
+[Two independent Ubuntu builds](https://github.com/AppsForMac/Bytween/actions/runs/52519570441) produced the same unsigned APK. All 125 entries matched. The [build record](RELEASE-1.2.0.md) includes the digest and cross-platform limitations.
 
 | Field | Value |
 | --- | --- |
