@@ -1,5 +1,13 @@
 name: Native builds
-on: [push, pull_request, workflow_dispatch]
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      fdroid_only:
+        type: boolean
+        description: Check only the two independent unsigned APK builds
+        default: false
 permissions:
   contents: read
 jobs:
@@ -7,6 +15,7 @@ jobs:
     if: github.event_name == 'workflow_dispatch'
     uses: ./.github/workflows/fdroid.yml
   verify:
+    if: ${{ !inputs.fdroid_only }}
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -51,6 +60,7 @@ jobs:
           flutter analyze --no-pub
           flutter test --no-pub --reporter expanded
   native:
+    if: ${{ !inputs.fdroid_only }}
     strategy:
       fail-fast: false
       matrix:
