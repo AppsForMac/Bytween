@@ -3,20 +3,18 @@ set -euo pipefail
 umask 022
 
 cd "$(dirname "$0")/.."
-if [[ $(uname -s) != Linux || $(uname -m) != x86_64 ]]; then
-  printf '%s\n' 'Build these packages on x86-64 Linux.' >&2
-  exit 1
-fi
+source tool/linux-arch.sh
 
 output=${1:-build/packages}
 if [[ ${2:-} != --from-bundle ]]; then
   flutter build linux --release
 fi
-bundle=build/linux/x64/release/bundle
+bundle=build/linux/$flutter_arch/release/bundle
 test -x "$bundle/bytween"
 if [[ ${2:-} != --from-bundle ]]; then
   bash tool/build-lanes.sh linux "$bundle/lib"
 fi
+check_linux_arch "$bundle/bytween" "$bundle"/lib/*.so
 version=$(awk '/^version:/{sub(/\+.*/, "", $2); print $2}' pubspec.yaml)
 mkdir -p "$output"
 output=$(realpath "$output")
@@ -28,7 +26,7 @@ cp -a "$bundle/." "$work/Bytween/"
 chmod -R a+rX "$work/Bytween"
 printf '#!/usr/bin/env sh\nexec "$(dirname "$0")/bytween" "$@"\n' > "$work/Bytween/Bytween"
 chmod 755 "$work/Bytween/Bytween"
-tar -czf "$output/Bytween-$version-Linux-x86_64.tar.gz" -C "$work" Bytween
+tar -czf "$output/Bytween-$version-Linux-$arch.tar.gz" -C "$work" Bytween
 
 package=$work/debian
 mkdir -p "$package/DEBIAN" "$package/opt" "$package/usr/bin" \
@@ -72,11 +70,11 @@ Package: bytween
 Version: $version
 Section: net
 Priority: optional
-Architecture: amd64
+Architecture: $deb_arch
 Depends: libc6 (>= 2.34), libstdc++6, libgtk-3-0t64 | libgtk-3-0, libsecret-1-0, libegl1, libgles2, xdg-utils
 Recommends: gnome-keyring, avahi-daemon
 Maintainer: Bytween contributors <noreply@github.com>
 Description: Direct local-network file transfer
  Send files and folders over the local network with verified pairing.
 CONTROL
-dpkg-deb --root-owner-group --build "$package" "$output/Bytween-$version-Linux-amd64.deb"
+dpkg-deb --root-owner-group --build "$package" "$output/Bytween-$version-Linux-$deb_arch.deb"

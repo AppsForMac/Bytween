@@ -113,6 +113,19 @@ VIAddVersionKey "LegalCopyright" "Copyright 2026 GoodReco"
 !macroend
 
 Function .onInit
+!ifdef ARM_PAYLOAD
+  ; The installer itself uses the 32-bit stub. Check the native machine.
+  System::Call 'kernel32::IsWow64Process2(p -1, *i .r0, *i .r1) i.r2'
+  IntCmp $2 0 wrong_arch
+  IntOp $1 $1 & 0xffff
+  IntCmp $1 0xAA64 arm_ok
+  wrong_arch:
+    IfSilent +2
+    MessageBox MB_ICONSTOP "This installer requires Windows on ARM64."
+    SetErrorLevel 5
+    Abort
+  arm_ok:
+!endif
   !insertmacro RequireAdmin
   ; CI builds with the x86 stub. Keep HKLM keys in the 64-bit view, where
   ; a 64-bit app's uninstall entry belongs, whichever stub built setup.

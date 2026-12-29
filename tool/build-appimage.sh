@@ -1,10 +1,12 @@
 #!/usr/bin/env bash
 set -euo pipefail
-bundle=${1:-build/linux/x64/release/bundle}
+source tool/linux-arch.sh
+bundle=${1:-build/linux/$flutter_arch/release/bundle}
 out=${2:-build/packages}
 version=$(awk '/^version:/{sub(/\+.*/,"",$2);print $2}' pubspec.yaml)
 test -n "$version"
 test -x "$bundle/bytween"
+check_linux_arch "$bundle/bytween" "$bundle"/lib/*.so
 mkdir -p "$out"
 out=$(realpath "$out")
 work=$(mktemp -d)
@@ -32,13 +34,13 @@ Categories=Network;FileTransfer;
 X-AppImage-Homepage=https://github.com/AppsForMac/Bytween
 X-AppImage-Name=Bytween
 X-AppImage-Version=$version
-X-AppImage-Arch=x86_64
+X-AppImage-Arch=$arch
 X-AppImage-UpdateURL=https://github.com/AppsForMac/Bytween
 DESKTOP
-name="Bytween-$version-Linux-x86_64.AppImage"
-info='gh-releases-zsync|AppsForMac|Bytween|latest|Bytween-*-Linux-x86_64.AppImage.zsync'
+name="Bytween-$version-Linux-$arch.AppImage"
+info="gh-releases-zsync|AppsForMac|Bytween|latest|Bytween-*-Linux-$arch.AppImage.zsync"
 args=()
 if [[ -n ${APPIMAGE_RUNTIME:-} ]]; then args+=(--runtime-file "$APPIMAGE_RUNTIME"); fi
-ARCH=x86_64 "${APPIMAGETOOL:-appimagetool}" "${args[@]}" -u "$info" "$app" "$out/$name"
+ARCH=$arch "${APPIMAGETOOL:-appimagetool}" "${args[@]}" -u "$info" "$app" "$out/$name"
 (cd "$out" && zsyncmake -u "https://github.com/AppsForMac/Bytween/releases/download/v$version/$name" -o "$name.zsync" "$name")
 test -s "$out/$name.zsync"
