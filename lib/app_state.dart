@@ -477,6 +477,9 @@ class AppState extends ChangeNotifier {
       if (!isPortable) {
         try {
           await journal.configureDownloads(await getDownloadsDirectory());
+        } on UnsupportedError {
+          // Some platform providers explicitly lack a Downloads lookup.
+          // Keep the private inbox and still restore any custom folder.
         } on Exception {
           // Some desktops have no registered Downloads directory.
         }

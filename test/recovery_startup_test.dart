@@ -13,14 +13,18 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:path_provider_platform_interface/path_provider_platform_interface.dart';
 
 class _Paths extends PathProviderPlatform {
-  _Paths(this.dir);
+  _Paths(this.dir, {this.supportsDownloads = true});
+  final bool supportsDownloads;
   final Directory dir;
   @override
   Future<String?> getApplicationSupportPath() async => dir.path;
   @override
   Future<String?> getApplicationCachePath() async => dir.path;
   @override
-  Future<String?> getDownloadsPath() async => '${dir.path}/Downloads';
+  Future<String?> getDownloadsPath() {
+    if (!supportsDownloads) throw UnsupportedError('Downloads unavailable');
+    return Future.value('${dir.path}/Downloads');
+  }
 }
 
 void main() {
@@ -106,6 +110,19 @@ void main() {
     expect(app.identity.pin, id.pin);
     return app;
   }
+
+  test(
+    'desktop Downloads unsupported keeps identity and the private inbox',
+    () async {
+      PathProviderPlatform.instance = _Paths(dir, supportsDownloads: false);
+      final app = await load();
+      expect(app.journal.saveFolder.path, journal.received.path);
+      await app.updateSettings(deviceName: 'My desktop');
+      final restarted = await load();
+      expect(restarted.name, 'My desktop');
+      expect(restarted.journal.saveFolder.path, journal.received.path);
+    },
+  );
 
   test(
     'desktop Downloads follows the system path and preserves the old inbox',
