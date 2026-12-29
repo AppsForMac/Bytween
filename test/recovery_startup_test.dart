@@ -8,6 +8,7 @@ import 'package:bytween/core/journal.dart';
 import 'package:bytween/core/models.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:path/path.dart' as p;
 // The official path_provider test seam lets us isolate every app file.
 // ignore: depend_on_referenced_packages
 import 'package:path_provider_platform_interface/path_provider_platform_interface.dart';
@@ -47,8 +48,8 @@ void main() {
         'key': id.privateKey,
       }),
     });
-    final root = Directory('${dir.path}/Bytween');
-    journal = Journal(root, Directory('${root.path}/Received'));
+    final root = Directory(p.join(dir.path, 'Bytween'));
+    journal = Journal(root, Directory(p.join(root.path, 'Received')));
     await journal.initialize();
     settings = File('${root.path}/settings.json');
   });
