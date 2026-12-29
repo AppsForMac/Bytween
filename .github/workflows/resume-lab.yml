@@ -1,0 +1,57 @@
+name: Resume integrity benchmark
+on:
+  workflow_dispatch:
+  push:
+    branches: [perf/stream-v1, main]
+    paths:
+      - .github/workflows/resume-lab.yml
+      - tool/lab/resume_integrity.*
+      - lib/core/**
+      - native/lanes/**
+permissions:
+  contents: read
+jobs:
+  resume:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.50.1'
+          cache: true
+      - uses: actions/setup-go@v6
+        with:
+          go-version: '1.27.5'
+          cache: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - run: flutter pub get --enforce-lockfile
+      - if: runner.os == 'Linux'
+        run: bash tool/build-lanes.sh linux build/resume/lib
+      - if: runner.os == 'macOS'
+        run: bash tool/mac-lanes.sh build/resume/lib
+      - if: runner.os == 'Windows'
+        run: ./tool/windows-lanes.ps1 -OutputDirectory build/resume
+      - name: Restart both peers and compare size, CRC32, SHA-256 and every byte
+        shell: bash
+        run: |
+          set -euo pipefail
+          exe=build/resume/peer
+          if [[ "$RUNNER_OS" == Windows ]]; then exe="$exe.exe"; fi
+          dart compile exe -DMAC_LANES_LAB=true tool/lab/resume_integrity.dart -o "$exe"
+          python -B tool/lab/resume_integrity.py "$exe" resume.jsonl
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: resume-${{ runner.os }}
+          path: resume.jsonl
+          if-no-files-found: error
+          retention-days: 30
