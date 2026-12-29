@@ -1,0 +1,1 @@
+Send files, folders and text directly between devices on your local network

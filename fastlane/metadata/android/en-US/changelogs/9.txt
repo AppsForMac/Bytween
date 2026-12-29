@@ -1,0 +1,1 @@
+Faster encrypted file transfers with parallel workers and resumable checkpoints. The receiving device now shows its verification code when selected. Review pasted text before sending it, share text from Android and accept incoming transfers without opening a second app window.

@@ -1,0 +1,56 @@
+{
+  "preview": "844769ba92d0afc2d74b790457e9da098837f9fe",
+  "stable": "d81d4b967b7259db728a39bf8ff2385c30cc2976",
+  "archives": {
+    "linux": {
+      "run": 52461524089,
+      "attempt": 1,
+      "job": 162291326318,
+      "artifact_id": 18120875278,
+      "member": "linux.jsonl",
+      "archive_sha256": "20e8ab697a625cf284bd3e250dcc84426af0f42b810f8e2571be16b6505b14f9",
+      "original_sha256": "c55c8214ef2cd8b3a37382ea70216f62cd7ef88545500c5b3780ee27d158572e",
+      "subset_sha256": "485c25cec74aecf92b73b07a73c009f1e496cde4beb4796901d3e42d3c8f772c"
+    },
+    "android-medium": {
+      "run": 52461524089,
+      "attempt": 1,
+      "job": 162291325906,
+      "artifact_id": 18120661719,
+      "member": "samples.jsonl",
+      "archive_sha256": "53acb24732b0e4516806b8294f314e59aa47dafc035a28733ce5b5d0a629fb9a",
+      "original_sha256": "28d3d2843710a15594c5491ec650f83f3a6496ddb9b14a165cfefdc9c76e91d8",
+      "subset_sha256": "15160856b49248067e12bcb1f82a817d91840242de09645539b5c49e8b799183"
+    },
+    "android-compact": {
+      "run": 52461524089,
+      "attempt": 1,
+      "job": 162291326390,
+      "artifact_id": 18119993952,
+      "member": "samples.jsonl",
+      "archive_sha256": "9cae5945e1b5785d032ee041772edc6bd093df27bfac439abf86d2e55c66d1ba",
+      "original_sha256": "b337414cf4575b30c2c5e915e99179d10b981ff48cb6002f93e9325ee096ea08",
+      "subset_sha256": "6dc921f1038235f1a24d45c98d24292d4db78d7363616911a656488ad03ab9bd"
+    },
+    "metrics-macOS": {
+      "run": 52461524109,
+      "attempt": 1,
+      "job": 162291326646,
+      "artifact_id": 18120097407,
+      "member": "desktop.jsonl",
+      "archive_sha256": "7991e550c48a59ce99f3f5ae97084a0a8ad8c0cb0ac59ded525224d5669b1216",
+      "original_sha256": "03aa32de1a19a413c0dd0f3bf7dc4329da01ab1e93f7010a7dc30afb2af03ed6",
+      "subset_sha256": "dbd3aa7d30ea9d68c6727f2783af307bb0310d8d6c09705a2470e11d960a3cc5"
+    },
+    "metrics-Windows": {
+      "run": 52461524109,
+      "attempt": 1,
+      "job": 162291325966,
+      "artifact_id": 18118998876,
+      "member": "desktop.jsonl",
+      "archive_sha256": "cc9a78067bc632bfa3e137b87f4f600512044c40beddcb4b63fc8cd5d4c9158b",
+      "original_sha256": "abd89ff47500b8d8cc4a44475c1602ecdf2da66d2875c1727130a89df870fd67",
+      "subset_sha256": "a2cbedb76706ef1797ad5f5240d0356bc350a8d82230ce21f2f4913282c9fd0e"
+    }
+  }
+}

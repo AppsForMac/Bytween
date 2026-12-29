@@ -14,3 +14,7 @@
 /.github/workflows/merged-benchmark.yml export-ignore
 /.github/workflows/platform-metrics.yml export-ignore
 /.github/workflows/speed.yml export-ignore
+
+# Preserve byte-for-byte GitHub trace subsets even on CRLF checkouts.
+/docs/measurements/*.jsonl -text
+/docs/measurements/metrics-Windows.jsonl whitespace=cr-at-eol

@@ -6,7 +6,7 @@ Start at [Releases](https://github.com/AppsForMac/Bytween/releases/latest). Down
 
 Keep the existing installation and its data. Back up important files first. Use the same package type as before. If Android reports a signature conflict, stop and check the download. Uninstalling can remove your inbox and device identity.
 
-Regular file transfers still work with 1.0.2. For **Chats**, update both devices, save and verify each other, and keep **Receive** on in **My QR**. Stay on the same local network. Chat messages are temporary. Files remain in **Transfers**. On Windows and Mac, the desktop notch starts off after the update. You can opt in under **Settings → Desktop notch (Experimental)**.
+Regular file transfers still work with 1.0.2. On Windows and Mac, the desktop notch starts off after the update. You can opt in under **Settings → Desktop notch (Experimental)**.
 
 ## Receiving files
 

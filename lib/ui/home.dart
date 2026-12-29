@@ -13,7 +13,6 @@ import '../core/models.dart';
 import '../core/pickup.dart';
 import '../core/receiver.dart';
 import '../core/sender.dart';
-import 'chat.dart';
 import 'clipboard_text.dart';
 import 'connect_device.dart';
 import 'desktop_dock.dart';
@@ -96,27 +95,9 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     (Icons.send_outlined, 'Send'),
     (Icons.swap_vert_rounded, 'Transfers'),
     (Icons.settings_outlined, 'Settings'),
-    (Icons.forum_outlined, 'Chats'),
   ];
   static const sendPageIndex = 0;
   static const transfersPageIndex = 1;
-  static const chatsPageIndex = 3;
-
-  void _openChat(Peer peer) {
-    Navigator.of(context).push(
-      MaterialPageRoute<void>(
-        builder: (route) => DirectChat(
-          app: app,
-          peer: peer,
-          transfers: () {
-            Navigator.of(route).pop();
-            _navigate(transfersPageIndex, transferDevice: peer.pin);
-          },
-        ),
-      ),
-    );
-  }
-
   StreamSubscription<String>? _shellNavigation;
   bool _openingSheet = false;
 
@@ -124,8 +105,6 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    final life = WidgetsBinding.instance.lifecycleState;
-    app.chat.foreground(life == null || life == AppLifecycleState.resumed);
     unawaited(runNetworkSelfCheck(context, app)); // v3 winreach
     if (DesktopDock.supported) {
       _desktopDock = DesktopDock(
@@ -221,12 +200,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
   void _askAboutCancelledFiles() {
     if (!mounted || _choosingFiles) return;
     final job = app.receiver.jobs.values
-        .where(
-          (j) =>
-              !j.chat &&
-              j.fileChoicePending &&
-              !_askedAboutFiles.contains(j.id),
-        )
+        .where((j) => j.fileChoicePending && !_askedAboutFiles.contains(j.id))
         .firstOrNull;
     if (job == null) return;
     _choosingFiles = true;
@@ -260,7 +234,6 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    app.chat.foreground(state == AppLifecycleState.resumed);
     if (state == AppLifecycleState.resumed) {
       unawaited(action(app.refreshNetwork));
       unawaited(app.checkReceive());
@@ -845,10 +818,6 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
                                   confirm: confirm,
                                 ),
                               sendPageIndex => sendPage(desktop, qr, pinFooter),
-                              chatsPageIndex => Chats(
-                                app: app,
-                                open: _openChat,
-                              ),
                               _ => settingsPage(qr),
                             },
                           ),
@@ -964,9 +933,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
                         destinations: [
                           for (final item in nav)
                             NavigationDestination(
-                              icon: item == nav[chatsPageIndex]
-                                  ? ChatBadge(app, Icon(item.$1))
-                                  : Icon(item.$1),
+                              icon: Icon(item.$1),
                               label: item.$2,
                             ),
                         ],
@@ -1130,25 +1097,13 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
                                       ),
                                       child: Row(
                                         children: [
-                                          if (i == chatsPageIndex)
-                                            ChatBadge(
-                                              app,
-                                              Icon(
-                                                nav[i].$1,
-                                                color: i == page
-                                                    ? c.accent
-                                                    : c.muted,
-                                                size: 20,
-                                              ),
-                                            )
-                                          else
-                                            Icon(
-                                              nav[i].$1,
-                                              color: i == page
-                                                  ? c.accent
-                                                  : c.muted,
-                                              size: 20,
-                                            ),
+                                          Icon(
+                                            nav[i].$1,
+                                            color: i == page
+                                                ? c.accent
+                                                : c.muted,
+                                            size: 20,
+                                          ),
                                           const SizedBox(width: 11),
                                           Expanded(
                                             child: Text(
@@ -1789,19 +1744,6 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
               children: [
                 if (selected)
                   Icon(Icons.check_circle_rounded, size: 19, color: c.accent),
-                if (saved)
-                  ChatBadge(
-                    app,
-                    IconButton(
-                      tooltip: 'Chat with ${peer.name}',
-                      icon: const Icon(
-                        Icons.chat_bubble_outline_rounded,
-                        size: 20,
-                      ),
-                      onPressed: () => _openChat(peer),
-                    ),
-                    pin: peer.pin,
-                  ),
                 if (saved)
                   IconButton(
                     tooltip: 'Open ${peer.name} details',

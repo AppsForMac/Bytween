@@ -288,7 +288,6 @@ void main() {
         expect(state.autoAccepts(trusted.pin), isTrue);
         expect(state.autoAccepts(manual.pin), isFalse);
         expect(state.autoAccepts(unknown.pin), isFalse);
-        expect(state.chat.allowed(trusted.pin), isFalse);
       }
 
       final upgraded = await load();

@@ -18,7 +18,7 @@ sequenceDiagram
 
 ## Displaying a verification code
 
-When a person selects an unverified device, the sender may request a comparison over direct, pinned TLS. A GET to `/v1/verify-device` issues a one-use challenge tied to the source address for 20 seconds. The POST carries the signed offer envelope with kind `verify-device-v1`, the sender pin and the challenge, bound to the receiver pin. Chat challenges are separate. The receiver requires Receive to be on and displays its own public code with the observed address for up to 45 seconds. There is one card at a time and a 30-second cooldown. Discovery probes stay silent. A card grants no trust or transfer permission. If unsupported or dismissed, compare with My QR.
+When a person selects an unverified device, the sender may request a comparison over direct, pinned TLS. A GET to `/v1/verify-device` issues a one-use challenge tied to the source address for 20 seconds. The POST carries the signed offer envelope with kind `verify-device-v1`, the sender pin and the challenge, bound to the receiver pin. The receiver requires Receive to be on and displays its own public code with the observed address for up to 45 seconds. There is one card at a time and a 30-second cooldown. Discovery probes stay silent. A card grants no trust or transfer permission. If unsupported or dismissed, compare with My QR.
 
 ## Discovery and trust
 
@@ -27,14 +27,6 @@ The app uses local IPv4 addresses, DNS service discovery (`_bytween._tcp`) and l
 Each installation has its own certificate and private key. Compare the displayed verification code directly on both devices or use a fresh QR from the intended device. The app pins the peer certificate, meaning future connections can check its fingerprint. Do not share QR screenshots. An unexpected change in identity needs a new check.
 
 A phone can also scan a computer's temporary receive code. In that path the computer connects back and the sender proves possession of the invitation. A new QR can resume an existing job. See [pickup](../lib/core/pickup.dart) and [QR encoding](../lib/core/compact_qr.dart).
-
-## Direct chat
-
-Both devices must have each other saved and verified, with Receive on. The sender checks the receiver certificate on a direct encrypted connection. A GET to `/v1/chat` returns a single-use challenge tied to the source address for up to 20 seconds. A POST carries a signed `chat-v1` message for the receiving identity with that challenge, the sender fingerprint, background state and optional text. A status probe omits text. The receiver checks the saved identity and signature before delivering text or returning presence. Discovery alone never establishes presence.
-
-An unreachable device appears offline, including when its operating system suspends it. Text has no offline queue or automatic retry. The sender can lose a reply after the other device received a message. Check before resending. Each device retains up to 200 texts per conversation in memory until exit or removal of the saved peer.
-
-Files use the signed `chat-files-v1` offer kind and normal encrypted transfer and recovery records. Approval takes place in the conversation unless the user previously enabled auto-accept for that peer. Resumption must preserve the job kind. Older peers reject this kind. Sending a regular file to an older peer requires a separate action.
 
 ## Transfer and recovery
 

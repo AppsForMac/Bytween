@@ -1,6 +1,6 @@
 # Build and release Bytween
 
-The downloadable source archive includes the app, tests, licenses and platform build scripts. The measurement tools, raw trial data and comparison workflows are available in a full Git checkout. They are unnecessary for building the app.
+The downloadable source archive includes the app, tests, licenses and platform build scripts. The [README replay](measurements/README.md) and its trial logs are included. The complete lab and comparison workflows require a full Git checkout. Neither is required to build the app.
 
 Use Flutter 3.50.1 with its bundled Dart SDK. The [native workflow](../.github/workflows/native.yml) records the CI hosts, tool versions and package commands. Follow the [Flutter setup guide](https://docs.flutter.dev/get-started/install) for your host and target.
 
@@ -62,6 +62,10 @@ flutter build apk --release
 apksigner verify --print-certs build/app/outputs/flutter-apk/app-release.apk
 ```
 
+### F-Droid Android build
+
+Follow the [F-Droid build and review guide](FDROID.md) for prerequisites, metadata and verification. From a clean source copy with the pinned tools installed, use `python3 -B tool/build_fdroid.py --verify`. This makes two unsigned Android packages, compares their bytes and writes one to `build/fdroid/Bytween-unsigned.apk`. It leaves your regular QR plugin, lockfile and signed packages alone.
+
 ## iOS
 
 Use macOS with Xcode, its simulator runtime and CocoaPods. Run `flutter build ios --simulator --debug` to build `build/ios/iphonesimulator/Runner.app`. Keep local signing enabled for Keychain access.
@@ -105,7 +109,7 @@ Find the archive and package in `build/packages/`. For runtime prerequisites see
 
 1. Update the version in `pubspec.yaml`, native workflow output names, changelog and installation examples. Review licenses and repository contents. Keep credentials and local data out of the source tree.
 2. Build from a clean commit. Require the analyzer, test suite and platform jobs to pass. Record skipped checks. Install the signed Android package separately from the CI debug artifact.
-3. Check a previous installation for preserved identity, saved peers, auto-accept choices and paused transfers. Check chat in both directions, away and offline status, unread badges, inline acceptance and decline, and the desktop notch setting after a restart. Check file and folder transfer, decline, pause, resume, cancellation, duplicate names and a TV export. Verify contents, platform identifiers, OS requirements and signing. Disclose missing physical tests.
+3. Check a previous installation for preserved identity, saved peers, auto-accept choices and paused transfers. Check the connection request, pasted text preview and desktop notch setting after a restart. Check file and folder transfer, decline, pause, resume, cancellation, duplicate names and a TV export. Verify contents, platform identifiers, OS requirements and signing. Disclose missing physical tests.
 4. Stage release assets in an empty directory. Generate `shasum -a 256 Bytween-* > SHA256SUMS.txt` before upload. Tag the reviewed revision, publish the release and compare each uploaded digest with the manifest. Label the simulator separately from physical device builds.
 
 ## Release packages

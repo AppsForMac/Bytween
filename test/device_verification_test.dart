@@ -1,13 +1,10 @@
-import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
 import 'package:bytween/app_state.dart';
-import 'package:bytween/core/chat.dart';
 import 'package:bytween/core/identity.dart';
 import 'package:bytween/core/journal.dart';
 import 'package:bytween/core/models.dart';
-import 'package:bytween/core/receiver.dart';
 import 'package:bytween/core/verification.dart';
 import 'package:bytween/ui/incoming_requests.dart';
 import 'package:bytween/ui/theme.dart';
@@ -44,7 +41,7 @@ void main() {
   }
 
   setUp(() async {
-    root = await Directory.systemTemp.createTemp('bytween-chat-');
+    root = await Directory.systemTemp.createTemp('bytween-verify-');
     a = await start(left, 'Alice');
     b = await start(right, 'Bob');
     alice = Peer(a.name, host, a.receiver.port!, left.pin);
@@ -80,14 +77,26 @@ void main() {
       expect(b.verified, isEmpty);
       expect(b.savedDevices, isEmpty);
       expect(b.pendingOffers, isEmpty);
-      expect(b.chat.unreadCount, 0);
       await b.receiver.stop();
       expect(b.receiver.verificationHost, isNull);
     },
   );
 
+  test('removed messaging endpoint cannot accept requests', () async {
+    final client = HttpClient(context: SecurityContext(withTrustedRoots: false))
+      ..badCertificateCallback = (cert, _, _) => digest(cert.der) == bob.pin;
+    addTearDown(() => client.close(force: true));
+    final request = await client.postUrl(
+      Uri(scheme: 'https', host: host, port: bob.port, path: '/v1/chat'),
+    );
+    final response = await request.close();
+    await response.drain<void>();
+    expect(response.statusCode, HttpStatus.notFound);
+    expect(b.pendingOffers, isEmpty);
+  });
+
   test(
-    'verification rejects chat challenges, invalid signatures and replay',
+    'verification rejects unknown challenges, invalid signatures and replay',
     () async {
       final client = HttpClient(
         context: SecurityContext(withTrustedRoots: false),
@@ -118,7 +127,7 @@ void main() {
         return result.statusCode;
       }
 
-      expect(await post(b.receiver.chat!.challenge(host), bob.pin), 403);
+      expect(await post(secret(), bob.pin), 403);
       expect(await post(nonce, alice.pin), 403);
       expect(await post(nonce, bob.pin), 403);
       expect(b.receiver.verificationHost, isNull);
@@ -162,158 +171,6 @@ void main() {
         isFalse,
       );
       await tester.pumpWidget(const SizedBox());
-    },
-  );
-
-  test('direct TLS messages, unread state, lifecycle and disconnect', () async {
-    await a.chat.refresh(bob);
-    expect(a.chat.presence(bob.pin), Presence.online);
-    expect(b.chat.unreadCount, 0);
-    b.chat.foreground(false);
-    await a.chat.send(bob, 'Hi! 🙂\nHow are you?');
-    expect(a.chat.presence(bob.pin), Presence.away);
-    expect(b.chat.thread(alice.pin).single.text, 'Hi! 🙂\nHow are you?');
-    expect(b.chat.thread(alice.pin).single.incoming, isTrue);
-    expect(b.chat.unreadCount, 1);
-    expect(b.pendingOffers, isEmpty);
-    expect(b.transferRecords, isEmpty);
-    b.chat.view(alice.pin);
-    b.chat.foreground(true);
-    expect(b.chat.unreadCount, 0);
-    await b.chat.send(alice, 'Good!');
-    expect(a.chat.thread(bob.pin).first.text, 'Good!');
-    expect(a.chat.presence(bob.pin), Presence.online);
-    await b.receiver.stop();
-    await a.chat.refresh(bob);
-    expect(a.chat.presence(bob.pin), Presence.offline);
-    await expectLater(a.chat.send(bob, 'unsent'), throwsException);
-    expect(a.chat.thread(bob.pin), hasLength(2));
-  });
-
-  test(
-    'only a saved, verified pair with Receive on can exchange messages',
-    () async {
-      await b.removeSavedDevice(alice.pin);
-      await expectLater(
-        a.chat.send(bob, 'No'),
-        throwsA(isA<TransferException>()),
-      );
-      expect(b.chat.unreadCount, 0);
-      await b.saveVerifiedDevice(alice);
-      b.receiver.acceptTransfers = false;
-      await expectLater(a.chat.send(bob, 'No'), throwsException);
-      b.receiver.acceptTransfers = true;
-      final wrong = Peer('Wrong', host, bob.port, Identity.generate().pin);
-      await a.saveVerifiedDevice(wrong);
-      await expectLater(a.chat.send(wrong, 'wrong pin'), throwsException);
-      expect(b.chat.thread(alice.pin), isEmpty);
-      await a.chat.send(bob, 'hello');
-      await b.forgetDevices();
-      await b.saveVerifiedDevice(alice);
-      expect(b.chat.thread(alice.pin), isEmpty);
-      expect(b.chat.unreadCount, 0);
-    },
-  );
-
-  test(
-    'single-use signed challenge rejects replay, edits and wrong target',
-    () {
-      final inbox = b.receiver.chat!;
-      Map<String, dynamic> envelope({String? target, String text = 'hello'}) =>
-          readChatEnvelope(
-            left.encodeSignedOffer(target ?? bob.pin, {
-              'kind': chatKind,
-              'pin': alice.pin,
-              'text': text,
-              'away': false,
-              'challenge': inbox.challenge(host),
-            }),
-          );
-      final valid = envelope();
-      expect(inbox.receive(host, valid), Presence.online);
-      expect(inbox.receive(host, valid), isNull);
-      final tampered = envelope();
-      tampered['offer']['text'] = 'changed';
-      expect(inbox.receive(host, tampered), isNull);
-      expect(inbox.receive(host, envelope(target: alice.pin)), isNull);
-      expect(
-        inbox.receive(host, envelope(text: 'a' * (chatLimit + 1))),
-        isNull,
-      );
-      expect(inbox.receive(host, envelope(text: '   ')), isNull);
-      expect(inbox.receive('127.0.0.2', envelope()), isNull);
-      final stale = envelope();
-      inbox.reset();
-      expect(inbox.receive(host, stale), isNull);
-      expect(b.chat.unreadCount, 1);
-    },
-  );
-
-  Future<File> content() =>
-      File(p.join(root.path, 'brief.txt')).writeAsString('Chat file ✓');
-  for (final action in ['accept', 'decline', 'auto', 'forget']) {
-    test(
-      'file $action stays inline and preserves encrypted transfer policy',
-      () async {
-        final file = await content();
-        if (action == 'auto') await b.setAutoAccept(alice.pin, true);
-        final visible = Completer<ReceiveOffer>();
-        b.chat.addListener(() {
-          final job = b.chat.thread(alice.pin).firstOrNull?.job;
-          if (job == null || visible.isCompleted) return;
-          final offer = b.chat.request(job);
-          if (offer != null) visible.complete(offer);
-        });
-        final transfer = a.chat.sendFiles(bob, [file.path]);
-        transfer.ignore();
-        final offer = await visible.future.timeout(const Duration(seconds: 8));
-        expect(b.pendingOffers, isEmpty);
-        expect(b.offer, isNull);
-        expect(offer.job.encrypted, isTrue);
-        expect(offer.job.chat, isTrue);
-        expect(offer.decided, action == 'auto');
-        if (action == 'forget') {
-          await b.removeSavedDevice(alice.pin);
-        } else if (action != 'auto') {
-          expect(b.receiver.jobs, isEmpty);
-          offer.decide(action == 'accept');
-        }
-        await transfer;
-        final incoming = b.receiver.jobs.values.single;
-        final outgoing = a.jobs.single;
-        expect(b.dockJobs, isEmpty);
-        expect(b.chat.request(incoming), isNull);
-        expect(Job.fromJson(incoming.toJson()).chat, isTrue);
-        expect(outgoing.chat, isTrue);
-        if (action == 'decline' || action == 'forget') {
-          expect(incoming.state, JobState.declined);
-          expect(outgoing.state, JobState.declined);
-        } else {
-          expect(incoming.state, JobState.complete, reason: outgoing.error);
-          expect(outgoing.state, JobState.complete);
-          final copy = File(
-            p.join(b.journal.destination(incoming).path, 'brief.txt'),
-          );
-          expect(await copy.readAsBytes(), await file.readAsBytes());
-        }
-      },
-    );
-  }
-
-  test(
-    'chat files cannot use plaintext or fall back to regular offers',
-    () async {
-      final file = await content();
-      await expectLater(
-        a.createJob(bob, [file.path], false, chat: true),
-        throwsException,
-      );
-      await b.removeSavedDevice(alice.pin);
-      await a.chat.sendFiles(bob, [file.path]);
-      expect(a.jobs.single.state, JobState.interrupted);
-      expect(b.pendingOffers, isEmpty);
-      expect(b.receiver.jobs, isEmpty);
-      expect(b.chat.unreadCount, 0);
     },
   );
 

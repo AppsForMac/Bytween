@@ -1,0 +1,7 @@
+Move photos, videos, documents and folders between your devices without an account or cloud storage. Both devices need Bytween and a local network that lets them reach each other.
+
+Find nearby devices, scan a QR code or enter an address. Compare the device codes before sharing. Transfers are encrypted by default. Review incoming files before accepting them, or enable automatic acceptance for a verified device.
+
+Pause a transfer and resume it after a connection drops. Review pasted text before sending it as a text file. On Android, keep received files in the inbox or save a copy to a folder you choose.
+
+Camera access is optional and used for QR pairing. The same app supports Android phones, tablets and compatible TVs.

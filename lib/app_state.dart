@@ -12,7 +12,6 @@ import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:wakelock_plus/wakelock_plus.dart'; // v3 speed
 
-import 'core/chat.dart';
 import 'core/identity.dart';
 import 'portable.dart';
 import 'core/file_staging.dart';
@@ -28,8 +27,6 @@ import 'core/peer_diagnostics.dart';
 import 'core/pickup.dart';
 import 'core/receiver.dart';
 import 'core/sender.dart';
-
-part 'chat_session.dart';
 
 const platformFiles = MethodChannel('io.github.appsformac.bytween/files');
 const _reconnectDelays = [5, 10, 20, 40, 80];
@@ -61,7 +58,6 @@ class AppState extends ChangeNotifier {
       openSource: _openSource,
       onProgress: _reportProgress,
     );
-    receiver.chat = ChatInbox(identity, chat.allowed, chat.incoming);
     receiver.onInvitePaired = (peer) {
       if (isDeviceSaved(peer.pin)) return;
       unawaited(saveVerifiedDevice(peer).catchError((Object _) {}));
@@ -73,7 +69,6 @@ class AppState extends ChangeNotifier {
   final List<Job> jobs;
   late final Receiver receiver;
   late final Sender sender;
-  late final chat = ChatSession(this);
 
   // Byte counts do not change the peer list, offer queue or job ordering.
   // Keep them off the general notification path, including the OS wake lock.
@@ -318,7 +313,7 @@ class AppState extends ChangeNotifier {
   // Progress and navigation refresh repeatedly. Only sort the jobs the dock
   // displays. A paused/interrupted job must still be reachable from the dock.
   List<Job> get dockJobs =>
-      _transfers.where((job) => !job.chat && !job.state.terminal).toList()
+      _transfers.where((job) => !job.state.terminal).toList()
         ..sort(_newestFirst);
 
   // A broken preferences file must not block access to the inbox. Keep the
@@ -577,7 +572,6 @@ class AppState extends ChangeNotifier {
   Future<void> removeSavedDevice(String pin) async {
     _automatic.remove(pin);
     _savedDevices.remove(pin);
-    chat.forget(pin);
     await _saveSettings();
     notifyListeners();
   }
@@ -585,9 +579,6 @@ class AppState extends ChangeNotifier {
   Future<void> forgetDevices() async {
     _automatic.clear();
     verified.clear();
-    for (final pin in _savedDevices.keys) {
-      chat.forget(pin);
-    }
     _savedDevices.clear();
     await _saveSettings();
     notifyListeners();
@@ -1001,7 +992,6 @@ class AppState extends ChangeNotifier {
     bool encrypted, {
     bool receiverConnects = false,
     bool queued = false,
-    bool chat = false,
   }) async {
     if (queued && (receiverConnects || !_savedDevices.containsKey(peer.pin))) {
       throw const TransferException(
@@ -1017,13 +1007,9 @@ class AppState extends ChangeNotifier {
       selection,
       statSource: Platform.isAndroid ? _statSource : null,
     );
-    if (chat && (queued || !this.chat.allowed(peer.pin))) {
-      throw const TransferException('Chat unavailable.');
-    }
     final job = await sender.create(
       peer,
       entries,
-      chat: chat,
       encrypted: encrypted,
       receiverConnects: receiverConnects,
       queued: queued,
@@ -1171,13 +1157,6 @@ class AppState extends ChangeNotifier {
     String? connectedInvite,
     bool reconnect = false,
   }) async {
-    if (job.chat &&
-        (!chat.allowed(job.peer.pin) ||
-            (endpoint != null && endpoint.pin != job.peer.pin))) {
-      throw const TransferException(
-        'Save this device and turn on Receive to use chat.',
-      );
-    }
     if (!job.encrypted) {
       throw const TransferException(
         'Start a new encrypted transfer to send these files.',
@@ -1319,10 +1298,6 @@ class AppState extends ChangeNotifier {
 
   void _shellOffer(ReceiveOffer? value) {
     if (value != null && _offerOnCooldown(value)) return;
-    if (value != null && value.job.chat) {
-      chat.offer(value);
-      return;
-    }
     // Receiver has already checked the signature, peer fingerprint and manifest.
     if (value != null &&
         listening &&
@@ -1476,7 +1451,6 @@ class AppState extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
-    chat.dispose();
     transferProgress.dispose();
     _receiveWatch?.cancel();
     _syncTransferWakelock(); // v3 speed

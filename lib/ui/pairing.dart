@@ -4,13 +4,13 @@ import 'package:file_selector/file_selector.dart';
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:image/image.dart' as img;
-import 'package:mobile_scanner/mobile_scanner.dart';
 import 'package:zxing2/qrcode.dart' hide BarcodeFormat;
 
 import '../core/models.dart';
 import '../core/pickup.dart';
 import '../core/receiver.dart';
 import '../core/sender.dart';
+import 'qr_camera.dart';
 
 Future<Peer?> manualPeer(BuildContext context) async {
   final parts = await showDialog<(String, int)>(
@@ -180,15 +180,8 @@ class _CameraScanner extends StatefulWidget {
 }
 
 class _CameraScannerState extends State<_CameraScanner> {
-  final controller = MobileScannerController(formats: [BarcodeFormat.qrCode]);
   bool done = false;
   String? message;
-
-  @override
-  void dispose() {
-    controller.dispose();
-    super.dispose();
-  }
 
   @override
   Widget build(BuildContext context) => Scaffold(
@@ -201,7 +194,7 @@ class _CameraScannerState extends State<_CameraScanner> {
           onPressed: () async {
             try {
               final value = await _selectQrImage();
-              if (value != null && context.mounted) {
+              if (value != null && !done && context.mounted) {
                 widget.validate(value);
                 done = true;
                 Navigator.pop(context, value);
@@ -216,29 +209,17 @@ class _CameraScannerState extends State<_CameraScanner> {
     body: Stack(
       fit: StackFit.expand,
       children: [
-        MobileScanner(
-          controller: controller,
-          errorBuilder: (_, _) => const Center(
-            child: Padding(
-              padding: EdgeInsets.all(24),
-              child: Text(
-                'Camera unavailable. Choose a QR image or enter the device address.',
-              ),
-            ),
-          ),
-          onDetect: (capture) {
-            if (done) return;
-            for (final barcode in capture.barcodes) {
-              final value = barcode.rawValue;
-              if (value == null) continue;
-              try {
-                widget.validate(value);
-                done = true;
-                Navigator.pop(context, value);
-                return;
-              } catch (e) {
-                setState(() => message = userError(e));
-              }
+        QrCamera(
+          onRead: (value) {
+            if (!mounted || done || ModalRoute.of(context)?.isCurrent != true) {
+              return;
+            }
+            try {
+              widget.validate(value);
+              done = true;
+              Navigator.pop(context, value);
+            } catch (e) {
+              setState(() => message = userError(e));
             }
           },
         ),

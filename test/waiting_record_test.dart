@@ -27,6 +27,15 @@ void main() {
     record = File('${root.path}/transfers/out-${job.id}.json');
   });
   tearDown(() => root.delete(recursive: true));
+  test('preview records keep progress without automatic resending', () {
+    job.autoResume = true;
+    job.offsets[0] = 80;
+    expect(Job.fromJson(job.toJson()).autoResume, isTrue);
+    final restored = Job.fromJson({...job.toJson(), 'chat': true});
+    expect(restored.autoResume, isFalse);
+    expect(restored.offsets, [80]);
+    expect(restored.toJson().containsKey('chat'), isFalse);
+  });
   Future<Directory> denyReplacement() =>
       Directory('${record.path}.tmp').create();
   test(

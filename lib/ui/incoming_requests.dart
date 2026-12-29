@@ -67,9 +67,9 @@ class _IncomingRequestsHostState extends State<IncomingRequestsHost>
   // second progress listener to power a single completion.
   Iterable<Job> _jobs(AppState app) sync* {
     for (final job in app.jobs) {
-      if (!job.incoming && !job.chat) yield job;
+      if (!job.incoming) yield job;
     }
-    yield* app.receiver.jobs.values.where((job) => !job.chat);
+    yield* app.receiver.jobs.values;
   }
 
   final _answering = <ReceiveOffer>{};
