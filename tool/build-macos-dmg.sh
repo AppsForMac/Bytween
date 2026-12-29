@@ -18,10 +18,30 @@ ditto "$app" "$stage/Bytween.app"
 # Flutter may replace App.framework after the initial ad-hoc signature.
 # Refresh only local builds. Never replace a distribution identity.
 if codesign -dv "$stage/Bytween.app" 2>&1 | grep -Fx 'Signature=adhoc' >/dev/null; then
+  # Embed before the final local signature, for every slice of the runner.
+  read -r -a cpus <<< "$(lipo -archs "$stage/Bytween.app/Contents/MacOS/Bytween")"
+  bash tool/mac-lanes.sh "$stage/Bytween.app/Contents/Frameworks" "${cpus[@]}"
   codesign --force --sign - --entitlements macos/Runner/Release.entitlements "$stage/Bytween.app"
 fi
 codesign --verify --deep --strict "$stage/Bytween.app"
+# Verify permissions on the final signed app before packaging it.
+codesign -d --entitlements - --xml "$stage/Bytween.app" > "$stage/signed.plist"
+for permission in app-sandbox files.downloads.read-write; do
+  /usr/libexec/PlistBuddy -c "Print :com.apple.security.$permission" "$stage/signed.plist" | grep -Fx true
+done
+unlink "$stage/signed.plist"
+echo "Verified signed sandbox and Downloads access"
 ln -s /Applications "$stage/Applications"
 mkdir -p "$(dirname "$output")"
-hdiutil create -ov -format UDZO -volname Bytween -srcfolder "$stage" "$output"
+# A hosted runner can briefly report a busy disk image service. Retry
+# only that error, without rebuilding or changing the signed contents.
+for attempt in 1 2 3; do
+  if result=$(hdiutil create -ov -format UDZO -volname Bytween -srcfolder "$stage" "$output" 2>&1); then
+    printf '%s\n' "$result"
+    break
+  fi
+  printf '%s\n' "$result" >&2
+  if [[ "$result" != *"Resource busy"* || "$attempt" == 3 ]]; then exit 1; fi
+  sleep "$((attempt * 3))"
+done
 hdiutil verify "$output"

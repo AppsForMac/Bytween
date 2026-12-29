@@ -95,7 +95,7 @@ class AppState extends ChangeNotifier {
     notifyListeners();
   }
 
-  bool desktopDockEnabled = true;
+  bool desktopDockEnabled = false;
   ReceiveOffer? offer;
   String? discoveryNotice;
   nsd.Discovery? _discovery;
@@ -162,7 +162,7 @@ class AppState extends ChangeNotifier {
       selected = Directory(await Directory(path).resolveSymbolicLinks());
       final probe = await selected.createTemp('.bytween-check-');
       await probe.delete();
-      if (p.equals(selected.path, journal.received.path)) selected = null;
+      if (p.equals(selected.path, journal.defaultFolder.path)) selected = null;
     }
     journal.selectedFolder = selected;
     try {
@@ -239,7 +239,7 @@ class AppState extends ChangeNotifier {
     required bool useDiscoveredAddresses,
   }) async {
     if (!useDiscoveredAddresses) {
-      return noteVerified(await probePeer(peer.host, peer.port, pin: peer.pin));
+      return noteVerified(await recheckPeer(peer));
     }
     return noteVerified(
       await probeNearbyPeer(peer, [
@@ -336,16 +336,17 @@ class AppState extends ChangeNotifier {
   }
 
   static Future<AppState> load({Identity? portableIdentity}) async {
-    if (portable && portableIdentity == null) {
+    final isPortable = portable;
+    if (isPortable && portableIdentity == null) {
       throw StateError("Unlock portable identity first");
     }
-    final support = portable
+    final support = isPortable
         ? portableRoot
         : Platform.isWindows
         ? await getApplicationCacheDirectory()
         : await getApplicationSupportDirectory();
     // Keep the established storage directory when upgrading installed copies.
-    final root = portable
+    final root = isPortable
         ? support
         : Directory(p.join(support.path, 'Bytween'));
     final documents = Platform.isIOS
@@ -353,7 +354,22 @@ class AppState extends ChangeNotifier {
         : root;
     final received = Directory(p.join(documents.path, 'Received'));
     final journal = Journal(root, received);
-    await journal.initialize();
+    const storage = FlutterSecureStorage(
+      mOptions: MacOsOptions(usesDataProtectionKeychain: false),
+    );
+    const identityKey = 'bytween-identity-v1';
+    // Preserve portable unlock and mobile backup ordering.
+    final parallelRead =
+        portableIdentity == null &&
+        (Platform.isWindows || Platform.isMacOS || Platform.isLinux);
+    String? existing;
+    if (parallelRead) {
+      existing = await journal.initializeWith<String?>(
+        () => storage.read(key: identityKey),
+      );
+    } else {
+      await journal.initialize();
+    }
     if (Platform.isIOS) {
       await platformFiles.invokeMethod<void>('excludeFromBackup', [
         root.path,
@@ -364,11 +380,9 @@ class AppState extends ChangeNotifier {
     if (portableIdentity != null) {
       identity = portableIdentity;
     } else {
-      const storage = FlutterSecureStorage(
-        mOptions: MacOsOptions(usesDataProtectionKeychain: false),
-      );
-      const identityKey = 'bytween-identity-v1';
-      final saved = await storage.read(key: identityKey);
+      final saved = parallelRead
+          ? existing
+          : await storage.read(key: identityKey);
       if (saved == null) {
         identity = await compute((_) => Identity.generate(), 0);
         await storage.write(
@@ -386,12 +400,13 @@ class AppState extends ChangeNotifier {
     final prefs = File(p.join(root.path, 'settings.json'));
     final config = await _readPreferences(prefs);
     final name = config['name'];
-    final host = Platform.localHostname.split('.').first.trim();
+    late final host = Platform.localHostname.split('.').first.trim();
     final state = AppState(
       journal,
       identity,
       await journal.read(
-        cleanDrafts: Platform.isMacOS || Platform.isIOS || Platform.isAndroid,
+        // All platforms now stage clipboard drafts in the imports directory.
+        cleanDrafts: true,
         cleanDocuments: !Platform.isAndroid
             ? null
             : (retained) async {
@@ -414,7 +429,8 @@ class AppState extends ChangeNotifier {
     if (verified is List) {
       state.verified.addAll(verified.whereType<String>().where(isPin));
     }
-    state.desktopDockEnabled = config['desktopDockEnabled'] != false;
+    // Previous releases wrote true even when the user never chose the dock.
+    state.desktopDockEnabled = config['experimentalDockEnabled'] == true;
     if (config['appearance'] case 'light' || 'dark') {
       state.appearance.value = config['appearance'] as String;
     }
@@ -452,9 +468,21 @@ class AppState extends ChangeNotifier {
         state._androidTarget = target;
         state._androidLabel = label;
       }
-    } else if (Platform.isWindows || Platform.isLinux) {
+    } else if (Platform.isWindows || Platform.isLinux || Platform.isMacOS) {
+      if (!isPortable) {
+        try {
+          await journal.configureDownloads(await getDownloadsDirectory());
+        } on UnsupportedError {
+          // Some platform providers explicitly lack a Downloads lookup.
+          // Keep the private inbox and still restore any custom folder.
+        } on Exception {
+          // Some desktops have no registered Downloads directory.
+        }
+      }
       final folder = config['saveFolder'];
-      if (folder is String && p.isAbsolute(folder)) {
+      // Only Windows and Linux persist custom paths. A Mac sandbox
+      // cannot restore arbitrary folder access from a path alone.
+      if (!Platform.isMacOS && folder is String && p.isAbsolute(folder)) {
         journal.selectedFolder = Directory(folder);
       }
     }
@@ -488,7 +516,7 @@ class AppState extends ChangeNotifier {
     final data = {
       'name': name,
       'allowPlain': allowPlain,
-      'desktopDockEnabled': desktopDockEnabled,
+      'experimentalDockEnabled': desktopDockEnabled,
       'appearance': appearance.value,
       'collection': collection.value.name,
       ..._shellSettings(),
@@ -840,7 +868,9 @@ class AppState extends ChangeNotifier {
     }
   }
 
-  Future<List<String>?> takeSharedItems() async {
+  Future<List<String>?> takeSharedItems({
+    Future<void> Function(String)? onText,
+  }) async {
     final id = secret();
     final target = p.join(journal.imports.path, id);
     final documents = p.join(journal.documents.path, id);
@@ -850,6 +880,10 @@ class AppState extends ChangeNotifier {
         {'target': target, 'documents': documents},
       );
       if (value == null) return null;
+      if (value['text'] case final String text) {
+        await onText?.call(text);
+        return null;
+      }
       return List<String>.from(value['paths'] as List? ?? []);
     } on PlatformException catch (error) {
       for (final path in [target, documents]) {
@@ -981,7 +1015,7 @@ class AppState extends ChangeNotifier {
       queued: queued,
     );
     jobs.add(job);
-    notifyListeners();
+    if (!_disposed) notifyListeners();
     return job;
   }
 

@@ -7,13 +7,63 @@ import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart' as crypto;
 
+import 'bundle_writes.dart';
 import 'identity.dart';
 import 'tls_transport.dart';
 import 'writeback.dart';
 import 'range_worker.dart';
 import 'journal.dart';
 import 'models.dart';
+import 'verification.dart';
 import 'peer_diagnostics.dart';
+
+/// Optional local durations only. Report after the decision so observing
+/// the request never delays the prompt or counts time waiting for a person.
+void Function(int readUs, int verifyUs, int prepareUs)? onOfferTiming;
+
+/// Optional local observer for native bundle checkpoint latency. Durations
+/// include queueing, and may overlap other bundles or unfinished writes.
+void Function(
+  int files,
+  int batches,
+  int journalUs,
+  int tailUs,
+  int snapshots,
+  int refreshed,
+)?
+onBundleCheckpoint;
+
+// Optional HTTPS diagnostics. Count files that became durable while their
+// prefix was waiting for a journal write, without exposing any file names.
+void Function(int files, int batches, int added, int journalUs, int tailUs)?
+onHttpsBundleCheckpoint;
+
+/// Local diagnostic only. No device paths or identities.
+void Function(int bytes, int mode, int elapsedUs)? onRangePreparation;
+
+// Desktop diagnostics use the native monotonic clock to compare the
+// actual flush call with writes on other threads.
+int Function()? rangeClockMicros;
+
+/// Timings of one successful single-file range. Parallel ranges overlap.
+/// The worker interval includes negotiation, network I/O and native writes.
+void Function(
+  int parts,
+  int bytes,
+  int workerUs,
+  int flushUs,
+  int journalUs,
+  int initialBytes,
+  int startedUs,
+  int flushGroup,
+  int offset,
+  int syncStart,
+  int syncEnd,
+)?
+onRangeCheckpoint;
+
+// Monotonic origin shared by this isolate's overlapping range traces.
+final _rangeTimeline = Stopwatch()..start();
 
 const maxBundleFileBytes = 2 * 1024 * 1024;
 const maxBundleBytes = 16 * 1024 * 1024;
@@ -24,7 +74,11 @@ const maxBundleFiles = 32;
 const maxBundleFilesAdvertised = 256;
 
 /// Bundle file handles that may wait for their flush at the same time.
-const _bundleFlushWindow = 16;
+int get _bundleFlushWindow => Platform.isLinux
+    ? 32
+    : Platform.isIOS
+    ? 4
+    : 16;
 
 /// Requests in flight that read a body before the caller is authenticated
 /// (offers): at most this many per
@@ -115,6 +169,67 @@ class Receiver {
   final Future<void> Function()? Function(Job)? prepareCopy;
   bool acceptTransfers = true;
 
+  // A user-initiated comparison only displays our existing public code.
+  // It cannot mark a device as trusted or accept an offer.
+  final _comparisons = LocalChallenges();
+  Timer? _noticeTimer;
+  final _noticeClock = Stopwatch();
+  String? _noticeHost;
+  String? get verificationHost => _noticeHost;
+
+  void dismissVerification() {
+    _noticeTimer?.cancel();
+    if (_noticeHost == null) return;
+    _noticeHost = null;
+    onUpdate();
+  }
+
+  Future<Map<String, Object?>> _compareDevice(
+    HttpRequest request,
+    String host,
+  ) async {
+    // Global cooldown also covers a sender rotating identities.
+    if (_noticeHost != null ||
+        (_noticeClock.isRunning &&
+            _noticeClock.elapsed < const Duration(seconds: 30))) {
+      throw const TransferException('Comparison already requested.', 429);
+    }
+    if (request.method == 'GET') {
+      return {'challenge': _comparisons.challenge(host)};
+    }
+    if (request.method != 'POST') {
+      throw const TransferException('Unknown request', 404);
+    }
+    final envelope = jsonDecode(
+      utf8.decode(await readControlBody(request, 8192)),
+    ) as Map<String, dynamic>;
+    final body = envelope['offer'] as Map<String, dynamic>;
+    final pin = body['pin'] as String;
+    if (!acceptTransfers ||
+        _noticeHost != null ||
+        body['kind'] != verificationKind ||
+        !isPin(pin) ||
+        pin == identity.pin ||
+        !_comparisons.consume(host, body['challenge']) ||
+        !Identity.verify(
+          envelope['certificate'] as String,
+          envelope['signature'] as String,
+          identity.pin,
+          body,
+          from: host,
+        )) {
+      throw const TransferException('Comparison unavailable.', 403);
+    }
+    _comparisons.reset();
+    _noticeClock
+      ..reset()
+      ..start();
+    _noticeHost = host;
+    _noticeTimer = Timer(const Duration(seconds: 45), dismissVerification);
+    onUpdate();
+    return {'shown': true};
+  }
+
   /// Called when an accepted offer used this device's own QR invite, so the
   /// sender scanned our screen and can be saved on this side as well.
   void Function(Peer peer)? onInvitePaired;
@@ -122,6 +237,7 @@ class Receiver {
   final _permits = <String, _Permit>{};
   final _plainSessions = <String, ({String ticket, String key})>{};
   final _busy = <String>{};
+  final _rangeFlushes = RangeFlushes();
   final _uploads = <String, Map<(int, int?), _FileUpload>>{};
   final _deadlines = <String, Timer>{};
   final _connected = <HttpServer>{};
@@ -203,6 +319,8 @@ class Receiver {
   }
 
   Future<void> stop() async {
+    _comparisons.reset();
+    dismissVerification();
     for (final offer in _pending.values.toList()) {
       offer.expire();
     }
@@ -309,7 +427,8 @@ class Receiver {
         await _diagnostics.respond(request, address);
         return;
       }
-      if (request.uri.path == '/v1/worker') {
+      if (request.uri.path == '/v1/worker' ||
+          request.uri.path == '/v1/worker-bundle') {
         // A whitespace prefix sends the ticket headers before the data
         // connection opens. Only a completed journal write returns an offset.
         try {
@@ -327,7 +446,10 @@ class Receiver {
       }
       final result = await _route(request, address, plain, connected);
       response.headers.contentType = ContentType.json;
-      response.write(jsonEncode(result));
+      // A complete control reply needs no chunk framing or trailing write.
+      final payload = utf8.encode(jsonEncode(result));
+      response.contentLength = payload.length;
+      response.add(payload);
     } on TransferException catch (error) {
       response.statusCode = error.status;
       response.headers.contentType = ContentType.json;
@@ -363,7 +485,7 @@ class Receiver {
   static bool _isControl(HttpRequest request) {
     if (request.method != 'POST') return false;
     final path = request.uri.path;
-    return path == '/v1/offer';
+    return path == '/v1/offer' || path == verificationPath;
   }
 
   Future<Map<String, Object?>> _route(
@@ -373,6 +495,12 @@ class Receiver {
     _ConnectedSession? connected,
   ) async {
     final path = request.uri.path;
+    if (path == verificationPath) {
+      if (plain || connected != null || !acceptTransfers) {
+        throw const TransferException('Comparison unavailable.', 403);
+      }
+      return _compareDevice(request, host);
+    }
     if (path == '/v1/device' && request.method == 'GET' && !plain) {
       return {'name': deviceName(), 'pin': identity.pin};
     }
@@ -415,7 +543,9 @@ class Receiver {
       throw const TransferException('Wrong transport', 400);
     }
     if (path == '/v1/offer') {
-      return _offer(await _json(request), host, connected: connected);
+      final clock = onOfferTiming == null ? null : (Stopwatch()..start());
+      final envelope = await _json(request);
+      return _offer(envelope, host, connected: connected, clock: clock);
     }
     final id = request.headers.value('x-bytween-id');
     final token = request.headers.value('x-bytween-token');
@@ -456,8 +586,21 @@ class Receiver {
     if (path == '/v1/finish') return _exclusive(job, () => _finish(job));
     // Plaintext jobs may bundle small files too; the bundle travels over TLS,
     // which costs little for small files and saves a request per file.
+    if (path == '/v1/worker-bundle') {
+      if (!job.encrypted || connected != null || !hasBundleWorkers) {
+        throw const TransferException('Unsupported bundle transport', 400);
+      }
+      return _uploadBundle(request, job, workerHost: host);
+    }
     if (path == '/v1/bundle') {
-      return _uploadBundle(request, job);
+      final finish =
+          job.encrypted && request.headers.value('x-finish-bundle') == '1';
+      final result = await _uploadBundle(request, job);
+      if (!finish) return result;
+      // The upload lock has been released. Recheck completion, pause and
+      // cancellation under the same exclusive lock as a normal finish.
+      final status = await _exclusive(job, () => _finish(job));
+      return {...result, 'state': status['state']};
     }
     final index = int.tryParse(request.headers.value('x-index') ?? '') ?? -1;
     final offset = int.tryParse(request.headers.value('x-offset') ?? '') ?? -1;
@@ -570,7 +713,9 @@ class Receiver {
     Map<String, dynamic> envelope,
     String host, {
     _ConnectedSession? connected,
+    Stopwatch? clock,
   }) async {
+    final read = clock?.elapsedMicroseconds ?? 0;
     final body = envelope['offer'] as Map<String, dynamic>;
     final id = body['id'] as String;
     final token = body['token'] as String;
@@ -601,6 +746,7 @@ class Receiver {
         403,
       );
     }
+    final verified = clock?.elapsedMicroseconds ?? 0;
     if (connected != null &&
         (!encrypted || !pin.startsWith(connected.pinPrefix))) {
       throw const TransferException(
@@ -668,6 +814,7 @@ class Receiver {
     );
     final offer = ReceiveOffer(job);
     _pending[id] = offer;
+    clock?.stop();
     onOffer(offer);
     try {
       final accepted = await offer._decision.future.timeout(
@@ -677,6 +824,16 @@ class Receiver {
           return false;
         },
       );
+      final observe = onOfferTiming;
+      if (clock != null && observe != null) {
+        Zone.current.runGuarded(
+          () => observe(
+            read,
+            verified - read,
+            clock.elapsedMicroseconds - verified,
+          ),
+        );
+      }
       return await _recordOffer(
         job,
         accepted,
@@ -748,6 +905,23 @@ class Receiver {
           await Directory(path).create();
         } else if (entry.size == 0) {
           await File(path).create(exclusive: true);
+        } else if (hasRangeWorkers &&
+            job.encrypted &&
+            job.entries.length == 1) {
+          final bytes = newRangeBytes(entry.size);
+          if (bytes > 0) {
+            final observe = onRangePreparation;
+            final clock = observe == null ? null : (Stopwatch()..start());
+            final mode = await sizeNewRangeFile(
+              File(path).absolute.path,
+              bytes,
+            );
+            if (observe != null) {
+              Zone.current.runGuarded(
+                () => observe(bytes, mode, clock!.elapsedMicroseconds),
+              );
+            }
+          }
         }
       }
     } catch (_) {
@@ -755,6 +929,15 @@ class Receiver {
       rethrow;
     }
   }
+
+  int _uploadLimit(Job job) =>
+      Platform.isLinux &&
+          hasRangeWorkers &&
+          job.encrypted &&
+          job.entries.length == 1 &&
+          job.total >= parallelFileMinimum
+      ? wideParallelUploads
+      : maxParallelUploads;
 
   Map<String, Object?> _status(Job job) => {
     'state': _cancelling.contains(job.id) || job.state == JobState.cancelledKept
@@ -767,12 +950,20 @@ class Receiver {
     'parallelFiles': true,
     'streamUploads': true,
     'bundleUploads': true,
+    if (job.encrypted && hasBundleWorkers) 'bundleWorkerTls': 1,
+    if (job.encrypted) 'finishBundle': true,
     'bundleFiles': maxBundleFilesAdvertised,
     'plainBundles': true,
     'plainRanges': true,
-    'parallelUploads': maxParallelUploads,
+    'parallelUploads': _uploadLimit(job),
+    if (job.encrypted && hasRangeWorkers) 'splitWorkerTls': 1,
     'mediumParallelTls': true,
+    if (job.encrypted) 'dualRangeTls': true,
+    if (job.encrypted && hasRangeWorkers) 'smallWorkerTls': true,
+    if (job.encrypted && hasRangeWorkers && job.entries.length > 1)
+      'batchWorkerTls': batchWorkerMinimum,
     if (hasRangeWorkers && (job.encrypted || allowPlain())) 'rangeWorker': 1,
+    if (job.shortRanges) 'shortParallelTls': shortChunkSize,
     if (job.compactRanges) 'compactParallelTls': compactChunkSize,
     if (job.completedChunks.isNotEmpty)
       'chunks': {
@@ -815,7 +1006,7 @@ class Receiver {
     final current = _uploads[job.id];
     if (_busy.contains(job.id) ||
         (current != null &&
-            (current.length >= maxParallelUploads ||
+            (current.length >= _uploadLimit(job) ||
                 current.containsKey(key) ||
                 current.entries.any(
                   (active) =>
@@ -840,7 +1031,11 @@ class Receiver {
     }
   }
 
-  Future<Map<String, Object?>> _uploadBundle(HttpRequest request, Job job) {
+  Future<Map<String, Object?>> _uploadBundle(
+    HttpRequest request,
+    Job job, {
+    String? workerHost,
+  }) {
     final header = request.headers.value('x-file-indexes') ?? '';
     if (header.length > maxBundleFilesAdvertised * 5) {
       throw const TransferException('Invalid file bundle');
@@ -860,18 +1055,14 @@ class Receiver {
       length += size;
     }
     if (bundle.length < 2 ||
-        bundle.length > maxBundleFilesAdvertised ||
+        bundle.length >
+            (workerHost == null ? maxBundleFilesAdvertised : maxBundleFiles) ||
         length > maxBundleBytes ||
-        request.contentLength != length) {
+        request.contentLength != (workerHost == null ? length : 0)) {
       throw const TransferException('Invalid file bundle');
     }
     return _exclusiveFile(job, bundle.first, null, (upload) async {
       _beginUpload(job);
-      final body = upload.body = StreamIterator(
-        request.timeout(const Duration(seconds: 25)),
-      );
-      var block = Uint8List(0);
-      var blockOffset = 0;
       final folder = journal.partial(job).path;
       // Overlap file opens, writes and flushes with network reads. Files
       // are acknowledged in bundle order as their flushes complete; every
@@ -879,56 +1070,218 @@ class Receiver {
       // the files acknowledged so far, as before.
       final order = bundle.toList();
       final flushed = <int>{};
-      final saving = <Future<void>>[];
-      var waited = 0;
       var acked = 0;
       Future<void>? acking;
       Object? ackError;
       final written = <int, int>{};
 
-      void acknowledgeReady() {
+      final observe = workerHost == null ? null : onBundleCheckpoint;
+      final observeHttps = workerHost == null ? onHttpsBundleCheckpoint : null;
+      var added = 0;
+      var journalUs = 0;
+      var batches = 0;
+
+      void acknowledgeReady({bool sharing = false}) {
         if (acking != null || ackError != null || upload.interrupted) return;
-        final batch = <int>[];
-        while (acked + batch.length < order.length &&
-            batch.length < max(1, order.length ~/ 2) &&
-            flushed.contains(order[acked + batch.length])) {
-          batch.add(order[acked + batch.length]);
-        }
+        final batch = readyFiles(order, acked, flushed);
         if (batch.isEmpty) return;
-        acking =
-            Future.wait([
-                  for (final index in batch)
-                    journal.acknowledge(job, index, job.entries[index].size),
-                ])
-                .then<void>(
-                  (_) {
-                    acked += batch.length;
-                    for (final index in batch) {
-                      job.offsets[index] = job.entries[index].size;
-                      job.removeTransferBytes(
-                        index,
-                        written.remove(index) ?? 0,
-                      );
+        // Avoid opening and syncing the journal for each tiny file. Bound
+        // the checkpoint lag by both file count and bytes. Larger desktop
+        // groups can share a journal sync across a full MiB of file data.
+        final goal = min(Platform.isLinux ? 16 : 8, max(1, order.length ~/ 2));
+        if (!sharing &&
+            batch.length < goal &&
+            acked + batch.length < order.length &&
+            batch.fold<int>(0, (sum, i) => sum + job.entries[i].size) <
+                (Platform.isLinux ? 1024 : 512) * 1024) {
+          return;
+        }
+        final clock = observe == null && observeHttps == null
+            ? null
+            : (Stopwatch()..start());
+        // One submission per synced prefix for both transports. Only native
+        // Windows bundles coordinate with sibling uploads before sealing.
+        final coordinate = workerHost != null && Platform.isWindows;
+        acking = journal
+            .acknowledgeBundle(
+              job,
+              batch,
+              beforeSeal: coordinate && !sharing
+                  ? () {
+                      for (final sibling in _uploads[job.id]!.values) {
+                        sibling.sharePrefix?.call();
+                      }
                     }
-                    job.state = JobState.receiving;
-                    if (_active) _watch(job);
-                    if (onProgress == null) {
-                      onUpdate();
-                    } else {
-                      _progress();
-                    }
-                  },
-                  onError: (Object error) {
-                    ackError = error;
-                  },
-                )
-                .whenComplete(() {
-                  acking = null;
-                  acknowledgeReady();
-                });
+                  : null,
+              activeBundles: coordinate
+                  ? _uploads[job.id]!.values
+                        .where(
+                          (item) => item.bundle != null && !item.interrupted,
+                        )
+                        .length
+                  : 1,
+              // There is just one pending submission per bundle. While
+              // queued, only its contiguous synced prefix can grow.
+              additional: () => upload.interrupted
+                  ? const []
+                  : readyFiles(order, acked + batch.length, flushed),
+            )
+            .then<void>(
+              (saved) {
+                if (clock != null) {
+                  journalUs += clock.elapsedMicroseconds;
+                  added += saved.length - batch.length;
+                  batches++;
+                }
+                acked += saved.length;
+                for (final index in saved) {
+                  job.offsets[index] = job.entries[index].size;
+                  job.removeTransferBytes(index, written.remove(index) ?? 0);
+                }
+                job.state = JobState.receiving;
+                if (_active) _watch(job);
+                if (onProgress == null) {
+                  onUpdate();
+                } else {
+                  _progress();
+                }
+              },
+              onError: (Object error) {
+                ackError = error;
+              },
+            )
+            .whenComplete(() {
+              acking = null;
+              acknowledgeReady();
+            });
       }
 
-      Future<void> save(int index, Uint8List bytes) async {
+      if (workerHost != null) {
+        final ticket = secret();
+        final worker = RangeWorker.open(
+          files: [
+            for (final i in order)
+              {
+                'path': File(safePath(folder, job.entries[i].path))
+                    .absolute
+                    .path,
+                'size': job.entries[i].size,
+              },
+          ],
+          host: workerHost,
+          ticket: ticket,
+          offset: 0,
+          length: length,
+          encrypted: true,
+          receiver: identity,
+        );
+        if (worker == null) return {'unavailable': true};
+        var abort = false;
+        final prefix = SyncedBundlePrefix(
+          order,
+          (i) => job.entries[i].size,
+          flushed,
+        );
+        var snapshots = 0, refreshed = 0;
+        void advance(int bytes) {
+          if (prefix.progress(bytes) > 0) acknowledgeReady();
+        }
+
+        // A timer may not yet have reported a file that finished during
+        // the previous journal flush. Take one nonblocking snapshot even
+        // for queued uploads so their additional() sees the same prefix.
+        if (Platform.isWindows) {
+          upload.sharePrefix = () {
+            if (abort || upload.interrupted || ackError != null) return;
+            if (!prefix.complete) {
+              snapshots++;
+              refreshed += prefix.include(worker.syncedBundleBytes);
+            }
+            acknowledgeReady(sharing: true);
+          };
+        }
+        final task = worker.finish(
+          () => abort || upload.interrupted || ackError != null,
+          advance,
+        );
+        try {
+          final response = request.response;
+          response.headers.contentType = ContentType.json;
+          response.headers.set('x-bytween-lane', worker.port);
+          response.headers.set('x-bytween-ticket', ticket);
+          response.write(' ');
+          await response.flush();
+          final success = await task;
+          upload.sharePrefix = null;
+          final tail = observe == null ? null : (Stopwatch()..start());
+          if (success) {
+            prefix.include(length);
+            acknowledgeReady();
+          }
+          while (acking != null) {
+            await acking;
+          }
+          if (ackError case final error?) throw error;
+          upload.checkInterrupted();
+          // A partial durable prefix requires resuming from receiver status.
+          if (!success && !worker.bundleFailed && acked == 0) {
+            return {'unavailable': true};
+          }
+          if (!success || acked != order.length) {
+            throw const TransferException('Incomplete file bundle');
+          }
+          observe?.call(
+            order.length,
+            batches,
+            journalUs,
+            tail!.elapsedMicroseconds,
+            snapshots,
+            refreshed,
+          );
+          return {'completed': order};
+        } finally {
+          upload.sharePrefix = null;
+          abort = true;
+          try {
+            await task;
+          } finally {
+            while (acking != null) {
+              await acking;
+            }
+          }
+        }
+      }
+
+      final body = upload.body = StreamIterator(
+        request.timeout(const Duration(seconds: 25)),
+      );
+      var block = Uint8List(0);
+      var blockOffset = 0;
+      // Launch opens and writes immediately. On Linux, let a bounded group
+      // reach the disk queue before submitting the individual fsyncs. Never
+      // wait for a file while holding the barrier it needs to finish.
+      Completer<void>? wave;
+      var waveCount = 0;
+      var waveBytes = 0;
+      Timer? deadline;
+      void releaseWrites() {
+        deadline?.cancel();
+        deadline = null;
+        wave?.complete();
+        wave = null;
+        waveCount = waveBytes = 0;
+      }
+
+      Future<void>? flushGate(int size) {
+        if (!Platform.isLinux || size >= 256 * 1024) return null;
+        final gate = wave ??= Completer<void>();
+        deadline ??= Timer(const Duration(milliseconds: 3), releaseWrites);
+        waveBytes += size;
+        if (++waveCount >= 16 || waveBytes >= 1024 * 1024) releaseWrites();
+        return gate.future;
+      }
+
+      Future<void> save(int index, Uint8List bytes, Future<void>? gate) async {
         final file = File(safePath(folder, job.entries[index].path));
         final handle = await file.open(mode: FileMode.write);
         try {
@@ -936,6 +1289,7 @@ class Receiver {
           await handle.writeFrom(bytes);
           written[index] = bytes.length;
           if (job.addTransferBytes(index, bytes.length)) _progress();
+          if (gate != null) await gate;
           await handle.flush();
         } finally {
           await handle.close();
@@ -944,20 +1298,26 @@ class Receiver {
         acknowledgeReady();
       }
 
+      // Permit the next iOS photo to arrive while the previous one is
+      // flushing. Keep the byte budget fixed per connection and wait for
+      // both sync and close before advancing the acknowledged prefix.
+      final writes = BundleWrites(
+        _bundleFlushWindow,
+        Platform.isIOS ? 2 * maxBundleFileBytes : maxBundleFileBytes,
+      );
       try {
-        var queuedBytes = 0;
         for (final index in order) {
           upload.checkInterrupted();
           if (ackError case final error?) throw error;
           final size = job.entries[index].size;
           // Bound both open files and their combined payload per connection.
-          while (saving.length - waited >= _bundleFlushWindow ||
-              queuedBytes + size > maxBundleFileBytes) {
-            await saving[waited];
-            queuedBytes -= job.entries[order[waited++]].size;
+          while (!writes.fits(size)) {
+            releaseWrites();
+            await writes.changed;
             upload.checkInterrupted();
+            if (ackError case final error?) throw error;
           }
-          final pending = BytesBuilder(copy: false);
+          final pending = BundleBuffer(size);
           while (pending.length < size) {
             upload.checkInterrupted();
             if (blockOffset == block.length) {
@@ -967,25 +1327,21 @@ class Receiver {
               block = body.current;
               blockOffset = 0;
             }
-            final count = min(
-              size - pending.length,
-              block.length - blockOffset,
-            );
-            pending.add(
-              Uint8List.sublistView(block, blockOffset, blockOffset + count),
-            );
-            blockOffset += count;
+            blockOffset += pending.append(block, blockOffset);
           }
           upload.checkInterrupted();
-          final saved = save(index, pending.takeBytes());
-          saved.ignore();
-          saving.add(saved);
-          queuedBytes += size;
+          writes.start(
+            size,
+            () => save(index, pending.takeBytes(), flushGate(size)),
+          );
         }
+        releaseWrites();
         if (blockOffset != block.length || await body.moveNext()) {
           throw const TransferException('Incorrect upload length');
         }
-        await Future.wait(saving);
+        final tail = observeHttps == null ? null : (Stopwatch()..start());
+        await writes.settle();
+        writes.check();
         while (acking != null) {
           await acking;
         }
@@ -994,11 +1350,17 @@ class Receiver {
         if (acked != order.length) {
           throw const TransferException('Incomplete file bundle');
         }
+        observeHttps?.call(
+          order.length,
+          batches,
+          added,
+          journalUs,
+          tail!.elapsedMicroseconds,
+        );
         return {'completed': order};
       } finally {
-        await Future.wait(
-          saving.map((saved) => saved.catchError((Object _) {})),
-        );
+        releaseWrites();
+        await writes.settle();
         while (acking != null) {
           await acking;
         }
@@ -1047,10 +1409,12 @@ class Receiver {
       final prefix = job.offsets[index];
       final start = job.parallelChunkStart(end);
       if (size <
-              (job.compactRanges
+              (job.shortRanges
+                  ? smallWorkerMinimum
+                  : job.compactRanges
                   ? compactParallelMinimum
                   : job.encrypted
-                  ? mediumParallelMinimum
+                  ? dualRangeMinimum
                   : workerPlain
                   ? compactParallelMinimum
                   : parallelFileMinimum) ||
@@ -1101,7 +1465,13 @@ class Receiver {
       workerPlain: workerHost != null && !job.encrypted,
     );
     if (workerHost != null &&
-        (!parallel && job.entries[index].size < compactParallelMinimum ||
+        (!parallel &&
+                job.entries[index].size <
+                    (!job.encrypted
+                        ? compactParallelMinimum
+                        : job.entries.length > 1
+                        ? batchWorkerMinimum
+                        : smallWorkerMinimum) ||
             request.headers.value('x-striped') == null)) {
       throw const TransferException('Invalid worker range');
     }
@@ -1114,18 +1484,58 @@ class Receiver {
     );
     final handle = await file.open(mode: FileMode.append);
     var inFlight = 0;
-    final writeback = parallel && job.encrypted && length >= 16 * 1024 * 1024
+    final writeback =
+        workerHost == null && job.encrypted && length >= compactChunkSize
         ? Writeback.start(file, offset)
         : null;
     var durable = offset;
-    Future<void> checkpoint(int cursor) async {
+    final observe = workerHost != null && job.entries.length == 1
+        ? onRangeCheckpoint
+        : null;
+    // Only a pressure indication goes on the authenticated control channel.
+    // Do not send disk timings, paths or device information to the peer.
+    final feedback =
+        Platform.isWindows &&
+        workerHost != null &&
+        parallel &&
+        job.encrypted &&
+        job.entries.length == 1 &&
+        length >= parallelChunkSize;
+    final clock = observe == null && !feedback ? null : Stopwatch();
+    var workerUs = 0, flushUs = 0, journalUs = 0;
+    final coordinate =
+        feedback &&
+        job.total >= dualRangeMinimum &&
+        fixedRangeDrive(file.absolute.path);
+    var flushGroup = 0, syncStart = 0, syncEnd = 0;
+    Future<void> syncFile() async {
+      final tick = observe == null ? null : rangeClockMicros;
+      if (tick != null) syncStart = tick();
       await handle.flush();
+      if (tick != null) syncEnd = tick();
+    }
+
+    Future<void> checkpoint(int cursor) async {
+      if (coordinate) {
+        flushGroup = await _rangeFlushes.submit(
+          job,
+          file.absolute.path,
+          syncFile,
+        );
+        upload.checkInterrupted();
+      } else {
+        await syncFile();
+      }
+      if (clock != null) flushUs = clock.elapsedMicroseconds - workerUs;
       if (parallel) {
         await journal.acknowledgeChunk(job, index, cursor);
         job.recordChunk(index, cursor);
       } else {
         await journal.acknowledge(job, index, cursor);
         job.offsets[index] = cursor;
+      }
+      if (clock != null) {
+        journalUs = clock.elapsedMicroseconds - workerUs - flushUs;
       }
       final committed = cursor - durable;
       job.removeTransferBytes(index, committed);
@@ -1155,31 +1565,52 @@ class Receiver {
       }
       await handle.setPosition(offset);
       if (workerHost != null) {
-        final ticket = secret();
-        final worker = RangeWorker.open(
+        final requested = request.headers.value('x-bytween-parts');
+        final parts = requested == null ? 1 : int.tryParse(requested);
+        if (parts == null ||
+            (parts != 1 &&
+                parts != rangeParts(job, length, parallel: parallel))) {
+          throw const TransferException('Invalid worker count');
+        }
+        final startedUs = observe == null
+            ? 0
+            : _rangeTimeline.elapsedMicroseconds;
+        clock?.start();
+        final worker = await RangeGroup.open(
           file: file,
           host: workerHost,
-          ticket: ticket,
           offset: offset,
           length: length,
           encrypted: job.encrypted,
           receiver: identity,
+          parts: parts,
         );
         if (worker == null) return {'unavailable': true};
         final response = request.response;
         var abort = false;
         final task = worker.finish(() => abort || upload.interrupted, (n) {
           inFlight += n;
-          writeback?.submitted(offset + inFlight);
           if (job.addTransferBytes(index, n)) _progress();
-        });
+        }, cadence: coordinate ? _rangeFlushes : null);
         try {
           response.headers.contentType = ContentType.json;
-          response.headers.set('x-bytween-lane', worker.port);
-          response.headers.set('x-bytween-ticket', ticket);
+          for (var i = 0; i < parts; i++) {
+            final suffix = i == 0 ? '' : '-$i';
+            final lane = worker.endpoints[i];
+            response.headers.set('x-bytween-lane$suffix', lane.port);
+            response.headers.set('x-bytween-ticket$suffix', lane.ticket);
+          }
           response.write(' ');
           await response.flush();
-          if (!await task) return {'unavailable': true};
+          if (!await task) {
+            final deadline = worker.deadline;
+            return {
+              'unavailable': true,
+              if (deadline != null) 'deadline': true,
+              if (deadline != null && deadline != WorkerDeadline.unknown)
+                'deadlinePhase': deadline.name,
+            };
+          }
         } finally {
           abort = true;
           await task;
@@ -1190,8 +1621,30 @@ class Receiver {
         }
         if (inFlight < length) job.addTransferBytes(index, length - inFlight);
         inFlight = length;
+        workerUs = clock?.elapsedMicroseconds ?? 0;
         await checkpoint(offset + length);
-        return {'offset': offset + length};
+        if (observe != null) {
+          Zone.current.runGuarded(
+            () => observe(
+              parts,
+              length,
+              workerUs,
+              flushUs,
+              journalUs,
+              stored,
+              startedUs,
+              flushGroup,
+              offset,
+              syncStart,
+              syncEnd,
+            ),
+          );
+        }
+        return {
+          'offset': offset + length,
+          if (feedback)
+            'storageBusy': flushUs >= 80000 && flushUs * 3 >= workerUs,
+        };
       }
       try {
         // Plaintext ranges are verified on a worker isolate, so hashing
@@ -1407,6 +1860,7 @@ class _FileUpload {
   _FileUpload({this.bundle});
 
   final Set<int>? bundle;
+  void Function()? sharePrefix;
   final finished = Completer<void>();
   StreamIterator<Uint8List>? body;
   bool interrupted = false;

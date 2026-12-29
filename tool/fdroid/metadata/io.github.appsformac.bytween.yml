@@ -1,0 +1,49 @@
+Categories:
+  - File Transfer
+License: MIT
+SourceCode: https://github.com/AppsForMac/Bytween
+IssueTracker: https://github.com/AppsForMac/Bytween/issues
+Changelog: https://github.com/AppsForMac/Bytween/blob/HEAD/CHANGELOG.md
+
+AutoName: Bytween
+
+RepoType: git
+Repo: https://github.com/AppsForMac/Bytween.git
+
+Builds:
+  - versionName: 1.2.0
+    versionCode: 9
+    commit: v1.2.0
+    sudo:
+      - echo "deb https://deb.debian.org/debian trixie main" > /etc/apt/sources.list.d/bytween.list
+      - echo "deb https://deb.debian.org/debian trixie-backports main" >> /etc/apt/sources.list.d/bytween.list
+      - apt-get update
+      - apt-get install -y -t trixie openjdk-21-jdk-headless
+      - apt-get install -y -t trixie-backports golang-go
+    output: build/fdroid/Bytween-unsigned.apk
+    srclibs:
+      - flutter@3.50.1
+      - go@go1.27.5
+    prebuild:
+      - bash tool/prepare-fdroid.sh --in-place
+      - export PUB_CACHE=$(pwd)/.pub-cache
+      - export JAVA_HOME=/usr/lib/jvm/java-21-openjdk-amd64
+      - $$flutter$$/bin/flutter config --no-analytics
+      - $$flutter$$/bin/flutter pub get --enforce-lockfile
+    scandelete:
+      - .pub-cache
+    build:
+      - export PUB_CACHE=$(pwd)/.pub-cache
+      - export JAVA_HOME=/usr/lib/jvm/java-21-openjdk-amd64
+      - pushd $$go$$/src
+      - ./make.bash
+      - popd
+      - export PATH=$$go$$/bin:$$flutter$$/bin:$JAVA_HOME/bin:$PATH
+      - python3 -B tool/build_fdroid.py
+    ndk: 28.2.13676358
+
+AutoUpdateMode: None
+UpdateCheckMode: Tags
+UpdateCheckData: pubspec.yaml|version:\s.+\+(\d+)|.|version:\s(.+)\+
+CurrentVersion: 1.2.0
+CurrentVersionCode: 9

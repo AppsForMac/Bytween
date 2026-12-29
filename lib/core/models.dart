@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 import 'dart:math';
 
 import 'package:crypto/crypto.dart';
@@ -13,14 +14,21 @@ const maxDiscoveryAddresses = 8;
 const chunkSize = 4 * 1024 * 1024;
 const maxTransferRange = 32 * 1024 * 1024;
 const streamUploadMinimum = 64 * 1024 * 1024;
+const shortChunkSize = 2 * 1024 * 1024;
 const compactChunkSize = 8 * 1024 * 1024;
 const compactParallelMinimum = 3 * compactChunkSize;
 const parallelChunkSize = 32 * 1024 * 1024;
 const plainParallelChunkSize = 8 * 1024 * 1024;
 // Earlier receivers reject parallel ranges below 256 MiB.
+// Two existing 32 MiB checkpoint ranges. Only new receivers accept this.
+const dualRangeMinimum = 2 * parallelChunkSize;
+// Only negotiated for multi-file jobs with both native transports.
+const batchWorkerMinimum = 1024 * 1024;
+const smallWorkerMinimum = 8 * 1024 * 1024;
 const mediumParallelMinimum = 3 * parallelChunkSize;
 const parallelFileMinimum = 256 * 1024 * 1024;
 const maxParallelUploads = 4;
+const wideParallelUploads = 8;
 const parallelChunkWindow = 16;
 const maxEntries = 10000;
 const maxControlBytes = 8 * 1024 * 1024;
@@ -63,23 +71,50 @@ bool isLocal(String value) {
       (b[0] == 169 && b[1] == 254);
 }
 
+final _invalidNameChars = RegExp(r'[<>:"/\\|?*\x00-\x1f]');
+final _deviceName = RegExp(
+  r'^(CON|PRN|AUX|NUL|COM[1-9¹²³]|LPT[1-9¹²³])(?:\.|$)',
+  caseSensitive: false,
+);
+
+// One UTF-16 code unit needs at most three UTF-8 bytes. For longer
+// components, stop at the first rune that would exceed the byte budget.
+String _fitName(String name, int budget) {
+  if (name.length * 3 <= budget) return name;
+  var end = 0;
+  for (final rune in name.runes) {
+    budget -= switch (rune) {
+      <= 0x7f => 1,
+      <= 0x7ff => 2,
+      <= 0xffff => 3,
+      _ => 4,
+    };
+    if (budget < 0) return name.substring(0, end);
+    end += rune > 0xffff ? 2 : 1;
+  }
+  return name;
+}
+
+String _trimNameEnd(String value) {
+  var end = value.length;
+  while (end > 0) {
+    final c = value.codeUnitAt(end - 1);
+    if (c != 0x2e && c != 0x20) break;
+    end--;
+  }
+  if (end == 0) return '_';
+  return end == value.length ? value : value.substring(0, end);
+}
+
 String cleanName(String value) {
-  var name = value.replaceAll(RegExp(r'[<>:"/\\|?*\x00-\x1f]'), '_');
-  name = name.replaceFirst(RegExp(r'[. ]+$'), '');
-  if (name.isEmpty || name == '.' || name == '..') name = '_';
-  if (RegExp(
-    r'^(CON|PRN|AUX|NUL|COM[1-9¹²³]|LPT[1-9¹²³])(?:\.|$)',
-    caseSensitive: false,
-  ).hasMatch(name)) {
-    name = '_$name';
+  var name = _trimNameEnd(value);
+  if (_invalidNameChars.hasMatch(name)) {
+    name = name.replaceAll(_invalidNameChars, '_');
   }
-  while (utf8.encode(name).length > 180) {
-    name = String.fromCharCodes(name.runes.take(name.runes.length - 1));
-  }
-  // Cutting can leave a trailing dot or space, which Windows drops and
-  // which would make the name fail its own check in Entry.fromJson.
-  name = name.replaceFirst(RegExp(r'[. ]+$'), '');
-  return name.isEmpty ? '_' : name;
+  if (_deviceName.hasMatch(name)) name = '_$name';
+  final fitted = _fitName(name, 180);
+  // Cutting can expose a trailing dot or space, which Windows drops.
+  return fitted.length == name.length ? name : _trimNameEnd(fitted);
 }
 
 String safePath(String root, String relative) =>
@@ -190,10 +225,17 @@ class Entry {
   };
 
   static Entry fromJson(Map<String, dynamic> data, {bool local = false}) {
-    final path = data['path'] as String;
-    final size = data['size'] as int;
-    final directory = data['directory'] as bool;
-    final modified = data['modified'] as int?;
+    return Entry(
+      data['path'] as String,
+      data['size'] as int,
+      directory: data['directory'] as bool,
+      modified: data['modified'] as int?,
+      source: local ? data['source'] as String? : null,
+    ).._validateFields();
+  }
+
+  void _validateFields() {
+    final modified = this.modified;
     final parts = path.split('/');
     if (path.length > 1024 ||
         parts.length > 32 ||
@@ -205,13 +247,6 @@ class Entry {
             (modified < -8640000000000000 || modified > 8640000000000000))) {
       throw const FormatException('Invalid file manifest');
     }
-    return Entry(
-      path,
-      size,
-      directory: directory,
-      modified: modified,
-      source: local ? data['source'] as String? : null,
-    );
   }
 
   static void validate(List<Entry> entries) {
@@ -238,48 +273,133 @@ Future<List<Entry>> buildManifest(
   List<String> roots, {
   Future<FileStat> Function(String)? statSource,
 }) async {
+  // Keep provider handles and filesystem overrides on their owning isolate.
+  final desktop = Platform.isLinux || Platform.isMacOS || Platform.isWindows;
+  if (desktop && statSource == null && IOOverrides.current == null) {
+    if (roots.length == 1) {
+      final path = roots.single;
+      final type = await FileSystemEntity.type(path, followLinks: false);
+      if (type != FileSystemEntityType.directory) {
+        // A single file needs neither a worker nor a directory stream.
+        final name = cleanName(p.basename(p.normalize(path)));
+        final entry = await _localEntry(path, name, type, null, false);
+        return _checkedManifest([?entry]);
+      }
+      return _scanOnWorker([path]);
+    }
+    if (roots.length >= 8) {
+      return _scanOnWorker(List<String>.of(roots));
+    }
+  }
+  return _scanManifest(roots, statSource, false);
+}
+
+// Run one bounded, streaming walk per selection. Each no-follow type check
+// and stat stays on the worker instead of queuing two async requests per
+// file. Recheck the root there too before descending into a directory.
+Future<List<Entry>> _scanOnWorker(List<String> roots) => Isolate.run(
+  () => _scanManifest(roots, null, true),
+  debugName: 'Read selected file details',
+);
+
+Future<Entry?> _localEntry(
+  String source,
+  String relative,
+  FileSystemEntityType type,
+  Future<FileStat> Function(String)? statSource,
+  bool worker,
+) async {
+  if (type == FileSystemEntityType.link) return null;
+  if (type == FileSystemEntityType.directory) {
+    return Entry(relative, 0, directory: true, source: source);
+  }
+  if (type != FileSystemEntityType.file) {
+    throw FileSystemException('Source is unavailable', source);
+  }
+  final info = worker
+      ? FileStat.statSync(source)
+      : await (statSource?.call(source) ?? File(source).stat());
+  if (info.type != FileSystemEntityType.file) {
+    throw const FileSystemException('A selected file is unavailable.');
+  }
+  return Entry(
+    relative,
+    info.size,
+    source: source,
+    modified: info.modified.millisecondsSinceEpoch,
+  );
+}
+
+Future<List<Entry>> _scanManifest(
+  List<String> roots,
+  Future<FileStat> Function(String)? statSource,
+  bool onWorker,
+) async {
   final entries = <Entry>[];
-  Future<void> add(String source, String relative) async {
-    final type = await FileSystemEntity.type(source, followLinks: false);
-    if (type == FileSystemEntityType.link) return;
-    if (entries.length >= maxEntries) {
-      throw const FormatException('A batch supports up to 10,000 entries');
-    }
-    if (type == FileSystemEntityType.directory) {
-      entries.add(Entry(relative, 0, directory: true, source: source));
-      final paths = Directory(source).list(followLinks: false);
-      final names = <String>{};
-      await for (final child in paths) {
-        final name = uniqueName(cleanName(p.basename(child.path)), names);
-        await add(child.path, '$relative/$name');
-      }
-    } else if (type == FileSystemEntityType.file) {
-      final info = await (statSource?.call(source) ?? File(source).stat());
-      if (info.type != FileSystemEntityType.file) {
-        throw const FileSystemException('A selected file is unavailable.');
-      }
-      entries.add(
-        Entry(
-          relative,
-          info.size,
-          source: source,
-          modified: info.modified.millisecondsSinceEpoch,
-        ),
-      );
-    } else {
-      throw FileSystemException('Source is unavailable', source);
-    }
+  Future<Entry?> inspect(String source, String relative) async {
+    final type = onWorker
+        ? FileSystemEntity.typeSync(source, followLinks: false)
+        : await FileSystemEntity.type(source, followLinks: false);
+    return _localEntry(source, relative, type, statSource, onWorker);
   }
 
-  final names = <String>{};
-  for (final root in roots) {
-    await add(
-      root,
-      uniqueName(cleanName(p.basename(p.normalize(root))), names),
-    );
+  Future<void> walk(Stream<String> paths, String prefix) async {
+    final names = <String>{};
+    final window = <(String, String)>[];
+    Future<void> drain() async {
+      // A slow metadata lookup needn't stall all eight workers. The
+      // window bounds lookahead, while indexed results preserve input order.
+      final items = List<Entry?>.filled(window.length, null);
+      var next = 0;
+      Future<void> worker() async {
+        while (next < window.length) {
+          final index = next++;
+          final pair = window[index];
+          try {
+            items[index] = await inspect(pair.$1, pair.$2);
+          } catch (_) {
+            // Stop assigning new paths and settle outstanding inspections.
+            next = window.length;
+            rethrow;
+          }
+        }
+      }
+
+      if (onWorker) {
+        await worker();
+      } else {
+        await Future.wait(
+          List.generate(min(8, window.length), (_) => worker()),
+        );
+      }
+      window.clear();
+      for (final item in items.whereType<Entry>()) {
+        if (entries.length >= maxEntries) {
+          throw const FormatException('A batch supports up to 10,000 entries');
+        }
+        entries.add(item);
+        if (item.directory) {
+          final children = Directory(item.source!).list(followLinks: false);
+          await walk(children.map((child) => child.path), '${item.path}/');
+        }
+      }
+    }
+
+    await for (final path in paths) {
+      final name = uniqueName(cleanName(p.basename(p.normalize(path))), names);
+      window.add((path, '$prefix$name'));
+      if (window.length == 32) await drain();
+    }
+    if (window.isNotEmpty) await drain();
   }
+
+  await walk(Stream.fromIterable(roots), '');
+  return _checkedManifest(entries);
+}
+
+List<Entry> _checkedManifest(List<Entry> entries) {
   for (final entry in entries) {
-    Entry.fromJson(entry.toJson());
+    entry._validateFields();
   }
   Entry.validate(entries);
   return entries;
@@ -287,16 +407,17 @@ Future<List<Entry>> buildManifest(
 
 String uniqueName(String name, Set<String> used) {
   if (used.add(name.toLowerCase())) return name;
+  final stem = p.basenameWithoutExtension(name);
+  final extension = p.extension(name);
+  final extensionBytes = utf8.encode(extension).length;
   for (var n = 2; ; n++) {
-    var stem = p.basenameWithoutExtension(name);
-    var extension = p.extension(name);
-    final suffix = ' ($n)$extension';
-    if (utf8.encode(suffix).length > 150) extension = '';
-    final ending = ' ($n)$extension';
-    while (utf8.encode('$stem$ending').length > 180) {
-      stem = String.fromCharCodes(stem.runes.take(stem.runes.length - 1));
-    }
-    final candidate = '$stem$ending';
+    final suffix = ' ($n)';
+    final keepExtension = suffix.length + extensionBytes <= 150;
+    final budget = 180 - suffix.length - (keepExtension ? extensionBytes : 0);
+    final prefix = _fitName(stem, budget);
+    final candidate = keepExtension
+        ? '$prefix$suffix$extension'
+        : '$prefix$suffix';
     if (used.add(candidate.toLowerCase())) return candidate;
   }
 }
@@ -494,12 +615,20 @@ class Job {
 
   // Only batches too small for legacy parallel uploads can use the new
   // geometry. The manifest is immutable, including across a restart.
+  // This size band never supported striped encrypted uploads in older builds.
+  bool get shortRanges =>
+      encrypted &&
+      entries.length == 1 &&
+      total >= smallWorkerMinimum &&
+      total < compactParallelMinimum;
+
   bool get compactRanges =>
       encrypted &&
       total >= compactParallelMinimum &&
       total < streamUploadMinimum;
 
   int get parallelChunkBytes {
+    if (shortRanges) return shortChunkSize;
     if (compactRanges) return compactChunkSize;
     return encrypted ? parallelChunkSize : plainParallelChunkSize;
   }
@@ -600,6 +729,9 @@ class Job {
         ? 'Copy interrupted. Export the files from the inbox.'
         : json['copyStatus'] as String?,
     autoResume:
+        // A preview used a separate offer type. Never resend it automatically
+        // as a regular file transfer after an upgrade.
+        json['chat'] != true &&
         json['autoResume'] == true &&
         !JobState.values.byName(json['state'] as String).terminal,
     cancelNoticePending:

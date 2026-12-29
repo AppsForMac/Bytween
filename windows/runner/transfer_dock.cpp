@@ -150,7 +150,7 @@ TransferDock::TransferDock(HWND owner, flutter::BinaryMessenger* messenger)
       draft_count_ = Read(*data, "draftCount", 0);
       status_ = Wide(Read(*data, "status", std::string()));
       title_ = Wide(Read(*data, "title", std::string()));
-      SetEnabled(Read(*data, "enabled", true));
+      SetEnabled(Read(*data, "enabled", false));
       if (window_) InvalidateRect(window_, nullptr, FALSE);
     } else {
       return result->NotImplemented();

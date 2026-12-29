@@ -1,0 +1,92 @@
+name: Android notification and clipboard regression
+on:
+  push:
+    branches: [fix/clipboard-recent-task, perf/stream-v1]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  android:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.50.1'
+          cache: true
+      - uses: actions/setup-go@v6
+        with:
+          go-version: '1.27.5'
+          cache: false
+      - name: Prepare the desktop sender and reuse a matching verified APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          flutter pub get --enforce-lockfile
+          mkdir -p build
+          dart compile exe tool/android_task/send.dart -o build/task-send
+          # Workflow-only fixes do not change an already built app. Fall back
+          # to a fresh build if the code changed or the artifact expired.
+          rev=''
+          read -r run rev < <(gh run list --workflow native.yml --branch "$GITHUB_REF_NAME" --event push --status success --limit 1 --json databaseId,headSha --jq '.[] | [.databaseId,.headSha] | @tsv') || true
+          if [[ -n "$rev" ]] && git merge-base --is-ancestor "$rev" HEAD &&
+            git diff --quiet "$rev" HEAD -- . ':!.github/workflows/android-task.yml' ':!tool/android_task' &&
+            gh run download "$run" -n bytween-android-tv -D build/verified &&
+            [[ -s build/verified/app-debug.apk ]]; then
+            echo "Using unchanged Android build from $rev, native run $run"
+            cp build/verified/app-debug.apk build/phone.apk
+          else
+            bash tool/build-lanes.sh x86_64 android/app/src/main/jniLibs/x86_64
+            flutter build apk --debug --target-platform android-x64
+            cp build/app/outputs/flutter-apk/app-debug.apk build/phone.apk
+          fi
+      - name: Verify two background accept actions and a text share on Android 16
+        run: |
+          set -euo pipefail
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$PATH"
+          sudo chown "$USER" /dev/kvm
+          image="system-images;android-36;google_apis;x86_64"
+          sdkmanager "$image" emulator > build/android-sdk.log
+          export ANDROID_AVD_HOME="$RUNNER_TEMP/avd"
+          mkdir -p "$ANDROID_AVD_HOME" "$HOME/.android"
+          avdmanager create avd -n phone -k "$image" -d pixel_6 <<< no
+          if [[ ! -s "$ANDROID_AVD_HOME/phone.ini" ]]; then
+            ini=$(find "$HOME" -name phone.ini -print -quit)
+            test -s "$ini"
+            ANDROID_AVD_HOME="$(dirname "$ini")"
+          fi
+          emulator -list-avds | grep -x phone
+          if [[ ! -s "$HOME/.android/adbkey" ]]; then adb keygen "$HOME/.android/adbkey"; fi
+          export ADB_VENDOR_KEYS="$HOME/.android/adbkey"
+          adb start-server
+          emulator @phone -no-window -no-audio -no-boot-anim -gpu swiftshader -no-snapshot -memory 3072 -cores 2 -camera-back none > build/emulator.log 2>&1 &
+          guest=$!
+          cleanup() {
+            timeout 6 adb logcat -d -s flutter AndroidRuntime | tail -35 || true
+            tail -12 build/emulator.log | grep -vi key || true
+            kill "$guest" || true
+          }
+          trap cleanup EXIT
+          sleep 4
+          kill -0 "$guest"
+          # Expand the device probe on each pass inside the timed child.
+          # shellcheck disable=SC2016
+          timeout 240 bash -c 'until [[ $(adb shell getprop sys.boot_completed 2>/dev/null | tr -d "\r") == 1 ]]; do sleep 3; done'
+          adb shell input keyevent 82
+          adb shell getprop ro.build.version.release
+          adb shell svc wifi enable
+          adb shell settings put global window_animation_scale 0
+          adb shell settings put global transition_animation_scale 0
+          adb shell settings put global animator_duration_scale 0
+          timeout 90 adb install -t build/phone.apk
+          adb shell pm grant io.github.appsformac.bytween android.permission.POST_NOTIFICATIONS
+          timeout 320 python3 -u tool/android_task/check.py

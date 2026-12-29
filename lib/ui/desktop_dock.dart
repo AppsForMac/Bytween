@@ -24,7 +24,7 @@ class DesktopDock {
   final VoidCallback onTransfers;
 
   Map<String, Object?>? _lastUpdate;
-  bool _enabled = true;
+  bool _enabled = false;
   bool _started = false;
 
   void start() {

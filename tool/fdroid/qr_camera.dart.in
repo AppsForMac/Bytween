@@ -1,0 +1,58 @@
+import 'dart:async';
+
+import 'package:material_ui/material_ui.dart';
+import 'package:qr_code_scanner_plus/qr_code_scanner_plus.dart';
+
+class QrCamera extends StatefulWidget {
+  const QrCamera({super.key, required this.onRead});
+  final ValueChanged<String> onRead;
+
+  @override
+  State<QrCamera> createState() => _QrCameraState();
+}
+
+class _QrCameraState extends State<QrCamera> {
+  StreamSubscription<Barcode>? _scans;
+  bool denied = false;
+
+  @override
+  void dispose() {
+    _scans?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => Stack(
+    fit: StackFit.expand,
+    children: [
+      QRView(
+        key: const ValueKey('device-qr'),
+        formatsAllowed: const [BarcodeFormat.qrcode],
+        onPermissionSet: (_, granted) {
+          if (mounted) setState(() => denied = !granted);
+        },
+        onQRViewCreated: (controller) {
+          if (!mounted) return;
+          _scans?.cancel();
+          _scans = controller.scannedDataStream.listen((barcode) {
+            final value = barcode.code;
+            if (mounted &&
+                barcode.format == BarcodeFormat.qrcode &&
+                value != null) {
+              widget.onRead(value);
+            }
+          });
+        },
+      ),
+      if (denied)
+        const Center(
+          child: Padding(
+            padding: EdgeInsets.all(24),
+            child: Text(
+              'Camera unavailable. Choose a QR image or enter the device address.',
+            ),
+          ),
+        ),
+    ],
+  );
+}

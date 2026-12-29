@@ -191,6 +191,7 @@ Section "Uninstall"
   SetShellVarContext current
   Delete "$SMPROGRAMS\Bytween.lnk"
   Delete "$SENDTO\Send with Bytween.lnk"
+  Delete "$INSTDIR\bytween_lanes.dll"
   Delete "$INSTDIR\bytween.exe"
   ; Leave files from other software alone.
   Delete "$INSTDIR\dartjni.dll"

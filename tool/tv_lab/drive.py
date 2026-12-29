@@ -34,9 +34,18 @@ def until(fn, seconds=40):
     capture('timeout')
     raise TimeoutError(fn)
 
+# Keep the cable and guest ports fixed. Let ADB reserve a free loopback
+# listener atomically, independent of other processes on the hosted runner.
+forwards={}
 def forward(port):
-    call('adb','forward',f'tcp:{port}',f'tcp:{port}')
-    sp.Popen(['socat',f'TCP4-LISTEN:{port},bind=10.71.0.2,reuseaddr,fork',f'TCP4:127.0.0.1:{port}'])
+    if port in forwards:
+        return forwards[port]
+    local=int(call('adb','forward','tcp:0',f'tcp:{port}'))
+    if not 0<local<65536:
+        raise RuntimeError('Invalid ADB listener')
+    sp.Popen(['socat',f'TCP4-LISTEN:{port},bind=10.71.0.2,reuseaddr,fork',f'TCP4:127.0.0.1:{local}'])
+    forwards[port]=local
+    return local
 
 prefix=['sudo','-n','ip','netns','exec','bt-tx','setpriv','--reuid',str(os.getuid()),'--regid',str(os.getgid()),'--clear-groups','env','BYTWEEN_LAB=isolated']
 def tx(mode,path='src/tree'):
@@ -116,7 +125,12 @@ except Exception as exc:
     failures.append('remote control')
     if 'proc' in globals() and proc.poll() is None:
         proc.terminate()
-    capture('ui-check')
+    # An offline guest cannot supply a diagnostic screenshot. Keep the
+    # original exception instead of hiding it behind a second ADB error.
+    try:
+        capture('ui-check')
+    except sp.SubprocessError:
+        raise exc from None
 shell(f'am force-stop {pkg}')
 app('touch files/lab')
 Path('tv.pin').unlink(missing_ok=True)
@@ -175,6 +189,9 @@ relay=sp.Popen([base/'croc','relay'],stdout=sp.DEVNULL,stderr=sp.DEVNULL)
 time.sleep(1)
 assert relay.poll() is None
 shell('mkdir -p /data/local/tmp/output')
+# One preflight plus at most six cases with four transfers each. Reusing
+# the guest listener immediately can fail with EADDRINUSE after a close.
+archive_ports=iter(range(24777,24802))
 def delivery(name,path,checks):
     if name=='croc':
         secret=secrets.token_hex(16)
@@ -194,7 +211,10 @@ def delivery(name,path,checks):
     elif name=='tar-TCP':
         # ADB forwarding does not guarantee TCP half-close semantics.
         # Keep nc's stdin open until the archive has been received.
-        receiver=sp.Popen(guest('cd output && nc -l -s 127.0.0.1 -p 47777 | tar xf -'), stdin=sp.PIPE)
+        port=next(archive_ports)
+        # Rebind only the guest side, keeping the same single host proxy.
+        call('adb','forward',f'tcp:{forwards[47777]}',f'tcp:{port}')
+        receiver=sp.Popen(guest(f'cd output && nc -l -s 127.0.0.1 -p {port} | tar xf -'), stdin=sp.PIPE)
         time.sleep(.4)
         start=time.perf_counter()
         sp.run(prefix+['bash','-o','pipefail','-c','tar --format=ustar -C src -cf - "$1" | socat -u - TCP:10.71.0.2:47777','tar',path.name],timeout=180,check=True)

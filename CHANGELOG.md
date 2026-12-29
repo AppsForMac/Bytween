@@ -1,5 +1,30 @@
 # Release history
 
+## 1.2.0 · 29 December 2026
+
+[Downloads](https://github.com/AppsForMac/Bytween/releases/tag/v1.2.0) · [Builds, checksums and test coverage](docs/RELEASE-1.2.0.md)
+
+### Sending and receiving
+
+- Start with the desktop notch off, including after an upgrade. Enable it in Settings under Desktop notch (Experimental).
+- Prepare a draft from the file manager in Dolphin or Thunar with the Linux Debian package.
+- Show the verification code on the receiving screen when someone selects a new device. Matching codes and file approval remain separate.
+- Default to Downloads/Bytween on installed Windows, macOS and Linux systems. Keep custom destinations and existing transfer locations.
+- Choose Paste text on Send to review clipboard contents before attaching them.
+- Share text directly and preview it before copying. Received text is saved as a text file. The clipboard is never shared automatically.
+- Accept incoming transfers on Android without opening a second app window. Send text from the Android share menu.
+
+### Transfer engine
+
+- Add native encrypted file transfers on Windows and supported Macs. Keep the portable transfer path available when native support is unavailable.
+- Limit concurrent disk flushes on Windows and reduce buffering for iOS batches. Large encrypted transfers can adjust to a busy Windows receiver.
+- Keep sender verification, receiver approval and durable resume checkpoints in place during parallel transfers.
+
+### Distribution
+
+- Add a separate Android build recipe, open-source QR scanner and store metadata for F-Droid review. The signed GitHub APKs use the regular Android build.
+- Include the recorded transfer samples and an offline script to check the README figures.
+
 ## 1.0.2
 
 - Use a compatibility renderer on NVIDIA Shield TV to address reported pixelation and distorted colours. Physical Shield confirmation is pending.
@@ -21,10 +46,10 @@
 
 - Use parallel Go workers for large direct transfers between compatible Linux and Android builds. Keep existing HTTPS uploads for older peers.
 - Handle sender disconnects during streamed acknowledgements and check for writes still in progress before resuming.
-- Add Android TV emulator tests and separate encrypted and clear-payload comparisons in [GitHub CI](docs/benchmarks/parallel.md).
+- Add Android TV emulator tests and separate encrypted and clear-payload comparisons in [GitHub CI](https://github.com/AppsForMac/Bytween/blob/main/docs/benchmarks/parallel.md).
 - Batch encrypted network I/O on Linux with system OpenSSL 3 and keep the Dart TLS fallback. Begin writing large ranges to storage earlier on Linux x86-64.
 - Overlap writes for small files and allow parallel, resumable transfers for eligible batches from 24 MiB up to but excluding 64 MiB on updated peers.
-- Compare six other open-source transfer workflows and the original release in the [transfer lab](docs/benchmarks/README.md).
+- Compare six other open-source transfer workflows and the original release in the [transfer lab](https://github.com/AppsForMac/Bytween/blob/main/docs/benchmarks/README.md).
 
 ## 1.0.0 • 2026-12-14
 

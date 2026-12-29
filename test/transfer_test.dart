@@ -7,6 +7,7 @@ import 'package:crypto/crypto.dart' as crypto;
 import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:bytween/app_state.dart';
+import 'package:bytween/ui/clipboard_text.dart';
 import 'package:bytween/core/identity.dart';
 import 'package:bytween/core/journal.dart';
 import 'package:bytween/core/models.dart';
@@ -21,6 +22,41 @@ import 'support/temp_dir.dart';
 class _LoopbackTestBinding extends AutomatedTestWidgetsFlutterBinding {
   @override
   bool get overrideHttpClient => false;
+}
+
+class _BlockedSave extends Journal {
+  _BlockedSave(super.root, super.received);
+  final save = Completer<void>();
+
+  @override
+  Future<void> write(Job job) => save.future;
+}
+
+class _BlockedBundleJournal extends Journal {
+  _BlockedBundleJournal(super.root, super.received);
+
+  bool fail = true;
+  final batches = <List<int>>[];
+
+  @override
+  Future<List<int>> acknowledgeBundle(
+    Job job,
+    List<int> batch, {
+    required int activeBundles,
+    void Function()? beforeSeal,
+    List<int> Function()? additional,
+  }) async {
+    if (fail) throw const FileSystemException('Checkpoint unavailable');
+    final saved = await super.acknowledgeBundle(
+      job,
+      batch,
+      activeBundles: activeBundles,
+      beforeSeal: beforeSeal,
+      additional: additional,
+    );
+    batches.add(saved);
+    return saved;
+  }
 }
 
 class _ParallelJournal extends Journal {
@@ -141,15 +177,15 @@ void main() {
     return file;
   }
 
-  Future<File> sparseContent(String name, int size) async {
+  Future<File> sparseContent(String name, int size, {int first = 42}) async {
     final file = File(p.join(temporary.path, name));
     final handle = await file.open(mode: FileMode.write);
     try {
       await handle.truncate(size);
       for (final (offset, byte) in [
-        (0, 42),
-        (maxTransferRange - 1, 137),
-        (maxTransferRange, 31),
+        (0, first),
+        if (size >= maxTransferRange) (maxTransferRange - 1, 137),
+        if (size > maxTransferRange) (maxTransferRange, 31),
         (size - 1, 233),
       ]) {
         await handle.setPosition(offset);
@@ -185,6 +221,254 @@ void main() {
     await receiver.stop();
     await deleteSettled(temporary);
   });
+
+  test(
+    'cold dial checks the live name and reuses only the verified socket',
+    () async {
+      await startReceiver(listen: false);
+      final server = await HttpServer.bindSecure(local, 0, receiverId.context);
+      addTearDown(() => server.close(force: true));
+      final phases = <String>[];
+      onSetupPhase = phases.add;
+      addTearDown(() => onSetupPhase = null);
+      final ports = <int>[];
+      server.listen((r) async {
+        expect(r.uri.path, '/v1/device');
+        expect(r.method, 'GET');
+        ports.add(r.connectionInfo!.remotePort);
+        await r.drain<void>();
+        r.response.write(
+          jsonEncode({'name': 'Live ${ports.length}', 'pin': receiverId.pin}),
+        );
+        await r.response.close();
+      });
+      final saved = Peer('Old', local, server.port, receiverId.pin);
+      final fresh = await recheckPeer(saved);
+      expect(fresh.name, 'Live 1');
+      expect(phases, ['probeStart', 'probeTcp', 'probeTls', 'probeReady']);
+      phases.clear();
+      final checked = await recheckPeer(fresh);
+      expect(checked.name, 'Live 2');
+      expect(phases, isEmpty);
+      expect(ports, [ports.first, ports.first]);
+    },
+  );
+
+  test(
+    'cold dial rejects another certificate before HTTP and job creation',
+    () async {
+      await startReceiver(listen: false);
+      final server = await HttpServer.bindSecure(local, 0, receiverId.context);
+      addTearDown(() => server.close(force: true));
+      final requests = <String>[];
+      server.listen((r) async {
+        requests.add(r.uri.path);
+        await r.response.close();
+      });
+      final sender = Sender(source, () => 'Sender', senderId, () {});
+      final file = await content('never-offered', 42);
+      final target = Peer('Saved', local, server.port, senderId.pin);
+      await expectLater(
+        sender.createVerified(target, [file.path], encrypted: true),
+        throwsA(
+          isA<TransferException>().having((e) => e.status, 'status', 403),
+        ),
+      );
+      expect(await source.read(), isEmpty);
+      expect(requests, isEmpty);
+    },
+  );
+
+  test(
+    'cold dial never follows device redirects or trusts a conflicting pin',
+    () async {
+      await startReceiver(listen: false);
+      final server = await HttpServer.bindSecure(local, 0, receiverId.context);
+      addTearDown(() => server.close(force: true));
+      final paths = <String>[];
+      server.listen((r) async {
+        paths.add(r.uri.path);
+        await r.drain<void>();
+        if (paths.length == 1) {
+          r.response.statusCode = 302;
+          r.response.headers.set('location', '/wrong');
+          r.response.write(jsonEncode({'error': 'Redirect refused'}));
+        } else {
+          r.response.write(
+            jsonEncode({'name': 'Changed', 'pin': senderId.pin}),
+          );
+        }
+        await r.response.close();
+      });
+      final saved = Peer('Receiver', local, server.port, receiverId.pin);
+      await expectLater(recheckPeer(saved), throwsA(isA<TransferException>()));
+      await expectLater(
+        recheckPeer(saved),
+        throwsA(
+          isA<TransferException>().having((e) => e.status, 'status', 403),
+        ),
+      );
+      expect(paths, ['/v1/device', '/v1/device']);
+    },
+  );
+
+  test(
+    'signed file envelope preserves the original wire bytes and recipient',
+    () async {
+      await startReceiver(listen: false);
+      final body = <String, dynamic>{
+        'pin': senderId.pin,
+        'name': 'Quotes " and newline\n and \\',
+        'encrypted': true,
+        'entries': [
+          for (var i = 0; i < 128; i++)
+            {'path': 'Łódź/写真🎁-$i', 'size': i, 'directory': false},
+        ],
+      };
+      final bytes = senderId.encodeSignedOffer(receiverId.pin, body);
+      final decoded = jsonDecode(utf8.decode(bytes)) as Map<String, dynamic>;
+      final signature = decoded['signature'] as String;
+      expect(
+        bytes,
+        utf8.encode(
+          jsonEncode({
+            'offer': body,
+            'certificate': senderId.certificate,
+            'signature': signature,
+          }),
+        ),
+      );
+      final offer = decoded['offer'] as Map<String, dynamic>;
+      bool valid(String pin) =>
+          Identity.verify(senderId.certificate, signature, pin, offer);
+      expect(valid(receiverId.pin), isTrue);
+      expect(valid(senderId.pin), isFalse);
+      offer['encrypted'] = false;
+      expect(valid(receiverId.pin), isFalse);
+    },
+  );
+
+  test('early signing never sends through a failed recovery save', () async {
+    await startReceiver();
+    final blocked = _BlockedSave(source.root, source.received);
+    final phases = <String>[];
+    onSetupPhase = phases.add;
+    addTearDown(() => onSetupPhase = null);
+    final sender = Sender(blocked, () => 'Sender', senderId, () {});
+    final pending = sender.create(peer, [
+      const Entry('test', 42),
+    ], encrypted: true);
+    expect(phases, ['signStart', 'signReady']);
+    expect(offers, 0);
+    blocked.save.completeError(const FileSystemException('save failed'));
+    await expectLater(pending, throwsA(isA<FileSystemException>()));
+    expect(offers, 0);
+    expect(phases, isNot(contains('created')));
+  });
+
+  for (final change in ['none', 'name', 'entries', 'endpoint']) {
+    test('prepared offer rechecks signed inputs with change $change', () async {
+      final phases = <String>[];
+      onSetupPhase = phases.add;
+      addTearDown(() => onSetupPhase = null);
+      String name = 'Original';
+      final entries = [const Entry('one', 42)];
+      await startReceiver(
+        onOffer: (offer) {
+          expect(offer.job.peer.name, name);
+          expect(offer.job.entries.single.path, entries.single.path);
+          offer.decide(false);
+        },
+      );
+      final sender = Sender(source, () => name, senderId, () {});
+      final job = await sender.create(peer, entries, encrypted: true);
+      expect(offers, 0);
+      if (change == 'name') name = 'Updated';
+      if (change == 'entries') entries[0] = const Entry('two', 42);
+      await sender.run(job, endpoint: change == 'endpoint' ? peer : null);
+      expect(offers, 1);
+      expect(job.state, JobState.declined, reason: job.error);
+      expect(
+        phases,
+        containsAllInOrder([
+          'signStart',
+          'signReady',
+          'created',
+          'signed',
+          'sendingOffer',
+        ]),
+      );
+      expect(phases.contains('signReuse'), change == 'none');
+    });
+  }
+
+  test('offer timing is local and reported only after a decision', () async {
+    final traces = <List<int>>[];
+    onOfferTiming = (read, verify, prepare) =>
+        traces.add([read, verify, prepare]);
+    addTearDown(() => onOfferTiming = null);
+    await startReceiver(
+      onOffer: (offer) {
+        expect(traces, isEmpty);
+        offer.decide(false);
+      },
+    );
+    final file = await content('decline.bin', 65);
+    final sender = Sender(source, () => 'Sender', senderId, () {});
+    final job = await sender.createVerified(peer, [file.path], encrypted: true);
+    await sender.run(job);
+    expect(job.state, JobState.declined);
+    expect(offers, 1);
+    expect(traces.single, everyElement(greaterThanOrEqualTo(0)));
+    expect(traces.single.reduce((a, b) => a + b), greaterThan(0));
+    expect(await destination.received.list().isEmpty, isTrue);
+  });
+
+  test('clipboard text survives an encrypted transfer without exposing contents in metadata', () async {
+    await startReceiver();
+    const text = '  Two lines 🌈\nمرحبا\n';
+    final path = await stageClipboardText(source, text);
+    final sender = Sender(source, () => 'Computer', senderId, () {});
+    final outgoing = await sender.create(
+      peer,
+      await buildManifest([path]),
+      encrypted: true,
+    );
+    expect(hasClipboardText(outgoing), isFalse);
+    expect(jsonEncode(outgoing.toJson()), isNot(contains('Two lines')));
+    await sender.run(outgoing);
+    expect(outgoing.state, JobState.complete, reason: outgoing.error);
+    final incoming = receiver.jobs[outgoing.id]!;
+    expect(incoming.encrypted, isTrue);
+    expect(
+      await readClipboardText(destination, incoming, incoming.entries.single),
+      text,
+    );
+  });
+
+  test(
+    'concurrent file scan cannot bypass a changed receiver identity',
+    () async {
+      await startReceiver();
+      final sender = Sender(source, () => 'test', senderId, () {});
+      final file = await content('pin.bin', 32768);
+      final wrong = Peer('Receiver', peer.host, peer.port, senderId.pin);
+      await expectLater(
+        sender.createVerified(wrong, [file.path], encrypted: true),
+        throwsA(
+          isA<TransferException>().having((e) => e.status, 'status', 403),
+        ),
+      );
+      expect(await source.read(), isEmpty);
+      expect(offers, 0);
+      final job = await sender.createVerified(peer, [
+        file.path,
+      ], encrypted: true);
+      await sender.run(job);
+      expect(job.state, JobState.complete);
+      expect(offers, 1);
+    },
+  );
 
   test(
     'queued sends survive restart and can be cancelled while offline',
@@ -373,7 +657,10 @@ void main() {
   for (final (encrypted, size) in [
     (true, parallelFileMinimum + 731),
     (false, parallelFileMinimum + 731),
+    (true, 4 * shortChunkSize + 731),
     (true, 4 * compactChunkSize + 731),
+    (true, dualRangeMinimum),
+    (true, mediumParallelMinimum - 1),
   ]) {
     test(
       'parallel ${encrypted ? 'TLS' : 'plaintext'} resumes out-of-order chunks after restart ($size bytes)',
@@ -385,6 +672,7 @@ void main() {
         destination = journal;
         await startReceiver(plaintext: !encrypted);
         final file = await sparseContent('parallel.bin', size);
+        expect(await file.length(), size);
         final sender = Sender(
           source,
           () => 'Pixel',
@@ -405,6 +693,9 @@ void main() {
         await receiver.stop();
         final incoming = (await journal.read()).single;
         expect(incoming.offsets.single, 0);
+        if (size < compactParallelMinimum) {
+          expect(incoming.parallelChunkBytes, shortChunkSize);
+        }
         expect(incoming.completedChunks[0], contains(finishedEarly));
         expect(
           incoming.progress,
@@ -597,7 +888,14 @@ void main() {
         );
         const size = streamUploadMinimum + 789;
         final file = await sparseContent('stream.bin', size);
-        final sender = Sender(source, () => 'Pixel', senderId, () {});
+        // Keep exercising the sequential stream and its resume path.
+        final sender = Sender(
+          source,
+          () => 'Pixel',
+          senderId,
+          () {},
+          parallelism: 1,
+        );
         final job = await sender.create(
           peer,
           await buildManifest([file.path]),
@@ -705,6 +1003,186 @@ void main() {
       digest(await target.readAsBytes()),
       digest(await file.readAsBytes()),
     );
+  });
+
+  test(
+    'HTTPS bundle requires a saved checkpoint and retries every unsaved file',
+    () async {
+      final journal = _BlockedBundleJournal(
+        destination.root,
+        destination.received,
+      );
+      destination = journal;
+      await startReceiver();
+      final files = [
+        for (var i = 0; i < 16; i++) await content('small-$i.bin', 4096 + i),
+      ];
+      final sender = Sender(
+        source,
+        () => 'Pixel',
+        senderId,
+        () {},
+        parallelism: 1,
+      );
+      final outgoing = await sender.create(
+        peer,
+        await buildManifest(files.map((file) => file.path).toList()),
+        encrypted: true,
+      );
+      await sender.run(outgoing);
+      final incoming = receiver.jobs[outgoing.id]!;
+      expect(outgoing.state, JobState.interrupted);
+      expect(incoming.completedFiles, 0);
+      expect(journal.batches, isEmpty);
+
+      journal.fail = false;
+      final transfers = <List<int>>[];
+      final checkpoints = <List<int>>[];
+      onUploadTiming =
+          (
+            n,
+            b,
+            size,
+            first,
+            sent,
+            reply,
+            open,
+            source,
+            consumer,
+            readyFiles,
+          ) => transfers.add([
+            n,
+            b,
+            size,
+            first,
+            sent,
+            reply,
+            open,
+            source,
+            consumer,
+            readyFiles,
+          ]);
+      onHttpsBundleCheckpoint = (n, b, added, journal, tail) =>
+          checkpoints.add([n, b, added, journal, tail]);
+      addTearDown(() {
+        onUploadTiming = null;
+        onHttpsBundleCheckpoint = null;
+      });
+      await sender.run(outgoing);
+      expect(outgoing.state, JobState.complete, reason: outgoing.error);
+      expect(
+        journal.batches.expand((batch) => batch),
+        List.generate(files.length, (i) => i),
+      );
+      expect(journal.batches.length, lessThan(files.length));
+      expect(checkpoints.single[0], files.length);
+      expect(checkpoints.single[1], journal.batches.length);
+      final t = transfers.single;
+      expect(t[0], outgoing.total);
+      expect(t[1], 1);
+      expect(t[2], outgoing.total);
+      expect(t[3] <= t[4] && t[4] <= t[5], isTrue);
+      expect(t[7] + t[8], lessThanOrEqualTo(t[4] + 1));
+      expect(t[9], inInclusiveRange(0, 8));
+      final folder = destination.destination(incoming);
+      for (final file in files) {
+        expect(
+          await File(p.join(folder.path, p.basename(file.path))).readAsBytes(),
+          await file.readAsBytes(),
+        );
+      }
+    },
+  );
+
+  test('bundle read failure drains pending leases before retry', () async {
+    var approved = false;
+    await startReceiver(
+      onOffer: (offer) {
+        approved = true;
+        offer.decide(true);
+      },
+    );
+    final files = [
+      for (var i = 0; i < 16; i++) await content('prefetch-$i.bin', 4096 + i),
+    ];
+    var fail = true;
+    var opened = 0, closed = 0, peak = 0;
+    var premature = false;
+    final sender = Sender(
+      source,
+      () => 'Phone',
+      senderId,
+      () {},
+      parallelism: 1,
+      openSource: (path) async {
+        if (!approved) premature = true;
+        final ordinal = opened++;
+        peak = max(peak, opened - closed);
+        if (fail && ordinal == 0) {
+          throw const FileSystemException('Source unavailable');
+        }
+        return (
+          file: File(path),
+          close: () async {
+            await Future<void>.delayed(const Duration(milliseconds: 2));
+            closed++;
+          },
+        );
+      },
+    );
+    final job = await sender.create(
+      peer,
+      await buildManifest(files.map((f) => f.path).toList()),
+      encrypted: true,
+    );
+    await sender.run(job);
+    expect(job.state, JobState.interrupted);
+    expect(opened, inInclusiveRange(2, 8));
+    expect(closed, opened - 1);
+    expect(receiver.jobs[job.id]!.completedFiles, 0);
+    expect(premature, isFalse);
+    fail = false;
+    opened = closed = peak = 0;
+    await sender.run(job);
+    expect(job.state, JobState.complete, reason: job.error);
+    expect(peak, inInclusiveRange(2, 8));
+    expect(closed, files.length);
+    expect(opened, closed);
+    final folder = destination.destination(receiver.jobs[job.id]!);
+    for (final f in files) {
+      expect(
+        await File(p.join(folder.path, p.basename(f.path))).readAsBytes(),
+        await f.readAsBytes(),
+      );
+    }
+  });
+
+  test('declined bundle never starts source prefetch', () async {
+    await startReceiver(accept: false);
+    var opened = 0;
+    final files = [
+      for (var i = 0; i < 12; i++) await content('declined-$i.bin', 256 + i),
+    ];
+    final sender = Sender(
+      source,
+      () => 'Phone',
+      senderId,
+      () {},
+      parallelism: 1,
+      openSource: (path) async {
+        opened++;
+        return (file: File(path), close: null);
+      },
+    );
+    final job = await sender.create(
+      peer,
+      await buildManifest(files.map((f) => f.path).toList()),
+      encrypted: true,
+    );
+    await sender.run(job);
+    expect(offers, 1);
+    expect(opened, 0);
+    expect(job.state, isNot(JobState.complete));
   });
 
   test('a paused file bundle resumes at complete file boundaries', () async {
@@ -1057,6 +1535,317 @@ void main() {
   });
 
   test(
+    'an immediate offer reuses the exact verified probe connection once',
+    () async {
+      await startReceiver(listen: false);
+      final endpoint = await HttpServer.bindSecure(
+        local,
+        0,
+        receiverId.context,
+      );
+      addTearDown(() => endpoint.close(force: true));
+      final ports = <int>[];
+      endpoint.listen((req) async {
+        ports.add(req.connectionInfo!.remotePort);
+        await req.drain<void>();
+        req.response.write(
+          jsonEncode(
+            req.uri.path == '/v1/device'
+                ? {'name': 'Local', 'pin': receiverId.pin}
+                : {
+                    'state': 'declined',
+                    'offsets': [0],
+                  },
+          ),
+        );
+        await req.response.close();
+      });
+      final verified = await probePeer(
+        local,
+        endpoint.port,
+        pin: receiverId.pin,
+      );
+      final sender = Sender(source, () => 'Phone', senderId, () {});
+      final file = await content('reused.bin', 64);
+      for (var i = 0; i < 2; i++) {
+        final job = await sender.create(
+          verified,
+          await buildManifest([file.path]),
+          encrypted: true,
+        );
+        await sender.run(
+          job,
+          endpoint: Peer('Discovered', local, endpoint.port, receiverId.pin),
+        );
+        expect(job.state, JobState.declined, reason: job.error);
+      }
+      expect(ports, hasLength(3));
+      expect(ports[0], ports[1]);
+      expect(ports[2], isNot(ports[0]));
+    },
+  );
+
+  test(
+    'a live recheck uses the exact peer once and validates every reply',
+    () async {
+      await startReceiver(listen: false);
+      final server = await HttpServer.bindSecure(local, 0, receiverId.context);
+      addTearDown(() => server.close(force: true));
+      final ports = <int>[];
+      server.listen((request) async {
+        ports.add(request.connectionInfo!.remotePort);
+        await request.drain<void>();
+        request.response.write(
+          jsonEncode({
+            'name': 'Test',
+            'pin': ports.length == 4 ? senderId.pin : receiverId.pin,
+          }),
+        );
+        await request.response.close();
+      });
+      final original = await probePeer(local, server.port, pin: receiverId.pin);
+      final fresh = await recheckPeer(original);
+      expect(ports[0], ports[1]);
+      await recheckPeer(original);
+      expect(ports[2], isNot(ports[0]));
+      await expectLater(
+        recheckPeer(fresh),
+        throwsA(
+          isA<TransferException>().having((e) => e.status, 'status', 403),
+        ),
+      );
+      expect(ports[3], ports[0]);
+      expect(ports, hasLength(4));
+    },
+  );
+
+  test('a second peer object cannot borrow an idle connection', () async {
+    await startReceiver(listen: false);
+    final server = await HttpServer.bindSecure(local, 0, receiverId.context);
+    addTearDown(() => server.close(force: true));
+    final ports = <int>[];
+    server.listen((request) async {
+      ports.add(request.connectionInfo!.remotePort);
+      await request.drain<void>();
+      request.response.write(
+        jsonEncode({'name': 'Test', 'pin': receiverId.pin}),
+      );
+      await request.response.close();
+    });
+    final saved = await probePeer(local, server.port, pin: receiverId.pin);
+    await recheckPeer(Peer(saved.name, local, server.port, saved.pin));
+    expect(ports[0], isNot(ports[1]));
+    await recheckPeer(saved);
+    expect(ports[2], ports[0]);
+  });
+
+  test('mobile batch workers require compatible peers and large batches', () {
+    int minimum(
+      Map<String, dynamic> caps, {
+      bool mobile = true,
+      int files = 12,
+      int total = 24 * 1024 * 1024,
+    }) => encryptedWorkerMinimum(
+      caps,
+      mobile: mobile,
+      fileCount: files,
+      total: total,
+    );
+    const caps = {'smallWorkerTls': true, 'batchWorkerTls': batchWorkerMinimum};
+    expect(minimum(caps), batchWorkerMinimum);
+    expect(minimum(caps, files: 1), smallWorkerMinimum);
+    expect(minimum(caps, mobile: false), smallWorkerMinimum);
+    expect(minimum(caps, total: maxBundleBytes), smallWorkerMinimum);
+    expect(minimum({'smallWorkerTls': true}), smallWorkerMinimum);
+    expect(minimum({'batchWorkerTls': 0}), compactParallelMinimum);
+    expect(minimum({}), compactParallelMinimum);
+  });
+
+  test('mobile connection authenticates before exposing a socket', () async {
+    await startReceiver();
+    final uri = Uri(
+      scheme: 'https',
+      host: local,
+      port: peer.port,
+      path: '/v1/device',
+    );
+    final impostor = Peer('Wrong', local, peer.port, senderId.pin);
+    final wrong = await connectMobile(impostor, uri);
+    await expectLater(wrong.socket, throwsA(isA<HandshakeException>()));
+    await expectLater(
+      connectMobile(peer, uri.replace(scheme: 'http')),
+      throwsA(isA<HandshakeException>()),
+    );
+    await expectLater(
+      connectMobile(peer, uri.replace(port: 1)),
+      throwsA(isA<HandshakeException>()),
+    );
+    // Serial requests must wait for the first socket to return to the pool
+    // even when the response stream and pool release finish on different ticks.
+    final client = HttpClient()
+      ..maxConnectionsPerHost = 1
+      ..findProxy = ((_) => 'DIRECT')
+      ..connectionFactory = (uri, _, _) => connectMobile(peer, uri);
+    addTearDown(() => client.close(force: true));
+    final timings = <int>[];
+    onTransportReady = (tcp, tls) => timings.addAll([tcp, tls]);
+    addTearDown(() {
+      onTransportReady = null;
+    });
+    for (var i = 0; i < 2; i++) {
+      final response = await (await client.getUrl(uri)).close();
+      expect(response.certificate, isNotNull);
+      final data = jsonDecode(await utf8.decoder.bind(response).join());
+      expect(data['pin'], peer.pin);
+    }
+    expect(timings, hasLength(2));
+    expect(timings, everyElement(isNonNegative));
+  });
+
+  for (final finish in [false, true]) {
+    test(
+      'a fresh pinned endpoint carries a whole small batch (inline finish: $finish)',
+      () async {
+        await startReceiver(listen: false);
+        final server = await HttpServer.bindSecure(
+          local,
+          0,
+          receiverId.context,
+        );
+        addTearDown(() => server.close(force: true));
+        final ports = <int>[];
+        final paths = <String>[];
+        final payload = <int>[];
+        server.listen((req) async {
+          ports.add(req.connectionInfo!.remotePort);
+          paths.add(req.uri.path);
+          await for (final bytes in req) {
+            if (req.uri.path == '/v1/bundle') payload.addAll(bytes);
+          }
+          req.response.write(
+            jsonEncode(switch (req.uri.path) {
+              '/v1/device' => {'name': 'Local', 'pin': receiverId.pin},
+              '/v1/offer' => {
+                'state': 'receiving',
+                'offsets': List.filled(8, 0),
+                'parallelUploads': 4,
+                'bundleUploads': true,
+                'bundleFiles': 8,
+                if (finish) 'finishBundle': true,
+              },
+              '/v1/bundle' => {
+                if (req.headers.value('x-finish-bundle') == '1')
+                  'state': 'complete',
+                'completed': req.headers
+                    .value('x-file-indexes')!
+                    .split(',')
+                    .map(int.parse)
+                    .toList(),
+              },
+              _ => {'state': 'complete'},
+            }),
+          );
+          await req.response.close();
+        });
+        final sender = Sender(source, () => 'Phone', senderId, () {});
+        final files = [
+          for (var i = 0; i < 8; i++) await content('single-$i.bin', 32 + i),
+        ];
+        final saved = Peer('Saved', local, server.port, receiverId.pin);
+        final job = await sender.create(
+          saved,
+          await buildManifest(files.map((f) => f.path).toList()),
+          encrypted: true,
+        );
+        final verified = await probePeer(
+          local,
+          server.port,
+          pin: receiverId.pin,
+        );
+        await sender.run(job, endpoint: verified);
+        expect(job.state, JobState.complete, reason: job.error);
+        expect(job.peer.name, 'Saved');
+        expect(paths, [
+          '/v1/device',
+          '/v1/offer',
+          '/v1/bundle',
+          if (!finish) '/v1/finish',
+        ]);
+        expect(ports.toSet(), hasLength(1));
+        expect(payload, [
+          for (final f in files.reversed) ...await f.readAsBytes(),
+        ]);
+      },
+    );
+  }
+  test(
+    'large photo bundles release read-ahead and preserve every file',
+    () async {
+      await startReceiver();
+      final files = [
+        for (var i = 0; i < 32; i++)
+          await sparseContent('photo-$i.bin', maxBundleFileBytes, first: i),
+      ];
+      final sender = Sender(source, () => 'Phone', senderId, () {});
+      final job = await sender.create(
+        peer,
+        await buildManifest(files.map((f) => f.path).toList()),
+        encrypted: true,
+      );
+      final routes = <String>[];
+      onUploadAcknowledged = routes.add;
+      try {
+        await sender.run(job);
+      } finally {
+        onUploadAcknowledged = null;
+      }
+      expect(job.state, JobState.complete, reason: job.error);
+      expect(routes, List.filled(4, 'bundle'));
+      final incoming = receiver.jobs[job.id]!;
+      expect(incoming.completedFiles, files.length);
+      for (final file in files) {
+        final copy = File(
+          p.join(destination.destination(incoming).path, p.basename(file.path)),
+        );
+        expect(
+          await crypto.sha256.bind(copy.openRead()).single,
+          await crypto.sha256.bind(file.openRead()).single,
+        );
+      }
+    },
+  );
+
+  test('an odd-sized bundle checkpoints the tail before publication', () async {
+    await startReceiver();
+    final files = [
+      for (var i = 0; i < 19; i++) await content('odd-$i.bin', i + 11),
+    ];
+    final sender = Sender(
+      source,
+      () => 'Phone',
+      senderId,
+      () {},
+      parallelism: 1,
+    );
+    final job = await sender.create(
+      peer,
+      await buildManifest(files.map((f) => f.path).toList()),
+      encrypted: true,
+    );
+    await sender.run(job);
+    expect(job.state, JobState.complete, reason: job.error);
+    final incoming = receiver.jobs[job.id]!;
+    expect(incoming.state, JobState.complete);
+    expect(incoming.completedFiles, 19);
+    for (final file in files) {
+      final copy = File(
+        p.join(destination.destination(incoming).path, p.basename(file.path)),
+      );
+      expect(await copy.readAsBytes(), await file.readAsBytes());
+    }
+  });
+
+  test(
     'pausing aborts a stalled upload without advancing the checkpoint',
     () async {
       await startReceiver();
@@ -1208,6 +1997,81 @@ void main() {
       expect(forgotten.autoAccepts(peer.pin), isFalse);
     },
   );
+
+  test(
+    'new Downloads default keeps old records and respects custom folders',
+    () async {
+      await startReceiver();
+      final state = AppState(destination, receiverId, [], 'Device', false);
+      addTearDown(state.dispose);
+      final file = await content('small.txt', 2048);
+      final sender = Sender(source, () => 'Phone', senderId, () {});
+      Future<Job> transfer() async {
+        final job = await sender.create(
+          peer,
+          await buildManifest([file.path]),
+          encrypted: true,
+        );
+        await sender.run(job);
+        expect(job.state, JobState.complete, reason: job.error);
+        return job;
+      }
+
+      final old = await transfer();
+      final downloads = await temporary.createTemp('Local Downloads ');
+      final path = p.join(await downloads.resolveSymbolicLinks(), 'Bytween');
+      await destination.configureDownloads(downloads);
+      expect(destination.saveFolder.path, path);
+      expect(await Directory(path).exists(), isFalse);
+      final current = await transfer();
+      final custom = await temporary.createTemp('Special ');
+      await state.setSaveFolder(custom.path);
+      final chosen = await transfer();
+      await state.setSaveFolder(null);
+      expect(destination.saveFolder.path, path);
+      final restored = Journal(destination.root, destination.received);
+      final records = await restored.read();
+      for (final e in {
+        old.id: destination.received.path,
+        current.id: path,
+        chosen.id: await custom.resolveSymbolicLinks(),
+      }.entries) {
+        final folder = restored.destination(
+          records.singleWhere((job) => job.id == e.key),
+        );
+        expect(folder.parent.path, e.value);
+        expect(
+          await File(p.join(folder.path, 'small.txt')).readAsBytes(),
+          await file.readAsBytes(),
+        );
+      }
+    },
+  );
+
+  test('missing Downloads and existing files or links never redirect received data', () async {
+    final downloads = Directory(p.join(temporary.path, 'missing'));
+    await destination.configureDownloads(downloads);
+    expect(destination.saveFolder, destination.received);
+    await downloads.create();
+    final path = p.join(downloads.path, 'Bytween');
+    final existing = await File(path).writeAsString('original');
+    await destination.configureDownloads(downloads);
+    expect(destination.saveFolder, destination.received);
+    expect(await existing.readAsString(), 'original');
+    if (!Platform.isWindows) {
+      final other = await temporary.createTemp('other');
+      await existing.delete();
+      await destination.configureDownloads(downloads);
+      await Link(path).create(other.path);
+      await expectLater(
+        destination.prepareSaveFolder(),
+        throwsA(isA<FileSystemException>()),
+      );
+      await destination.configureDownloads(downloads);
+      expect(destination.saveFolder, destination.received);
+      expect(await other.list().length, 0);
+    }
+  });
 
   test(
     'selected folder sticks to each batch across changes and restart',

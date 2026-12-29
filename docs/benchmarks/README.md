@@ -1,3 +1,5 @@
+[Historical comparison tables and sources](previous-comparisons.md)
+
 > This report covers the earlier implementation. See the [parallel transfers and TV results](parallel.md) for the current development build.
 
 # Transfer lab · 14 December 2026

@@ -51,13 +51,19 @@ Future<void> runLab(
   final receive = args.first == 'receive';
   final role = receive ? (old ? 'old' : 'rx') : 'tx';
   final journal = Journal(Directory('$role-state'), Directory('$role-files'));
-  await journal.initialize();
   final certificate = File('$role.crt');
   final key = File('$role.key');
-  final identity = certificate.existsSync()
-      ? Identity(certificate.readAsStringSync(), key.readAsStringSync())
-      : Identity.generate();
-  if (!certificate.existsSync()) {
+  onSetupPhase?.call('initStart');
+  final existing = await journal.initializeWith<Identity?>(() {
+    final saved = certificate.existsSync()
+        ? Identity(certificate.readAsStringSync(), key.readAsStringSync())
+        : null;
+    onSetupPhase?.call('identityRead');
+    return saved;
+  });
+  onSetupPhase?.call('initReady');
+  final identity = existing ?? Identity.generate();
+  if (existing == null) {
     key.writeAsStringSync(identity.privateKey);
     certificate.writeAsStringSync(identity.certificate);
   }
@@ -97,7 +103,7 @@ Future<void> runLab(
     }
     throw StateError('Unexpected connection');
   }
-  final peer = await probePeer(host, port, pin: pin);
+  if (mode == 'resume') await probePeer(host, port, pin: pin);
   final sender =
       makeSender?.call(journal, identity) ??
       Sender(journal, () => 'Lab sender', identity, () {});
@@ -105,11 +111,9 @@ Future<void> runLab(
       ? (await journal.read()).singleWhere(
           (job) => job.state == JobState.interrupted,
         )
-      : await sender.create(
-          peer,
-          await buildManifest([args[1]]),
-          encrypted: mode != 'plain',
-        );
+      : await sender.createVerified(Peer('Lab receiver', host, port, pin), [
+          args[1],
+        ], encrypted: mode != 'plain');
   if (mode == 'interrupt') File('sender.pid').writeAsStringSync('$pid');
   await sender.run(job);
   if (mode == 'decline' && job.state == JobState.declined) return;

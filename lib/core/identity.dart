@@ -7,6 +7,7 @@ import 'package:basic_utils/basic_utils.dart';
 import 'package:crypto/crypto.dart' as crypto;
 
 import 'models.dart';
+import 'offer_signatures.dart';
 
 class Identity {
   Identity(this.certificate, this.privateKey)
@@ -21,13 +22,33 @@ class Identity {
   ) => utf8.encode(jsonEncode(['bytween-offer-v1', receiverPin, offer]));
 
   String sign(String receiverPin, Map<String, dynamic> offer) =>
-      CryptoUtils.ecSignatureToBase64(
-        CryptoUtils.ecSign(
-          CryptoUtils.ecPrivateKeyFromPem(privateKey),
-          signedBytes(receiverPin, offer),
-          algorithmName: 'SHA-256/ECDSA',
-        ),
-      );
+      _signBytes(signedBytes(receiverPin, offer));
+
+  /// Encode the file list once. Only JSON encoder output is interpolated,
+  /// and exactly the same object bytes go into the signature and envelope.
+  /// Older receivers reconstruct the signed array using [signedBytes].
+  Uint8List encodeSignedOffer(String receiverPin, Map<String, dynamic> offer) {
+    final body = jsonEncode(offer);
+    final message = utf8.encode(
+      '["bytween-offer-v1",${jsonEncode(receiverPin)},$body]',
+    );
+    final signature = _signBytes(message);
+    return utf8.encode(
+      '{"offer":$body,"certificate":${jsonEncode(certificate)},'
+      '"signature":${jsonEncode(signature)}}',
+    );
+  }
+
+  String _signBytes(Uint8List bytes) {
+    return offerSignatures?.sign(privateKey, bytes) ??
+        CryptoUtils.ecSignatureToBase64(
+          CryptoUtils.ecSign(
+            CryptoUtils.ecPrivateKeyFromPem(privateKey),
+            bytes,
+            algorithmName: 'SHA-256/ECDSA',
+          ),
+        );
+  }
 
   /// Verified results by hash of (certificate, signature, signed bytes).
   /// ECDSA in pure Dart is slow; a repeated capability or request is free.
@@ -59,13 +80,13 @@ class Identity {
     } catch (_) {
       return false;
     }
-    final key = crypto.sha256.convert([
-      ...utf8.encode(certificate),
-      0,
-      ...utf8.encode(signature),
-      0,
-      ...signed,
-    ]).toString();
+    final keyBytes = BytesBuilder(copy: false)
+      ..add(utf8.encode(certificate))
+      ..addByte(0)
+      ..add(utf8.encode(signature))
+      ..addByte(0)
+      ..add(signed);
+    final key = crypto.sha256.convert(keyBytes.takeBytes()).toString();
     final cached = _verified.remove(key);
     if (cached != null) {
       _verified[key] = cached;
@@ -100,7 +121,16 @@ class Identity {
     Map<String, dynamic> offer,
   ) {
     try {
-      if (certificatePin(certificate) != offer['pin']) return false;
+      final der = CryptoUtils.getBytesFromPEMString(certificate);
+      if (digest(der) != offer['pin']) return false;
+      // Parse the same pinned bytes once in the native library when available.
+      // A signature mismatch is final. Older libraries retain the Dart parser.
+      final verified = offerSignatures?.verifyCertificate(
+        der,
+        signed,
+        signature,
+      );
+      if (verified != null) return verified;
       final metadata = X509Utils.x509CertificateFromPem(certificate);
       final key = metadata.tbsCertificate!.subjectPublicKeyInfo;
       if (key.algorithm != '1.2.840.10045.2.1' ||
@@ -112,12 +142,13 @@ class Identity {
         for (var i = 0; i < hex.length; i += 2)
           int.parse(hex.substring(i, i + 2), radix: 16),
       ]);
-      return CryptoUtils.ecVerifyBase64(
-        CryptoUtils.ecPublicKeyFromDerBytes(bytes),
-        signed,
-        signature,
-        algorithm: 'SHA-256/ECDSA',
-      );
+      return offerSignatures?.verify(bytes, signed, signature) ??
+          CryptoUtils.ecVerifyBase64(
+            CryptoUtils.ecPublicKeyFromDerBytes(bytes),
+            signed,
+            signature,
+            algorithm: 'SHA-256/ECDSA',
+          );
     } catch (_) {
       return false;
     }

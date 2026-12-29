@@ -1,0 +1,66 @@
+name: Additional Linux comparisons
+on:
+  push:
+    branches: [perf/stream-v1]
+permissions:
+  contents: read
+jobs:
+  paired:
+    strategy:
+      fail-fast: false
+      matrix:
+        peer: [LocalSend, Syncthing]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      LANE_TEST: 1
+      SPEED_TEST: 1
+      EXTENDED_LAB: ${{ matrix.peer }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.50.1'
+          cache: true
+      - uses: actions/setup-go@v6
+        with:
+          go-version: '1.27.5'
+          cache: false
+      - name: Build the transfer engine
+        run: |
+          flutter pub get --enforce-lockfile
+          bash tool/build-lanes.sh linux build/lab/lib
+          dart compile exe tool/lab/worker_peer.dart -o build/lab/peer
+          sudo apt-get update -qq
+          sudo apt-get install -y iproute2 ethtool
+      - name: Verify LocalSend CLI
+        if: matrix.peer == 'LocalSend'
+        working-directory: build/lab
+        run: |
+          curl -fsSL --retry 3 -o cli.tar.gz https://github.com/localsend/localsend/releases/download/v1.19.1/LocalSend-CLI-1.19.1-linux-x86-64.tar.gz
+          echo "25c1c91cfb2f13cbe316441f087887174dad9891975d4005306af12461d590b2  cli.tar.gz" | sha256sum -c -
+          tar -xzf cli.tar.gz
+          find . -name localsend-cli -type f -exec install -m 755 {} ls-cli \;
+          ./ls-cli --version
+      - name: Verify Syncthing
+        if: matrix.peer == 'Syncthing'
+        working-directory: build/lab
+        run: |
+          curl -fsSL --retry 3 -o sync.tar.gz https://github.com/syncthing/syncthing/releases/download/v1.29.6/syncthing-linux-amd64-v1.29.6.tar.gz
+          echo "422ae49c7f35a8b786596c73f6968fcb79fd50dfa559cf17dbb0cdf07e3b2537  sync.tar.gz" | sha256sum -c -
+          tar -xzf sync.tar.gz --strip-components=1 syncthing-linux-amd64-v1.29.6/syncthing
+          ./syncthing --version
+      - name: Alternate order and verify every file
+        run: |
+          set -o pipefail
+          bash tool/lab/run.sh | tee build/results.log
+          grep '^SAMPLE ' build/results.log | cut -c8- > build/paired.jsonl
+          test "$(wc -l < build/paired.jsonl)" -eq 42
+      - uses: actions/upload-artifact@v4
+        with:
+          name: paired-${{ matrix.peer }}
+          path: build/paired.jsonl
+          retention-days: 7
+          if-no-files-found: error

@@ -1,0 +1,75 @@
+name: Check unsigned Android reproducibility
+on: [workflow_dispatch, workflow_call]
+permissions:
+  contents: read
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        copy: [first, second]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: actions/setup-go@v6
+        with:
+          go-version: '1.27.5'
+          cache: false
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.50.1'
+          cache: false
+      - name: Build the unsigned F-Droid variant
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;36.0.0" "ndk;28.2.13676358"
+          python3 -B tool/build_fdroid.py
+          sha256sum build/fdroid/Bytween-unsigned.apk > digest.txt
+          cat digest.txt
+          sha256sum /proc/sys/kernel/random/boot_id | cut -d ' ' -f1 > host.txt
+          python3 - <<'PYCODE'
+          from hashlib import sha256
+          from zipfile import ZipFile
+          with ZipFile('build/fdroid/Bytween-unsigned.apk') as apk, open('entries.txt', 'w') as out:
+              for name in sorted(apk.namelist()):
+                  print(sha256(apk.read(name)).hexdigest(), name, file=out)
+          PYCODE
+      - uses: actions/upload-artifact@v4
+        with:
+          name: digest-${{ matrix.copy }}
+          path: |
+            digest.txt
+            host.txt
+            entries.txt
+          if-no-files-found: error
+  compare:
+    needs: build
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: digest-first
+          path: evidence/digest-first
+      - uses: actions/download-artifact@v4
+        with:
+          name: digest-second
+          path: evidence/digest-second
+      - name: Require identical APK digests on both hosts
+        run: |
+          set -euo pipefail
+          for copy in first second; do
+            grep -Ex '[a-f0-9]{64}' "evidence/digest-$copy/host.txt"
+            grep -Ex '[a-f0-9]{64}  build/fdroid/Bytween-unsigned.apk' "evidence/digest-$copy/digest.txt"
+          done
+          test "$(cat evidence/digest-first/host.txt)" != "$(cat evidence/digest-second/host.txt)"
+          diff -u evidence/digest-first/entries.txt evidence/digest-second/entries.txt
+          diff -u evidence/digest-first/digest.txt evidence/digest-second/digest.txt
+          cat evidence/digest-first/digest.txt

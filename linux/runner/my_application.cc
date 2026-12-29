@@ -10,6 +10,9 @@ struct _MyApplication {
   char** dart_entrypoint_arguments;
   FlMethodChannel* attention_channel;
   FlMethodChannel* fullscreen_channel;
+  FlMethodChannel* files_channel;
+  GPtrArray* shared_paths;
+  gboolean rejected_share;
 };
 
 G_DEFINE_TYPE(MyApplication, my_application, GTK_TYPE_APPLICATION)
@@ -67,10 +70,81 @@ static void fullscreen_cb(FlMethodChannel* channel, FlMethodCall* call,
   fl_method_call_respond_success(call, reply, nullptr);
 }
 
+// Keep complete selections until Flutter asks for them. A cold start can
+// receive an open event before the engine or its Dart handler exists.
+static constexpr guint kMaxSharedPaths = 1024;
+
+static gboolean queue_share(GPtrArray* pending, GFile** files, gint count) {
+  if (count <= 0 || static_cast<guint>(count) > kMaxSharedPaths - pending->len) {
+    return FALSE;
+  }
+  g_autoptr(GPtrArray) paths = g_ptr_array_new_with_free_func(g_free);
+  for (int i = 0; i < count; ++i) {
+    g_autofree gchar* path = g_file_get_path(files[i]);
+    if (!path || !g_path_is_absolute(path) || !g_utf8_validate(path, -1, nullptr)) {
+      return FALSE;
+    }
+    g_ptr_array_add(paths, g_steal_pointer(&path));
+  }
+  g_ptr_array_extend_and_steal(pending, g_steal_pointer(&paths));
+  return TRUE;
+}
+
+static void files_cb(FlMethodChannel* channel, FlMethodCall* call,
+                     gpointer user_data) {
+  MyApplication* self = MY_APPLICATION(user_data);
+  if (strcmp(fl_method_call_get_name(call), "takeSharedItems") != 0) {
+    fl_method_call_respond_not_implemented(call, nullptr);
+    return;
+  }
+  if (self->rejected_share) {
+    self->rejected_share = FALSE;
+    fl_method_call_respond_error(call, "invalid_selection",
+        "Select up to 1024 local files or folders with UTF-8 names.",
+        nullptr, nullptr);
+    if (self->shared_paths->len > 0) {
+      fl_method_channel_invoke_method(channel, "shareAvailable", nullptr,
+                                      nullptr, nullptr, nullptr);
+    }
+    return;
+  }
+  g_autoptr(FlValue) result = fl_value_new_map();
+  FlValue* paths = fl_value_new_list();
+  for (guint i = 0; i < self->shared_paths->len; ++i) {
+    auto* path = static_cast<const gchar*>(g_ptr_array_index(self->shared_paths, i));
+    fl_value_append_take(paths, fl_value_new_string(path));
+  }
+  fl_value_set_string_take(result, "paths", paths);
+  if (fl_method_call_respond_success(call, result, nullptr)) {
+    g_ptr_array_set_size(self->shared_paths, 0);
+  }
+}
+
+static void my_application_open(GApplication* application, GFile** files,
+                                gint count, const gchar* hint) {
+  MyApplication* self = MY_APPLICATION(application);
+  if (!queue_share(self->shared_paths, files, count)) self->rejected_share = TRUE;
+  const bool running = self->files_channel != nullptr;
+  g_application_activate(application);
+  if (running) {
+    fl_method_channel_invoke_method(self->files_channel, "shareAvailable",
+                                    nullptr, nullptr, nullptr, nullptr);
+  }
+}
+
 // Implements GApplication::activate.
 static void my_application_activate(GApplication* application) {
   MyApplication* self = MY_APPLICATION(application);
 
+  GtkWindow* existing = gtk_application_get_active_window(GTK_APPLICATION(self));
+  if (!existing) {
+    GList* windows = gtk_application_get_windows(GTK_APPLICATION(self));
+    if (windows) existing = GTK_WINDOW(windows->data);
+  }
+  if (existing) {
+    gtk_window_present(existing);
+    return;
+  }
   GtkWindow* window =
       GTK_WINDOW(gtk_application_window_new(GTK_APPLICATION(application)));
   gtk_window_set_default_size(window, 1280, 720);
@@ -113,6 +187,12 @@ static void my_application_activate(GApplication* application) {
   fl_register_plugins(FL_PLUGIN_REGISTRY(view));
 
   g_autoptr(FlStandardMethodCodec) codec = fl_standard_method_codec_new();
+  g_clear_object(&self->files_channel);
+  self->files_channel = fl_method_channel_new(
+      fl_engine_get_binary_messenger(fl_view_get_engine(view)),
+      "io.github.appsformac.bytween/files", FL_METHOD_CODEC(codec));
+  fl_method_channel_set_method_call_handler(self->files_channel, files_cb, self,
+                                            nullptr);
   g_clear_object(&self->attention_channel);
   self->attention_channel = fl_method_channel_new(
       fl_engine_get_binary_messenger(fl_view_get_engine(view)),
@@ -134,8 +214,27 @@ static gboolean my_application_local_command_line(GApplication* application,
                                                   gchar*** arguments,
                                                   int* exit_status) {
   MyApplication* self = MY_APPLICATION(application);
-  // Strip out the first argument as it is the binary name.
-  self->dart_entrypoint_arguments = g_strdupv(*arguments + 1);
+  // Menu launchers use %F, which supplies a separate absolute path per item.
+  // Keep filenames away from both shell parsing and Flutter engine flags.
+  gchar** args = *arguments + 1;
+  const bool share = g_strcmp0(args[0], "--share") == 0;
+  g_autoptr(GPtrArray) files = g_ptr_array_new_with_free_func(g_object_unref);
+  if (share) {
+    for (guint i = 1; args[i]; ++i) {
+      if (!g_path_is_absolute(args[i]) || !g_utf8_validate(args[i], -1, nullptr)) {
+        g_printerr("Bytween needs absolute local paths with UTF-8 names.\n");
+        *exit_status = 1;
+        return TRUE;
+      }
+      g_ptr_array_add(files, g_file_new_for_path(args[i]));
+    }
+    if (files->len == 0) {
+      *exit_status = 1;
+      return TRUE;
+    }
+  } else {
+    self->dart_entrypoint_arguments = g_strdupv(args);
+  }
 
   g_autoptr(GError) error = nullptr;
   if (!g_application_register(application, nullptr, &error)) {
@@ -144,7 +243,12 @@ static gboolean my_application_local_command_line(GApplication* application,
     return TRUE;
   }
 
-  g_application_activate(application);
+  if (share) {
+    g_application_open(application, reinterpret_cast<GFile**>(files->pdata),
+                       static_cast<gint>(files->len), "");
+  } else {
+    g_application_activate(application);
+  }
   *exit_status = 0;
 
   return TRUE;
@@ -171,6 +275,8 @@ static void my_application_shutdown(GApplication* application) {
 // Implements GObject::dispose.
 static void my_application_dispose(GObject* object) {
   MyApplication* self = MY_APPLICATION(object);
+  g_clear_object(&self->files_channel);
+  g_clear_pointer(&self->shared_paths, g_ptr_array_unref);
   g_clear_pointer(&self->dart_entrypoint_arguments, g_strfreev);
   g_clear_object(&self->attention_channel);
   g_clear_object(&self->fullscreen_channel);
@@ -178,6 +284,7 @@ static void my_application_dispose(GObject* object) {
 }
 
 static void my_application_class_init(MyApplicationClass* klass) {
+  G_APPLICATION_CLASS(klass)->open = my_application_open;
   G_APPLICATION_CLASS(klass)->activate = my_application_activate;
   G_APPLICATION_CLASS(klass)->local_command_line =
       my_application_local_command_line;
@@ -186,7 +293,9 @@ static void my_application_class_init(MyApplicationClass* klass) {
   G_OBJECT_CLASS(klass)->dispose = my_application_dispose;
 }
 
-static void my_application_init(MyApplication* self) {}
+static void my_application_init(MyApplication* self) {
+  self->shared_paths = g_ptr_array_new_with_free_func(g_free);
+}
 
 MyApplication* my_application_new() {
   // Set the program name to the application ID, which helps various systems
@@ -197,5 +306,5 @@ MyApplication* my_application_new() {
 
   return MY_APPLICATION(g_object_new(my_application_get_type(),
                                      "application-id", APPLICATION_ID, "flags",
-                                     G_APPLICATION_NON_UNIQUE, nullptr));
+                                     G_APPLICATION_HANDLES_OPEN, nullptr));
 }

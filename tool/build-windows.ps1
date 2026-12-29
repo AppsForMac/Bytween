@@ -29,6 +29,9 @@ try {
         throw 'The installer bundle is missing bytween.exe.'
     }
 
+    & "$PSScriptRoot/windows-lanes.ps1" -OutputDirectory 'build/windows-lanes'
+    Copy-Item 'build/windows-lanes/bytween_lanes.dll' $bundle
+
     $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
     if (Test-Path $vswhere) {
         $runtime = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -find 'VC\Redist\MSVC\**\x64\Microsoft.VC143.CRT\msvcp140.dll' |

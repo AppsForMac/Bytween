@@ -71,7 +71,7 @@ class Receiver:
                 break
             if not chunk:
                 break
-            self.tail = (self.tail + chunk)[-2800:]
+            self.tail = (self.tail + chunk)[-4096:]
             buf = (buf + chunk)[-4096:]
             if b'Ready' in buf:
                 self.ready.set()
@@ -86,12 +86,12 @@ def digest_tree(root):
             for f in sorted(root.rglob('*')) if f.is_file()}
 
 
-def source(count, size):
+def source(count, size, seed=710):
     path = Path('src')
     if path.exists():
         shutil.rmtree(path)
     path.mkdir()
-    rng = random.Random(710)
+    rng = random.Random(seed)
     for i in range(count):
         file = path / ('blob.bin' if count == 1 else f'tree/d{i % 4}/f{i:03}.bin')
         file.parent.mkdir(exist_ok=True, parents=True)
@@ -102,6 +102,13 @@ def source(count, size):
 
 
 def destination(tool):
+    if tool == 'WireFerry':
+        return Path(tool) / 'Sender'
+    if tool == 'stable':
+        root=Path('old-files')
+        batches=[p for p in root.iterdir() if p.is_dir() and p.name!='.incoming']
+        check(len(batches)==1,'stable batch missing')
+        return batches[0]
     if tool not in BT:
         return Path(tool)
     root = Path('old-files') if tool in ('Bytween-1.0','previous', 'old-rx') else RX
@@ -161,10 +168,29 @@ def croc_copy(path):
     return CLOCK() - start
 
 
+def startup_details(setup, launch, output):
+    # Capture after verification. A PTY can split a line across reads.
+    # An offer is printed only after the approval prompt has been answered.
+    setup['launch'] = setup.pop('mainAt') - launch
+    lines = [line.split() for line in output.splitlines()]
+    offer, = [fields[1:] for fields in lines if fields[:1] == [b'OFFER_US']]
+    setup['read'], setup['verify'], setup['prepare'] = map(int, offer)
+    layouts = [fields[1:] for fields in lines if fields[:1] == [b'LAYOUT_US']]
+    if layouts:
+        layout, = layouts
+        setup['layoutBytes'], setup['layoutMode'], setup['layoutUs'] = map(int, layout)
+    return [list(map(int, fields[1:])) for fields in lines if fields[:1] == [b'RANGE_US']]
+
+
 def transfer(tool, path, expected, *, blocked=False):
+    # Reset before any fast return, including croc's separate command.
+    transfer.setup_us = None
+    transfer.native_ranges = 0
     dest = f'{IP}:{WORK}/{tool}/'
     commands = {
         'Bytween': [PEER, 'send', path],
+        'WireFerry': [str(BIN/'wireferry'), 'send', IP, '41817', path],
+        'stable': [str(BIN/'stable/peer'), 'send', path, '--old'],
         'clear': [PEER, 'plain', path],
         'previous': [OLD, 'send', path, '--old'],
         'tar-TCP': ['bash','-o','pipefail','-c','tar -C src -cf - "$1" | socat -u - TCP:10.71.0.2:49200','tar',path.name],
@@ -192,6 +218,10 @@ def transfer(tool, path, expected, *, blocked=False):
     if receiver:
         receiver.approved = None
     command = endpoint('tx', *commands[tool])
+    trace = tool == 'Bytween' and os.getenv('SPEED_TEST')
+    if trace:
+        receiver.tail = b''
+    launch = time.time_ns() // 1000
     start = CLOCK()
     proc = sp.run(command, capture_output=True, timeout=90)
     if tool=='tar-TCP':
@@ -202,6 +232,16 @@ def transfer(tool, path, expected, *, blocked=False):
             print(receiver.tail)
         raise RuntimeError(f'{tool}: {proc.stdout[-800:]!r} {proc.stderr[-800:]!r}')
     layout = verify(tool, expected)
+    if tool == 'Bytween':
+        for line in proc.stdout.splitlines():
+            if line.startswith(b'WORKERS OK '):
+                transfer.native_ranges = int(line.split()[-1])
+            if line.startswith(b'SETUP_US '):
+                transfer.setup_us = json.loads(line.split(None, 1)[1])
+    if trace:
+        transfer.range_us = startup_details(transfer.setup_us, launch, receiver.tail)
+    if os.getenv('SPEED_TEST') and tool == 'Bytween' and len(expected) == 128:
+        check(b'WORKERS OK 4' in proc.stdout.splitlines(), 'Expected four native bundles')
     if os.getenv('LANE_TEST') and tool in ('Bytween','clear') and len(expected)==1 and path.stat().st_size>=24*MIB:
         check((b'WORKERS OK' in proc.stdout) != blocked, 'Unexpected worker state '+str(proc.stdout))
     return round(end - start, 6), round(end - receiver.approved, 6) if receiver else None, layout
@@ -264,8 +304,99 @@ def compare(profile, count, size):
                        tool=tool, seconds=elapsed, after_approval=accepted, verified=True, layout=layout)
             if os.getenv('LANE_TEST'):
                 row['sync']=verify.sync
+            if transfer.setup_us:
+                row['setup_us'] = transfer.setup_us
+            if os.getenv('SPEED_TEST') and tool == 'Bytween':
+                check(transfer.setup_us is not None, 'Missing setup trace')
+                row['native_ranges'] = transfer.native_ranges
+                row['range_us'] = transfer.range_us
             print('SAMPLE', json.dumps(row, separators=(',', ':')))
 
+
+if os.getenv('EXTENDED_LAB'):
+    rival = os.environ['EXTENDED_LAB']
+    check(rival in ('LocalSend', 'Syncthing') and os.getenv('LANE_TEST')
+          and os.getenv('SPEED_TEST'), 'Invalid comparison')
+    for directory in ('tx', 'rx'):
+        Path(directory).mkdir()
+    receivers = {'Bytween': Receiver(PEER, 'receive', '--trace-setup')}
+    check(receivers['Bytween'].ready.wait(12), 'Receiver not ready')
+    if rival == 'LocalSend':
+        Path(rival).mkdir()
+        receivers[rival] = Receiver(LS, '--alias', 'Target', '--destination', str(WORK / rival))
+        time.sleep(2)
+        check(receivers[rival].proc.poll() is None, 'CLI startup failed')
+    else:
+        from sync_peer import FolderPair
+        pair = FolderPair(endpoint, str(BIN / 'syncthing'),
+                          dict(tx='tcp://10.71.0.1:22000', rx='tcp://10.71.0.2:22000'))
+
+    # Distinct deterministic bytes prevent reuse of a prior sync's blocks.
+    # One warm-up and six measured pairs, three starts per tool per case.
+    for case, (count, size) in enumerate([(1, 8*MIB), (1, 64*MIB), (128, 65536)]):
+        for trial in range(7):
+            seed = 710 + 10*case + trial
+            path, expected = source(count, size, seed)
+            if rival == 'Syncthing':
+                shutil.copytree('src', 'pending')
+                check(digest_tree(Path('pending')) == expected, 'Staging mismatch')
+            order = ['Bytween', rival]
+            if trial % 2:
+                order.reverse()
+            for pos, tool in enumerate(order):
+                row = dict(tool=tool, trial=trial, position=pos, files=count, each=size,
+                           seed=seed, sha256=expected, revision=os.environ['GITHUB_SHA'])
+                if tool == 'Syncthing':
+                    # A running sync service has no sender return time. Include
+                    # the move into the share, immediate rescan and visibility.
+                    dest, elapsed = pair.deliver(Path('pending'), 'batch'+str(seed), expected, size)
+                    files = [dest / name for name in expected]
+                    start = CLOCK()
+                    for file in files:
+                        with file.open('rb') as received:
+                            os.fsync(received.fileno())
+                    sync = CLOCK() - start
+                    check(digest_tree(dest) == expected, 'Folder tree or hash mismatch')
+                    row.update(visible=elapsed, sync=sync, layout='preserved')
+                else:
+                    elapsed, after, layout = transfer(tool, path, expected)
+                    row.update(seconds=elapsed, after=after, sync=verify.sync, layout=layout)
+                    if tool == 'Bytween':
+                        row.update(setup=transfer.setup_us, ranges=transfer.range_us,
+                                   workers=transfer.native_ranges)
+                row['verified'] = True
+                print('SAMPLE', json.dumps(row, separators=(',', ':')))
+    sys.exit(0)
+
+
+if os.getenv('SPEED_TEST'):
+    TOOLS=('Bytween','WireFerry','stable','croc')
+    BT.add('stable')
+    for directory in ('tx','rx','croc','WireFerry'):
+        Path(directory).mkdir()
+    receivers={
+        'Bytween':Receiver(PEER,'receive','--trace-setup'),
+        'stable':Receiver(str(BIN/'stable/peer'),'receive','--old'),
+        'WireFerry':Receiver(str(BIN/'wireferry'),'receive',IP,'41817',str(WORK/'WireFerry')),
+    }
+    for server in receivers.values():
+        check(server.ready.wait(12),server.tail)
+    relay=sp.Popen(endpoint('rx', CROC,'relay'),stdout=sp.DEVNULL,stderr=sp.DEVNULL)
+    time.sleep(1)
+    if os.getenv('INCLUDE_LOCALSEND') == 'true':
+        # All five tools see the same payloads and traffic shaping on this host.
+        # The rotation moves three places each round, visiting every position.
+        TOOLS += ('LocalSend',)
+        Path('LocalSend').mkdir()
+        receivers['LocalSend'] = Receiver(LS, '--alias', 'Target', '--destination', str(WORK / 'LocalSend'))
+        time.sleep(1)
+        check(receivers['LocalSend'].proc.poll() is None, 'LocalSend startup failed')
+    for count,size in [(1,128*MIB),(1,512*MIB),(128,65536),(4,64*MIB),(1,1024*MIB)]:
+        compare('uncapped',count,size)
+    shape('delay','10ms','rate','100mbit','loss','0.1%')
+    compare('constrained',1,32*MIB)
+    compare('constrained',32,65536)
+    sys.exit(0)
 
 if os.getenv('LANE_TEST'):
     TOOLS=('Bytween','previous','croc','clear','tar-TCP','LocalSend','SCP','rsync','rclone','tar-SSH')
