@@ -62,7 +62,7 @@ final class TransferDock {
           title: data["title"] as? String ?? "",
           percent: data["percent"] as? Int ?? 0,
           draftCount: data["draftCount"] as? Int ?? 0)
-        setEnabled(data["enabled"] as? Bool ?? true)
+        setEnabled(data["enabled"] as? Bool ?? false)
         result(nil)
       case "setEnabled":
         setEnabled(call.arguments as? Bool ?? false)

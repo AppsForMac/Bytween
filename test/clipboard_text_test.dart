@@ -125,6 +125,35 @@ void main() {
       expect(calls.length, 1);
     },
   );
+  testWidgets(
+    'Paste text previews once, allows editing and never sends on cancel',
+    (tester) async {
+      final context = await screen(tester);
+      final pending = composeClipboardText(context, paste: true);
+      await tester.pumpAndSettle();
+      expect(calls.single.method, 'Clipboard.getData');
+      expect(
+        tester.widget<TextField>(find.byType(TextField)).controller!.text,
+        sample,
+      );
+      await tester.enterText(find.byType(TextField), 'Updated');
+      await tester.tap(find.text('Cancel'));
+      await tester.pumpAndSettle();
+      expect(await pending, isNull);
+      final shared = composeClipboardText(
+        context,
+        initial: 'Do not replace',
+        paste: true,
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Do not replace'), findsOneWidget);
+      await tester.tap(find.text('Add to transfer'));
+      await tester.pumpAndSettle();
+      expect(await shared, 'Do not replace');
+      expect(calls, hasLength(1));
+    },
+  );
+
   testWidgets('preview writes only after explicit copy', (tester) async {
     final context = await screen(tester);
     for (final accept in [false, true]) {

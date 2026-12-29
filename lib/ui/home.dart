@@ -13,6 +13,7 @@ import '../core/models.dart';
 import '../core/pickup.dart';
 import '../core/receiver.dart';
 import '../core/sender.dart';
+import 'chat.dart';
 import 'clipboard_text.dart';
 import 'connect_device.dart';
 import 'desktop_dock.dart';
@@ -95,9 +96,27 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     (Icons.send_outlined, 'Send'),
     (Icons.swap_vert_rounded, 'Transfers'),
     (Icons.settings_outlined, 'Settings'),
+    (Icons.forum_outlined, 'Chats'),
   ];
   static const sendPageIndex = 0;
   static const transfersPageIndex = 1;
+  static const chatsPageIndex = 3;
+
+  void _openChat(Peer peer) {
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (route) => DirectChat(
+          app: app,
+          peer: peer,
+          transfers: () {
+            Navigator.of(route).pop();
+            _navigate(transfersPageIndex, transferDevice: peer.pin);
+          },
+        ),
+      ),
+    );
+  }
+
   StreamSubscription<String>? _shellNavigation;
   bool _openingSheet = false;
 
@@ -105,6 +124,8 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    final life = WidgetsBinding.instance.lifecycleState;
+    app.chat.foreground(life == null || life == AppLifecycleState.resumed);
     unawaited(runNetworkSelfCheck(context, app)); // v3 winreach
     if (DesktopDock.supported) {
       _desktopDock = DesktopDock(
@@ -200,7 +221,12 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
   void _askAboutCancelledFiles() {
     if (!mounted || _choosingFiles) return;
     final job = app.receiver.jobs.values
-        .where((j) => j.fileChoicePending && !_askedAboutFiles.contains(j.id))
+        .where(
+          (j) =>
+              !j.chat &&
+              j.fileChoicePending &&
+              !_askedAboutFiles.contains(j.id),
+        )
         .firstOrNull;
     if (job == null) return;
     _choosingFiles = true;
@@ -234,6 +260,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    app.chat.foreground(state == AppLifecycleState.resumed);
     if (state == AppLifecycleState.resumed) {
       unawaited(action(app.refreshNetwork));
       unawaited(app.checkReceive());
@@ -412,11 +439,15 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     }
   }
 
-  Future<void> addText({String initial = ''}) async {
+  Future<void> addText({String initial = '', bool paste = false}) async {
     if (!mounted || working) return;
     setState(() => working = true);
     try {
-      final text = await composeClipboardText(context, initial: initial);
+      final text = await composeClipboardText(
+        context,
+        initial: initial,
+        paste: paste,
+      );
       if (!mounted || text == null) return;
       final path = await stageClipboardText(app.journal, text);
       if (!mounted) {
@@ -814,6 +845,10 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
                                   confirm: confirm,
                                 ),
                               sendPageIndex => sendPage(desktop, qr, pinFooter),
+                              chatsPageIndex => Chats(
+                                app: app,
+                                open: _openChat,
+                              ),
                               _ => settingsPage(qr),
                             },
                           ),
@@ -929,7 +964,9 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
                         destinations: [
                           for (final item in nav)
                             NavigationDestination(
-                              icon: Icon(item.$1),
+                              icon: item == nav[chatsPageIndex]
+                                  ? ChatBadge(app, Icon(item.$1))
+                                  : Icon(item.$1),
                               label: item.$2,
                             ),
                         ],
@@ -1093,13 +1130,25 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
                                       ),
                                       child: Row(
                                         children: [
-                                          Icon(
-                                            nav[i].$1,
-                                            color: i == page
-                                                ? c.accent
-                                                : c.muted,
-                                            size: 20,
-                                          ),
+                                          if (i == chatsPageIndex)
+                                            ChatBadge(
+                                              app,
+                                              Icon(
+                                                nav[i].$1,
+                                                color: i == page
+                                                    ? c.accent
+                                                    : c.muted,
+                                                size: 20,
+                                              ),
+                                            )
+                                          else
+                                            Icon(
+                                              nav[i].$1,
+                                              color: i == page
+                                                  ? c.accent
+                                                  : c.muted,
+                                              size: 20,
+                                            ),
                                           const SizedBox(width: 11),
                                           Expanded(
                                             child: Text(
@@ -1303,8 +1352,10 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
         if (!widget.tv)
           OutlinedButton.icon(
             icon: const Icon(Icons.content_paste_outlined),
-            label: const Text('Add text'),
-            onPressed: working ? null : () => action(() => addText()),
+            label: const Text('Paste text'),
+            onPressed: working
+                ? null
+                : () => action(() => addText(paste: true)),
           ),
       ],
     );
@@ -1739,6 +1790,19 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
                 if (selected)
                   Icon(Icons.check_circle_rounded, size: 19, color: c.accent),
                 if (saved)
+                  ChatBadge(
+                    app,
+                    IconButton(
+                      tooltip: 'Chat with ${peer.name}',
+                      icon: const Icon(
+                        Icons.chat_bubble_outline_rounded,
+                        size: 20,
+                      ),
+                      onPressed: () => _openChat(peer),
+                    ),
+                    pin: peer.pin,
+                  ),
+                if (saved)
                   IconButton(
                     tooltip: 'Open ${peer.name} details',
                     icon: const Icon(Icons.chevron_right),
@@ -1925,9 +1989,9 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
               const Divider(),
               SwitchListTile(
                 contentPadding: EdgeInsets.zero,
-                title: const Text('Desktop transfer dock'),
+                title: const Text('Desktop notch (Experimental)'),
                 subtitle: const Text(
-                  'Stage files and see transfer progress at the top of your screen.',
+                  'Show a drop target and transfer progress at the top of your screen. Off by default.',
                 ),
                 value: app.desktopDockEnabled,
                 onChanged: (enabled) =>
@@ -2102,20 +2166,14 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
                     tooltip: 'Open folder',
                     icon: const Icon(Icons.open_in_new),
                     onPressed: () => action(() async {
-                      if (app.journal.selectedFolder == null) {
-                        await app.journal.received.create(recursive: true);
-                      } else if (!await app.journal.saveFolder.exists()) {
-                        throw const TransferException(
-                          'Save folder unavailable. Choose another folder.',
-                        );
-                      }
+                      final location = await app.journal.prepareSaveFolder();
                       await Process.start(
                         Platform.isWindows
                             ? 'explorer.exe'
                             : Platform.isLinux
                             ? 'xdg-open'
                             : '/usr/bin/open',
-                        [folder],
+                        [location.path],
                         mode: ProcessStartMode.detached,
                       );
                     }),
@@ -2129,6 +2187,10 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
                         Clipboard.setData(ClipboardData(text: folder)),
                   ),
           ),
+          if (Platform.isMacOS)
+            const Text(
+              'New transfers use this folder. Existing files and paused transfers stay where they are.',
+            ),
           if (Platform.isWindows || Platform.isLinux || Platform.isAndroid) ...[
             Text(
               Platform.isAndroid

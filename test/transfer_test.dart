@@ -1999,6 +1999,81 @@ void main() {
   );
 
   test(
+    'new Downloads default keeps old records and respects custom folders',
+    () async {
+      await startReceiver();
+      final state = AppState(destination, receiverId, [], 'Device', false);
+      addTearDown(state.dispose);
+      final file = await content('small.txt', 2048);
+      final sender = Sender(source, () => 'Phone', senderId, () {});
+      Future<Job> transfer() async {
+        final job = await sender.create(
+          peer,
+          await buildManifest([file.path]),
+          encrypted: true,
+        );
+        await sender.run(job);
+        expect(job.state, JobState.complete, reason: job.error);
+        return job;
+      }
+
+      final old = await transfer();
+      final downloads = await temporary.createTemp('Local Downloads ');
+      final path = p.join(await downloads.resolveSymbolicLinks(), 'Bytween');
+      await destination.configureDownloads(downloads);
+      expect(destination.saveFolder.path, path);
+      expect(await Directory(path).exists(), isFalse);
+      final current = await transfer();
+      final custom = await temporary.createTemp('Special ');
+      await state.setSaveFolder(custom.path);
+      final chosen = await transfer();
+      await state.setSaveFolder(null);
+      expect(destination.saveFolder.path, path);
+      final restored = Journal(destination.root, destination.received);
+      final records = await restored.read();
+      for (final e in {
+        old.id: destination.received.path,
+        current.id: path,
+        chosen.id: await custom.resolveSymbolicLinks(),
+      }.entries) {
+        final folder = restored.destination(
+          records.singleWhere((job) => job.id == e.key),
+        );
+        expect(folder.parent.path, e.value);
+        expect(
+          await File(p.join(folder.path, 'small.txt')).readAsBytes(),
+          await file.readAsBytes(),
+        );
+      }
+    },
+  );
+
+  test('missing Downloads and existing files or links never redirect received data', () async {
+    final downloads = Directory(p.join(temporary.path, 'missing'));
+    await destination.configureDownloads(downloads);
+    expect(destination.saveFolder, destination.received);
+    await downloads.create();
+    final path = p.join(downloads.path, 'Bytween');
+    final existing = await File(path).writeAsString('original');
+    await destination.configureDownloads(downloads);
+    expect(destination.saveFolder, destination.received);
+    expect(await existing.readAsString(), 'original');
+    if (!Platform.isWindows) {
+      final other = await temporary.createTemp('other');
+      await existing.delete();
+      await destination.configureDownloads(downloads);
+      await Link(path).create(other.path);
+      await expectLater(
+        destination.prepareSaveFolder(),
+        throwsA(isA<FileSystemException>()),
+      );
+      await destination.configureDownloads(downloads);
+      expect(destination.saveFolder, destination.received);
+      expect(await other.list().length, 0);
+    }
+  });
+
+  test(
     'selected folder sticks to each batch across changes and restart',
     () async {
       await startReceiver();

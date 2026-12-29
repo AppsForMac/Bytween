@@ -84,10 +84,15 @@ Future<String> readClipboardText(Journal journal, Job job, Entry entry) async {
 Future<String?> composeClipboardText(
   BuildContext context, {
   String initial = '',
-}) => showDialog<String>(context: context, builder: (_) => _Composer(initial));
+  bool paste = false,
+}) => showDialog<String>(
+  context: context,
+  builder: (_) => _Composer(initial, paste),
+);
 
 class _Composer extends StatefulWidget {
-  const _Composer(this.initial);
+  const _Composer(this.initial, this.pasteOnOpen);
+  final bool pasteOnOpen;
   final String initial;
   @override
   State<_Composer> createState() => _ComposerState();
@@ -96,6 +101,13 @@ class _Composer extends StatefulWidget {
 class _ComposerState extends State<_Composer> {
   late final controller = TextEditingController(text: widget.initial);
   String? error;
+
+  @override
+  void initState() {
+    super.initState();
+    // Only the explicit Paste text action opts in. Shared text never does.
+    if (widget.pasteOnOpen && widget.initial.isEmpty) paste();
+  }
 
   @override
   void dispose() {
@@ -137,7 +149,7 @@ class _ComposerState extends State<_Composer> {
   @override
   Widget build(BuildContext context) => AlertDialog(
     scrollable: true,
-    title: const Text('Add text'),
+    title: const Text('Review text'),
     content: SizedBox(
       width: 420,
       child: Column(
@@ -145,7 +157,7 @@ class _ComposerState extends State<_Composer> {
         mainAxisSize: MainAxisSize.min,
         children: [
           const Text(
-            'The recipient will get a .txt file they can preview and copy.',
+            'Edit or type below. Add the .txt file to your transfer, then choose a device and send. Nothing is sent automatically.',
           ),
           const SizedBox(height: 12),
           TextField(

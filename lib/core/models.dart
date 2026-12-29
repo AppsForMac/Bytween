@@ -447,6 +447,7 @@ class Job {
     required this.entries,
     required this.encrypted,
     required this.incoming,
+    this.chat = false,
     this.receiverConnects = false,
     required this.state,
     required this.created,
@@ -466,6 +467,7 @@ class Job {
   final List<Entry> entries;
   final bool encrypted;
   final bool incoming;
+  final bool chat;
   final bool receiverConnects;
   JobState state;
   final DateTime created;
@@ -692,6 +694,7 @@ class Job {
     'token': token,
     'peer': peer.toJson(),
     'encrypted': encrypted,
+    if (chat) 'chat': true,
     'incoming': incoming,
     if (receiverConnects) 'receiverConnects': true,
     if (autoResume && !state.terminal) 'autoResume': true,
@@ -717,6 +720,7 @@ class Job {
         )
         .toList(),
     encrypted: json['encrypted'] as bool,
+    chat: json['chat'] == true,
     incoming: json['incoming'] as bool,
     receiverConnects: json['receiverConnects'] == true,
     state: JobState.values.byName(json['state'] as String),

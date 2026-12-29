@@ -32,12 +32,15 @@ class MobileTransferStatus {
       ),
     };
 
+    // Keep the Android foreground service alive for data transfer. Chat
+    // needs neither an iOS Live Activity nor a final system notification.
+    if (Platform.isIOS) current.removeWhere((job) => job.chat);
     if (current.isEmpty) {
       _timer?.cancel();
       _timer = null;
-      final previous = _session.toList();
+      if (_session.isEmpty && _published) return;
+      final previous = _session.where((job) => !job.chat).toList();
       _session.clear();
-      if (previous.isEmpty && _published) return;
       final state = previous.isEmpty
           ? 'idle'
           : previous.every((job) => job.state == JobState.complete)

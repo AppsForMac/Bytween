@@ -2,7 +2,15 @@
 
 Start at [Releases](https://github.com/AppsForMac/Bytween/releases/latest). Download the package for each device and the matching `SHA256SUMS.txt`. Source archives are for building the app. Use the same release on both devices.
 
-## Receiving files in 1.0.2
+## Updating to 1.2
+
+Keep the existing installation and its data. Back up important files first. Use the same package type as before. If Android reports a signature conflict, stop and check the download. Uninstalling can remove your inbox and device identity.
+
+Regular file transfers still work with 1.0.2. For **Chats**, update both devices, save and verify each other, and keep **Receive** on in **My QR**. Stay on the same local network. Chat messages are temporary. Files remain in **Transfers**. On Windows and Mac, the desktop notch starts off after the update. You can opt in under **Settings → Desktop notch (Experimental)**.
+
+## Receiving files
+
+Installed Windows, macOS and Linux builds use **Downloads → Bytween** for new transfers unless you selected a folder. When the system Downloads folder is missing or the Bytween path is occupied by a file or link, the private inbox stays in use. Portable Windows keeps its folder-local default. Check **Settings → Receiving files** for the active location.
 
 In Settings → Receiving files, select **Choose folder** on Windows, Linux or Android. Existing files stay where they are. A paused desktop transfer resumes in its original folder, so reconnect that drive before resuming. A custom folder outside the portable Windows app stays on its original drive.
 
@@ -10,7 +18,7 @@ On Android, choose a writable subfolder and grant access, or select **Use Downlo
 
 Under **Auto-accept**, compare the saved device code with the other screen and switch on only your own trusted devices. This allows encrypted incoming files without prompting, and could fill storage. Switch it off or remove the saved device to revoke access. No existing device is opted in on upgrade.
 
-## New package options for 1.0.1
+## Package options
 
 - Android and TV users can choose arm64-v8a for a 64-bit ARM OS, armeabi-v7a for a 32-bit ARM OS or x86_64 for Intel/AMD Android. Choose Android-and-TV if unsure. Install one APK. Android extracts compressed libraries during installation, so allow more free space than the download size.
 - Windows x64 users can extract the portable ZIP to a writable private folder. Read [PORTABLE.txt](../tool/PORTABLE.txt) before moving or updating. The passphrase protects the device key only.
@@ -22,13 +30,13 @@ Run the appropriate command in the download directory and compare the full resul
 
 ```sh
 # macOS
-shasum -a 256 Bytween-1.0.2-macOS.dmg
+shasum -a 256 Bytween-1.2.0-macOS.dmg
 # Linux
-sha256sum Bytween-1.0.2-Linux-amd64.deb
+sha256sum Bytween-1.2.0-Linux-amd64.deb
 ```
 
 ```powershell
-Get-FileHash .\Bytween-1.0.2-Windows-x64-Setup.exe -Algorithm SHA256
+Get-FileHash .\Bytween-1.2.0-Windows-x64-Setup.exe -Algorithm SHA256
 ```
 
 A matching hash detects a changed download. It cannot authenticate the publisher if someone has replaced both files. This community release lacks Apple notarization and a Windows publisher signature. Follow your organization's software policy. Stop if the checksum differs or a security product reports a threat.
@@ -65,16 +73,16 @@ Close running copies. Open **Windows-x64-Setup.exe** on Windows 10 or 11 x64. Se
 Use an x86-64 graphical desktop with a running Secret Service keyring. The package is built on Ubuntu 24.04. On a compatible Debian-based desktop, run:
 
 ```sh
-sudo apt install ./Bytween-1.0.2-Linux-amd64.deb
+sudo apt install ./Bytween-1.2.0-Linux-amd64.deb
 bytween
 ```
 
-The 1.2 development Debian package adds **Send with Bytween** to the Dolphin context menu and **Send To → Send with Bytween** in Thunar. Select local files or folders to prepare a draft in the current desktop session. Review the list and choose the recipient before sending. Other file managers can use a custom action that passes each absolute local path separately to `/usr/bin/bytween --share`. The AppImage and portable archive do not install menu entries.
+The 1.2 Debian package adds **Send with Bytween** to the Dolphin context menu and **Send To → Send with Bytween** in Thunar. Select local files or folders to prepare a draft in the current desktop session. Review the list and choose the recipient before sending. Other file managers can use a custom action that passes each absolute local path separately to `/usr/bin/bytween --share`. The AppImage and portable archive do not install menu entries.
 
 For the portable build, keep the extracted directory together. Start it as your regular desktop user.
 
 ```sh
-tar -xzf Bytween-1.0.2-Linux-x86_64.tar.gz
+tar -xzf Bytween-1.2.0-Linux-x86_64.tar.gz
 ./Bytween/Bytween
 ```
 

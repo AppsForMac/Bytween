@@ -82,6 +82,7 @@ Future<Peer?> pairPeer(
         );
   if (!verified) {
     if (!context.mounted) return null;
+    unawaited(app.sender.requestVerification(peer));
     final matched = await confirmCode(context, peer);
     if (!matched) return null;
   }
@@ -98,6 +99,7 @@ Future<bool> confirmCode(BuildContext context, Peer peer) async =>
     await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
+        scrollable: true,
         title: Text(
           'Verify ${peer.name}',
           maxLines: 2,
@@ -108,7 +110,7 @@ Future<bool> confirmCode(BuildContext context, Peer peer) async =>
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             const Text(
-              'Compare this code with the code in My QR on the other device.',
+              'Compare this code with the one on the other screen. If no request appears, open My QR there.',
             ),
             const SizedBox(height: 14),
             SelectableText(

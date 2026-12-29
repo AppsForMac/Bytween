@@ -108,17 +108,53 @@ class Journal {
   final Directory root;
   final Directory received;
   Directory? selectedFolder;
-  Directory get saveFolder => selectedFolder ?? received;
+  Directory? _downloads;
+  Directory get defaultFolder => _downloads ?? received;
+  Directory get saveFolder => selectedFolder ?? defaultFolder;
+
+  // Resolve the system Downloads location (including redirected folders)
+  // without creating a public folder until the first acceptance or Open.
+  Future<void> configureDownloads(Directory? downloads) async {
+    _downloads = null;
+    if (downloads == null || !p.isAbsolute(downloads.path)) return;
+    try {
+      if (!await downloads.exists()) return;
+      final folder = Directory(
+        p.join(await downloads.resolveSymbolicLinks(), 'Bytween'),
+      );
+      final type = await FileSystemEntity.type(folder.path, followLinks: false);
+      if (type == FileSystemEntityType.notFound ||
+          type == FileSystemEntityType.directory) {
+        _downloads = folder;
+      }
+    } on FileSystemException {
+      // Keep the private inbox when the system folder cannot be resolved.
+    }
+  }
+
+  Future<Directory> prepareSaveFolder() async {
+    final folder = saveFolder;
+    if (identical(folder, _downloads)) {
+      await folder.create();
+      if (await FileSystemEntity.type(folder.path, followLinks: false) !=
+          FileSystemEntityType.directory) {
+        throw FileSystemException('Unsafe download folder.', folder.path);
+      }
+    } else if (identical(folder, received)) {
+      await received.create(recursive: true);
+    } else if (!await folder.exists()) {
+      throw FileSystemException('Save folder unavailable.', folder.path);
+    }
+    return folder;
+  }
+
   String _root(Job job) => job.receiveRoot ?? received.path;
 
   // Keep both the staging folder and the final batch on the selected volume.
   // A sender must never choose the name of a directory we may remove.
   Future<void> selectDestination(Job job) async {
-    final folder = selectedFolder;
-    if (folder == null) return;
-    if (!await folder.exists()) {
-      throw FileSystemException('Save folder unavailable.', folder.path);
-    }
+    if (identical(saveFolder, received)) return;
+    final folder = await prepareSaveFolder();
     job.receiveRoot = folder.path;
     job.localBatch = secret();
   }

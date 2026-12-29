@@ -19,7 +19,7 @@
 
 **Pick up where you left off.** Pause a large video, queue another file or resume after a connection drops. Search your transfer history by file or device.
 
-**Share clipboard text.** On phones and computers, choose **Add text**, type or paste up to 64 KiB, then choose **Add to transfer** and send. Android also accepts text from the system Share menu. On the receiving device, open **Transfers → Copy text**, review it and choose **Copy to clipboard**. Bytween sends an encrypted transfer and saves the text as a regular UTF-8 `.txt` file, so older versions can open it too. The file stays in the receiving folder. Clipboard sharing is manual.
+**Share clipboard text.** On phones and computers, choose **Paste text** to read the clipboard, review or type up to 64 KiB, then choose **Add to transfer** and send. Android also accepts text from the system Share menu. On the receiving device, open **Transfers → Copy text**, review it and choose **Copy to clipboard**. Bytween sends an encrypted transfer and saves the text as a regular UTF-8 `.txt` file, so older versions can open it too. The file stays in the receiving folder. Clipboard sharing is manual.
 
 **Use the TV remote.** Review an incoming request, accept it and export the files to Downloads. Open the video in your preferred player.
 
@@ -38,10 +38,20 @@
 1. Open Bytween on both devices on the same trusted Wi-Fi, Ethernet network or private hotspot.
 2. On the receiver, open **My QR** and check that **Receive** is on.
 3. Choose **Add files** or **Add folder** on the sender. On desktop, you can drag files into the window.
-4. Select the other device. Compare the codes on both screens or scan the receiver’s QR code. Stop if the codes differ.
+4. Select the other device. On first connection, the receiver shows its code automatically in Bytween. If the card is missing, open **My QR** there. Compare the codes on both screens or scan the receiver’s QR code. Stop if the codes differ.
 5. Choose **Send files**. Review the request on the other device and choose **Accept**. Follow progress under **Transfers**.
 
 **Edition guide.** This repository contains the free, open-source transfer app. Persistent shared folders, remote browsing, guest links and streaming from a shared library to a TV belong to the separate Enterprise preview.
+
+## Direct chat
+
+Save and verify each device on the other one. Keep **Receive** on in **My QR**. Open **Chats**, select the device and type a message, or use the paperclip and choose **Send files**. Both devices need a build with chat on the same local network.
+
+- **Online** means Bytween is open and in focus. **Away** means it is in the background and still responds. **Offline** means it cannot be reached, including when the operating system suspends it.
+- Unread badges stay inside Bytween. Text goes directly over an encrypted connection. Each chat keeps up to 200 texts in memory until you quit or forget the device. There is no offline queue.
+- Review files in the conversation within 90 seconds. Existing auto-accept settings still apply. Manage received files, cancellations and resume under **Transfers**. The operating system may show ongoing transfer progress.
+
+On Mac and Windows the desktop notch starts off, including after upgrading from the previous default. Turn it on under **Settings → Desktop notch (Experimental)**.
 
 ## Supported platforms
 
@@ -60,7 +70,7 @@ Use the [installation guide](docs/INSTALL.md) for per-platform steps, signatures
 
 - When cancelling a transfer, choose whether to keep completed files.
 - Pair by local discovery, QR or address. By default, each transfer needs approval. Under **Settings → Receiving files → Auto-accept**, enable individual saved devices after comparing their codes. Removing a saved device also revokes its auto-accept setting.
-- In **Settings → Receiving files**, choose a save folder on Windows or Linux. Android can automatically copy finished batches to a folder you grant access to, or to Downloads on Android 10 and later. Android keeps its inbox copy too. Select **Inbox only** to stop extra copies. Some TVs have no folder picker.
+- In **Settings → Receiving files**, check where incoming files go. Installed Windows, macOS and Linux apps default to **Downloads → Bytween**. Windows and Linux also support custom folders. Android can automatically copy finished batches to a folder you grant access to, or to Downloads on Android 10 and later. Android keeps its inbox copy too. Select **Inbox only** to stop extra copies. Some TVs have no folder picker.
 - Personalize **Settings → Color theme** with Ink & Ember (default), Glacier Blue, Cherry Cola, Lavender, Tropical Aqua, Desert Sand, Peach Sorbet, Olive Luxe, Electric Cyan or Pistachio. Appearance follows the system or stays light or dark.
 - Keep both apps open. Each batch supports up to 10,000 entries, including directories, within an 8 MiB control message. Device storage and filesystem limits apply.
 - TV file pickers vary by manufacturer. You can receive without a picker and send a previously received batch from the inbox.

@@ -61,14 +61,15 @@ class _IncomingRequestsHostState extends State<IncomingRequestsHost>
   Timer? _dismiss;
   Job? _receipt;
   bool _hadOffers = false;
+  String? _comparison;
 
   // Visit the live collections directly. No listing, sorting, file lookups or
   // second progress listener to power a single completion.
   Iterable<Job> _jobs(AppState app) sync* {
     for (final job in app.jobs) {
-      if (!job.incoming) yield job;
+      if (!job.incoming && !job.chat) yield job;
     }
-    yield* app.receiver.jobs.values;
+    yield* app.receiver.jobs.values.where((job) => !job.chat);
   }
 
   final _answering = <ReceiveOffer>{};
@@ -97,6 +98,7 @@ class _IncomingRequestsHostState extends State<IncomingRequestsHost>
   void _attach(AppState? app) {
     _app?.removeListener(_changed);
     _app = app;
+    _comparison = null;
     _dismiss?.cancel();
     _receipt = null;
     if (app == null) return;
@@ -177,7 +179,16 @@ class _IncomingRequestsHostState extends State<IncomingRequestsHost>
         unawaited(_notifications.showFinished(job));
       }
     }
-    final changed = _hadOffers || pending.isNotEmpty || previous != _receipt;
+    final host = app.receiver.verificationHost;
+    final changed =
+        _hadOffers ||
+        pending.isNotEmpty ||
+        previous != _receipt ||
+        host != _comparison;
+    if (host != null && host != _comparison && !_foreground) {
+      unawaited(_notifications.requestAttention());
+    }
+    _comparison = host;
     _hadOffers = pending.isNotEmpty;
     if (mounted && changed) setState(() {});
   }
@@ -275,7 +286,73 @@ class _IncomingRequestsHostState extends State<IncomingRequestsHost>
       fit: StackFit.expand,
       children: [
         widget.child,
-        if (offers.isEmpty && _showing == null)
+        if (offers.isEmpty &&
+            _showing == null &&
+            _comparison != null &&
+            app != null)
+          Positioned(
+            top: 12,
+            left: 12,
+            right: 12,
+            child: SafeArea(
+              bottom: false,
+              child: Center(
+                child: ConstrainedBox(
+                  constraints: BoxConstraints(
+                    maxWidth: 410,
+                    maxHeight: MediaQuery.sizeOf(context).height * .55,
+                  ),
+                  child: Material(
+                    color: context.palette.panel,
+                    borderRadius: BorderRadius.circular(18),
+                    elevation: 8,
+                    child: SingleChildScrollView(
+                      padding: const EdgeInsets.fromLTRB(20, 8, 10, 18),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            children: [
+                              Expanded(
+                                child: Text(
+                                  'Connection request',
+                                  style: Theme.of(context)
+                                      .textTheme
+                                      .titleMedium,
+                                ),
+                              ),
+                              TextButton(
+                                onPressed: app.receiver.dismissVerification,
+                                child: const Text('Dismiss'),
+                              ),
+                            ],
+                          ),
+                          Text(
+                            'A device at $_comparison wants to connect. Compare this code on both screens.',
+                          ),
+                          const SizedBox(height: 10),
+                          Text(
+                            app.verificationCode,
+                            style: TextStyle(
+                              fontSize: 22,
+                              fontWeight: FontWeight.bold,
+                              color: context.palette.teal,
+                            ),
+                          ),
+                          const SizedBox(height: 8),
+                          const Text(
+                            'Only confirm on the other device if you started this request and the codes match.',
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          )
+        else if (offers.isEmpty && _showing == null)
           Positioned(
             top: 12,
             left: 14,

@@ -87,6 +87,12 @@ jobs:
           cache: false
       - if: matrix.target == 'android-tv'
         run: bash tool/android-lanes.sh
+      - if: matrix.target == 'macos' || matrix.target == 'windows'
+        name: Test default Downloads location and upgrade safety
+        run: flutter test --no-pub -r expanded test/recovery_startup_test.dart --plain-name "desktop Downloads"
+      - if: matrix.target == 'macos'
+        name: Exercise direct chat and file consent
+        run: flutter test --no-pub -r expanded test/chat_test.dart test/chat_ui_test.dart
       - run: ${{ matrix.build }}
         env:
           NSIS_X86_STUB: '1'

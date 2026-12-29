@@ -7,7 +7,7 @@ Use Flutter 3.50.1 with its bundled Dart SDK. The [native workflow](../.github/w
 ```sh
 git clone https://github.com/AppsForMac/Bytween.git
 cd Bytween
-git checkout v1.0.1
+# For a published build, check out the matching release tag before continuing.
 flutter doctor -v
 flutter pub get --enforce-lockfile
 dart format --output=none --set-exit-if-changed lib test tool
@@ -34,7 +34,7 @@ Substitute `macos` or `linux` for `windows` on those hosts. Keep the window visi
 - `build95_us` and `raster95_us` are the 95th percentiles for building and drawing frames. Each stage has about 16,667 microseconds available at 60 Hz. `buildOver16` counts builds exceeding that interval. It is not a count of dropped frames.
 - Test the final installer separately with a mouse, keyboard, live window resize, light and dark palettes and high contrast. Widget tests can emulate the Windows layout on another OS, but they cannot measure the native Windows renderer.
 
-## Parallel range workers on main
+## Parallel range workers
 
 This branch builds an optional Go library on Linux, Android, Windows and macOS. For the accelerated build, use the Go toolchain pinned in [native CI](../.github/workflows/native.yml) and a C compiler. The library only uses the Go standard library. Its [notice](../native/lanes/GO-LICENSE) is bundled with the app. The portable Dart path works without this library. To disable the workers when comparing builds, pass `--dart-define=BYTWEEN_PORTABLE=true`.
 
@@ -105,11 +105,11 @@ Find the archive and package in `build/packages/`. For runtime prerequisites see
 
 1. Update the version in `pubspec.yaml`, native workflow output names, changelog and installation examples. Review licenses and repository contents. Keep credentials and local data out of the source tree.
 2. Build from a clean commit. Require the analyzer, test suite and platform jobs to pass. Record skipped checks. Install the signed Android package separately from the CI debug artifact.
-3. Check file and folder transfer, decline, pause, resume, cancellation, duplicate names and a TV export. Verify contents, platform identifiers, OS requirements and signing. Disclose missing physical tests.
+3. Check a previous installation for preserved identity, saved peers, auto-accept choices and paused transfers. Check chat in both directions, away and offline status, unread badges, inline acceptance and decline, and the desktop notch setting after a restart. Check file and folder transfer, decline, pause, resume, cancellation, duplicate names and a TV export. Verify contents, platform identifiers, OS requirements and signing. Disclose missing physical tests.
 4. Stage release assets in an empty directory. Generate `shasum -a 256 Bytween-* > SHA256SUMS.txt` before upload. Tag the reviewed revision, publish the release and compare each uploaded digest with the manifest. Label the simulator separately from physical device builds.
 
-## Release packages for 1.0.1
+## Release packages
 
 Run the Windows script above for both Setup and the portable ZIP. Distribute the ZIP intact.
 On Linux x86-64 run bash tool/build-linux.sh then bash tool/build-appimage.sh from the repository root with appimagetool and zsyncmake on PATH. Publish both the AppImage and its .zsync under the matching stable vVERSION tag without renaming them. Check the update channel after publishing.
-For direct Android downloads set BYTWEEN_KEYSTORE and BYTWEEN_PASSWORD_FILE to the existing release files, set ANDROID_HOME and put Go on PATH. Run bash tool/build-android.sh. All four builds share the same version code so switching to universal in a future release remains possible. Increment the build number for every release.
+For direct Android downloads set BYTWEEN_KEYSTORE and BYTWEEN_PASSWORD_FILE to the existing release files, set ANDROID_HOME and put Go on PATH. Run bash tool/build-android.sh. All four builds share the same version code so switching to universal in a future release remains possible. Increment the build number for every release. Verify all four APKs with `apksigner verify --print-certs`. Compare the signing certificate fingerprint with the previous published build and check that the application ID matches and the version code increased before testing an in-place upgrade.

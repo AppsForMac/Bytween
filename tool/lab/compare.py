@@ -86,12 +86,12 @@ def digest_tree(root):
             for f in sorted(root.rglob('*')) if f.is_file()}
 
 
-def source(count, size):
+def source(count, size, seed=710):
     path = Path('src')
     if path.exists():
         shutil.rmtree(path)
     path.mkdir()
-    rng = random.Random(710)
+    rng = random.Random(seed)
     for i in range(count):
         file = path / ('blob.bin' if count == 1 else f'tree/d{i % 4}/f{i:03}.bin')
         file.parent.mkdir(exist_ok=True, parents=True)
@@ -311,6 +311,62 @@ def compare(profile, count, size):
                 row['native_ranges'] = transfer.native_ranges
                 row['range_us'] = transfer.range_us
             print('SAMPLE', json.dumps(row, separators=(',', ':')))
+
+
+if os.getenv('EXTENDED_LAB'):
+    rival = os.environ['EXTENDED_LAB']
+    check(rival in ('LocalSend', 'Syncthing') and os.getenv('LANE_TEST')
+          and os.getenv('SPEED_TEST'), 'Invalid comparison')
+    for directory in ('tx', 'rx'):
+        Path(directory).mkdir()
+    receivers = {'Bytween': Receiver(PEER, 'receive', '--trace-setup')}
+    check(receivers['Bytween'].ready.wait(12), 'Receiver not ready')
+    if rival == 'LocalSend':
+        Path(rival).mkdir()
+        receivers[rival] = Receiver(LS, '--alias', 'Target', '--destination', str(WORK / rival))
+        time.sleep(2)
+        check(receivers[rival].proc.poll() is None, 'CLI startup failed')
+    else:
+        from sync_peer import FolderPair
+        pair = FolderPair(endpoint, str(BIN / 'syncthing'),
+                          dict(tx='tcp://10.71.0.1:22000', rx='tcp://10.71.0.2:22000'))
+
+    # Distinct deterministic bytes prevent reuse of a prior sync's blocks.
+    # One warm-up and six measured pairs, three starts per tool per case.
+    for case, (count, size) in enumerate([(1, 8*MIB), (1, 64*MIB), (128, 65536)]):
+        for trial in range(7):
+            seed = 710 + 10*case + trial
+            path, expected = source(count, size, seed)
+            if rival == 'Syncthing':
+                shutil.copytree('src', 'pending')
+                check(digest_tree(Path('pending')) == expected, 'Staging mismatch')
+            order = ['Bytween', rival]
+            if trial % 2:
+                order.reverse()
+            for pos, tool in enumerate(order):
+                row = dict(tool=tool, trial=trial, position=pos, files=count, each=size,
+                           seed=seed, sha256=expected, revision=os.environ['GITHUB_SHA'])
+                if tool == 'Syncthing':
+                    # A running sync service has no sender return time. Include
+                    # the move into the share, immediate rescan and visibility.
+                    dest, elapsed = pair.deliver(Path('pending'), 'batch'+str(seed), expected, size)
+                    files = [dest / name for name in expected]
+                    start = CLOCK()
+                    for file in files:
+                        with file.open('rb') as received:
+                            os.fsync(received.fileno())
+                    sync = CLOCK() - start
+                    check(digest_tree(dest) == expected, 'Folder tree or hash mismatch')
+                    row.update(visible=elapsed, sync=sync, layout='preserved')
+                else:
+                    elapsed, after, layout = transfer(tool, path, expected)
+                    row.update(seconds=elapsed, after=after, sync=verify.sync, layout=layout)
+                    if tool == 'Bytween':
+                        row.update(setup=transfer.setup_us, ranges=transfer.range_us,
+                                   workers=transfer.native_ranges)
+                row['verified'] = True
+                print('SAMPLE', json.dumps(row, separators=(',', ':')))
+    sys.exit(0)
 
 
 if os.getenv('SPEED_TEST'):

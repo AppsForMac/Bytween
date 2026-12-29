@@ -8,12 +8,14 @@ import 'dart:typed_data';
 import 'package:crypto/crypto.dart' as crypto;
 
 import 'chunk_queue.dart';
+import 'chat.dart';
 import 'identity.dart';
 import 'tls_transport.dart';
 import 'range_worker.dart';
 import 'journal.dart';
 import 'file_blocks.dart' show fileBlockSize, readFileBlocks, UploadWaits;
 import 'models.dart';
+import 'verification.dart';
 import 'receiver.dart';
 
 const _requestTimeout = Duration(seconds: 55);
@@ -424,7 +426,13 @@ class Sender {
     String? id,
     bool receiverConnects = false,
     bool queued = false,
+    bool chat = false,
   }) async {
+    if (chat && (!encrypted || receiverConnects || peer.invite != null)) {
+      throw const TransferException(
+        'Chat requires a direct encrypted connection.',
+      );
+    }
     if (id != null && !isId(id)) {
       throw const FormatException('Invalid transfer ID.');
     }
@@ -435,6 +443,7 @@ class Sender {
       entries: entries,
       encrypted: encrypted,
       incoming: false,
+      chat: chat,
       receiverConnects: receiverConnects,
       created: DateTime.now(),
       state: queued ? JobState.queued : JobState.waiting,
@@ -472,6 +481,81 @@ class Sender {
     }
     onSetupPhase?.call('created');
     return job;
+  }
+
+  /// Only a deliberate verification action calls this. Older receivers can
+  /// still show the same code manually from My QR.
+  Future<bool> requestVerification(Peer peer) async {
+    if (!isLocal(peer.host) ||
+        !isPin(peer.pin) ||
+        peer.pin == identity.pin ||
+        peer.invite != null) {
+      return false;
+    }
+    final channels = _Channels(peer);
+    try {
+      final nonce = (await channels
+          .request(verificationPath, method: 'GET')
+          .timeout(_probeTimeout))['challenge'];
+      if (nonce is! String || !isId(nonce)) return false;
+      final body = identity.encodeSignedOffer(peer.pin, {
+        'kind': verificationKind,
+        'pin': identity.pin,
+        'challenge': nonce,
+      });
+      final result = await channels
+          .request(verificationPath, body: body)
+          .timeout(_probeTimeout);
+      return result['shown'] == true;
+    } on Exception {
+      return false;
+    } on TypeError {
+      return false;
+    } finally {
+      channels.close();
+    }
+  }
+
+  // Never retry a message automatically after an ambiguous response.
+  Future<Presence> chat(
+    Peer peer, {
+    required bool away,
+    String? text,
+    required bool Function() allowed,
+  }) async {
+    if (!allowed() ||
+        !isLocal(peer.host) ||
+        !isPin(peer.pin) ||
+        (text != null && !validChatText(text))) {
+      throw const TransferException('Check the device and message.');
+    }
+    final channels = _Channels(Peer(peer.name, peer.host, peer.port, peer.pin));
+    const path = '/v1/chat';
+    try {
+      final challenge = (await channels
+          .request(path, method: 'GET')
+          .timeout(_probeTimeout))['challenge'];
+      if (!allowed() || challenge is! String || !isId(challenge)) {
+        throw const TransferException('Chat unavailable.');
+      }
+      final body = identity.encodeSignedOffer(peer.pin, {
+        'kind': chatKind,
+        'pin': identity.pin,
+        'challenge': challenge,
+        'away': away,
+        'text': ?text,
+      });
+      final reply = await channels
+          .request(path, body: body)
+          .timeout(_probeTimeout);
+      return switch (reply['presence']) {
+        'online' => Presence.online,
+        'away' => Presence.away,
+        _ => throw const TransferException('Chat unavailable.'),
+      };
+    } finally {
+      channels.close();
+    }
   }
 
   bool isRunning(Job job) => _running.containsKey(job.id);
@@ -1510,6 +1594,7 @@ class Sender {
       'name': name,
       'pin': identity.pin,
       'encrypted': job.encrypted,
+      if (job.chat) 'kind': chatFileKind,
       'invite': ?(connectedInvite ?? job.peer.invite),
       'entries': job.entries.map((entry) => entry.toJson()).toList(),
     };

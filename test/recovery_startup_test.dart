@@ -19,6 +19,8 @@ class _Paths extends PathProviderPlatform {
   Future<String?> getApplicationSupportPath() async => dir.path;
   @override
   Future<String?> getApplicationCachePath() async => dir.path;
+  @override
+  Future<String?> getDownloadsPath() async => '${dir.path}/Downloads';
 }
 
 void main() {
@@ -104,6 +106,32 @@ void main() {
     expect(app.identity.pin, id.pin);
     return app;
   }
+
+  test(
+    'desktop Downloads follows the system path and preserves the old inbox',
+    () async {
+      final previous = await load();
+      expect(previous.journal.saveFolder.path, previous.journal.received.path);
+      final marker = await File('${previous.journal.received.path}/old.txt')
+          .writeAsString('old');
+      final downloads = await Directory('${dir.path}/Downloads').create();
+      final updated = await load();
+      final target = updated.journal.saveFolder;
+      expect(target.parent.path, await downloads.resolveSymbolicLinks());
+      expect(
+        target.uri.pathSegments.where((s) => s.isNotEmpty).last,
+        'Bytween',
+      );
+      expect(await target.exists(), isFalse);
+      await updated.journal.prepareSaveFolder();
+      expect(await target.exists(), isTrue);
+      await updated.updateSettings();
+      final restored = await load();
+      expect(restored.journal.saveFolder.path, target.path);
+      expect(restored.hasCustomFolder, isFalse);
+      expect(await marker.readAsString(), 'old');
+    },
+  );
 
   test(
     'truncated settings do not lock the user out or turn on Receive',
@@ -210,6 +238,45 @@ void main() {
           .where((e) => e.path.contains('settings.json.damaged-'))
           .toList();
       expect(files, hasLength(3));
+    },
+  );
+
+  test(
+    '1.0.2 upgrade keeps identity, consent and saved peers across a rewrite',
+    () async {
+      final trusted = Peer('Laptop', '127.0.0.1', 4567, 'a' * 64);
+      final manual = Peer('Phone', '127.0.0.1', 4568, 'b' * 64);
+      final unknown = Peer('Other', '127.0.0.1', 4569, 'c' * 64);
+      await settings.writeAsString(
+        jsonEncode({
+          'name': 'Desk',
+          'receive': false,
+          'notifications': true,
+          'desktopDockEnabled': true,
+          'verified': [trusted.pin, manual.pin],
+          'savedDevices': [trusted.toJson(), manual.toJson(), unknown.toJson()],
+          'autoAccept': [trusted.pin, unknown.pin],
+        }),
+      );
+      void check(AppState state) {
+        expect(state.name, 'Desk');
+        expect(state.receiveWanted, isFalse);
+        expect(state.notificationsEnabled, isTrue);
+        expect(state.desktopDockEnabled, isFalse);
+        expect(
+          state.savedDevices.map((p) => p.pin),
+          unorderedEquals([trusted.pin, manual.pin]),
+        );
+        expect(state.autoAccepts(trusted.pin), isTrue);
+        expect(state.autoAccepts(manual.pin), isFalse);
+        expect(state.autoAccepts(unknown.pin), isFalse);
+        expect(state.chat.allowed(trusted.pin), isFalse);
+      }
+
+      final upgraded = await load();
+      check(upgraded);
+      await upgraded.updateSettings();
+      check(await load());
     },
   );
 

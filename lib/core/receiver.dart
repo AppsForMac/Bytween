@@ -8,12 +8,14 @@ import 'dart:typed_data';
 import 'package:crypto/crypto.dart' as crypto;
 
 import 'bundle_writes.dart';
+import 'chat.dart';
 import 'identity.dart';
 import 'tls_transport.dart';
 import 'writeback.dart';
 import 'range_worker.dart';
 import 'journal.dart';
 import 'models.dart';
+import 'verification.dart';
 import 'peer_diagnostics.dart';
 
 /// Optional local durations only. Report after the decision so observing
@@ -167,6 +169,68 @@ class Receiver {
   // A public Android copy must never block or fail the network acknowledgement.
   final Future<void> Function()? Function(Job)? prepareCopy;
   bool acceptTransfers = true;
+  ChatInbox? chat;
+
+  // A user-initiated comparison only displays our existing public code.
+  // It cannot mark a device as trusted, accept an offer or start a chat.
+  final _comparisons = LocalChallenges();
+  Timer? _noticeTimer;
+  final _noticeClock = Stopwatch();
+  String? _noticeHost;
+  String? get verificationHost => _noticeHost;
+
+  void dismissVerification() {
+    _noticeTimer?.cancel();
+    if (_noticeHost == null) return;
+    _noticeHost = null;
+    onUpdate();
+  }
+
+  Future<Map<String, Object?>> _compareDevice(
+    HttpRequest request,
+    String host,
+  ) async {
+    // Global cooldown also covers a sender rotating identities.
+    if (_noticeHost != null ||
+        (_noticeClock.isRunning &&
+            _noticeClock.elapsed < const Duration(seconds: 30))) {
+      throw const TransferException('Comparison already requested.', 429);
+    }
+    if (request.method == 'GET') {
+      return {'challenge': _comparisons.challenge(host)};
+    }
+    if (request.method != 'POST') {
+      throw const TransferException('Unknown request', 404);
+    }
+    final envelope = jsonDecode(
+      utf8.decode(await readControlBody(request, 8192)),
+    ) as Map<String, dynamic>;
+    final body = envelope['offer'] as Map<String, dynamic>;
+    final pin = body['pin'] as String;
+    if (!acceptTransfers ||
+        _noticeHost != null ||
+        body['kind'] != verificationKind ||
+        !isPin(pin) ||
+        pin == identity.pin ||
+        !_comparisons.consume(host, body['challenge']) ||
+        !Identity.verify(
+          envelope['certificate'] as String,
+          envelope['signature'] as String,
+          identity.pin,
+          body,
+          from: host,
+        )) {
+      throw const TransferException('Comparison unavailable.', 403);
+    }
+    _comparisons.reset();
+    _noticeClock
+      ..reset()
+      ..start();
+    _noticeHost = host;
+    _noticeTimer = Timer(const Duration(seconds: 45), dismissVerification);
+    onUpdate();
+    return {'shown': true};
+  }
 
   /// Called when an accepted offer used this device's own QR invite, so the
   /// sender scanned our screen and can be saved on this side as well.
@@ -257,6 +321,9 @@ class Receiver {
   }
 
   Future<void> stop() async {
+    chat?.reset();
+    _comparisons.reset();
+    dismissVerification();
     for (final offer in _pending.values.toList()) {
       offer.expire();
     }
@@ -421,7 +488,9 @@ class Receiver {
   static bool _isControl(HttpRequest request) {
     if (request.method != 'POST') return false;
     final path = request.uri.path;
-    return path == '/v1/offer';
+    return path == '/v1/offer' ||
+        path == '/v1/chat' ||
+        path == verificationPath;
   }
 
   Future<Map<String, Object?>> _route(
@@ -431,6 +500,30 @@ class Receiver {
     _ConnectedSession? connected,
   ) async {
     final path = request.uri.path;
+    if (path == verificationPath) {
+      if (plain || connected != null || !acceptTransfers) {
+        throw const TransferException('Comparison unavailable.', 403);
+      }
+      return _compareDevice(request, host);
+    }
+    if (path == '/v1/chat') {
+      final inbox = chat;
+      if (plain || connected != null || !acceptTransfers || inbox == null) {
+        throw const TransferException('Chat unavailable', 403);
+      }
+      if (request.method == 'GET') {
+        return {'challenge': inbox.challenge(host)};
+      }
+      if (request.method == 'POST') {
+        final body = await readControlBody(request, 32 * 1024);
+        final state = inbox.receive(host, readChatEnvelope(body));
+        if (state == null) {
+          throw const TransferException('Chat unavailable', 403);
+        }
+        return {'presence': state.name};
+      }
+      throw const TransferException('Unknown request', 404);
+    }
     if (path == '/v1/device' && request.method == 'GET' && !plain) {
       return {'name': deviceName(), 'pin': identity.pin};
     }
@@ -652,7 +745,15 @@ class Receiver {
     final name = body['name'] as String;
     final pin = body['pin'] as String;
     final encrypted = body['encrypted'] as bool;
-    if ((body['kind'] != null && body['kind'] != 'files') ||
+    final inChat = body['kind'] == chatFileKind;
+    if (inChat &&
+        (!encrypted ||
+            connected != null ||
+            body['invite'] != null ||
+            chat?.allowed(pin) != true)) {
+      throw const TransferException('Chat unavailable', 403);
+    }
+    if ((!inChat && body['kind'] != null && body['kind'] != 'files') ||
         body['sharedPull'] == true) {
       throw const TransferException('Only file transfers are supported.');
     }
@@ -700,7 +801,7 @@ class Receiver {
       if (previous.token != digestText(token) || previous.peer.pin != pin) {
         throw const TransferException('Transfer was not found', 404);
       }
-      if (previous.encrypted != encrypted) {
+      if (previous.encrypted != encrypted || previous.chat != inChat) {
         throw const TransferException('Transfer type changed.', 409);
       }
       connected?.jobId = id;
@@ -738,6 +839,7 @@ class Receiver {
       entries: entries,
       encrypted: encrypted,
       incoming: true,
+      chat: inChat,
       receiverConnects: connected != null,
       created: DateTime.now(),
       state: JobState.waiting,

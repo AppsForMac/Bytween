@@ -24,6 +24,13 @@ if codesign -dv "$stage/Bytween.app" 2>&1 | grep -Fx 'Signature=adhoc' >/dev/nul
   codesign --force --sign - --entitlements macos/Runner/Release.entitlements "$stage/Bytween.app"
 fi
 codesign --verify --deep --strict "$stage/Bytween.app"
+# Verify permissions on the final signed app before packaging it.
+codesign -d --entitlements - --xml "$stage/Bytween.app" > "$stage/signed.plist"
+for permission in app-sandbox files.downloads.read-write; do
+  /usr/libexec/PlistBuddy -c "Print :com.apple.security.$permission" "$stage/signed.plist" | grep -Fx true
+done
+unlink "$stage/signed.plist"
+echo "Verified signed sandbox and Downloads access"
 ln -s /Applications "$stage/Applications"
 mkdir -p "$(dirname "$output")"
 # A hosted runner can briefly report a busy disk image service. Retry

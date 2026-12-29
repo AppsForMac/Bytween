@@ -2,6 +2,14 @@
 
 ## 1.2.0 (unreleased)
 
+- Chat directly with saved, verified devices on the local network. See Online, Away or Offline and unread badges in Bytween. Text stays in memory until you quit or forget the device.
+- Send files from a chat and review requests in the conversation. Your existing per-device auto-accept choices still apply. Chat needs 1.2 on both devices.
+- Start with the desktop notch off, including after an upgrade. Enable it in Settings under Desktop notch (Experimental).
+- Prepare a draft from the file manager in Dolphin or Thunar with the Linux Debian package.
+
+- Show the verification code on the receiving screen when someone selects a new device. Matching codes and file approval remain separate.
+- Default to Downloads/Bytween on installed Windows, macOS and Linux systems. Keep custom destinations and existing transfer locations.
+- Choose Paste text on Send to review clipboard contents before attaching them.
 - Share text directly and preview it before copying. Received text is saved as a text file. The clipboard is never shared automatically.
 - Accept incoming transfers on Android without opening a second app window. Send text from the Android share menu.
 - Add native encrypted file transfers on Windows and supported Macs. Keep the portable transfer path available when native support is unavailable.

@@ -20,7 +20,8 @@ void main() {
     addTearDown(() => messenger.setMockMethodCallHandler(platformFiles, null));
 
     final identity = Identity.generate();
-    Job incoming(String id, int received) => Job(
+    Job incoming(String id, int received, {bool chat = false}) => Job(
+      chat: chat,
       id: id,
       token: id,
       peer: Peer('Test device', '127.0.0.1', defaultPort, identity.pin),
@@ -60,6 +61,16 @@ void main() {
     expect(updates.last['state'], 'complete');
     expect(updates.last['percent'], 100);
     expect(updates.last['count'], 2);
+    final chatFile = incoming('chat', 50, chat: true);
+    app.receiver.jobs[chatFile.id] = chatFile;
+    status.update();
+    if (!Platform.isIOS) expect(updates.last['state'], 'receiving');
+    chatFile.state = JobState.complete;
+    await tester.pump(const Duration(seconds: 2));
+    if (!Platform.isIOS) {
+      expect(updates.last['state'], 'idle');
+      expect(updates.last['count'], 0);
+    }
     status.dispose();
   });
 }
