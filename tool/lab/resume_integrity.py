@@ -10,9 +10,11 @@ import tempfile
 import zlib
 
 MIB = 1 << 20
-SIZE = 512 * MIB - 731  # Include a final range that is not block aligned.
+SIZE = 640 * MIB - 731  # Include a final range that is not block aligned.
 CHUNK = 32 * MIB
-CUTS = (1, 6, 10)
+# Up to eight writes can share one durable save. Even at the last cut,
+# 11 earlier replies plus 8 in flight cannot finish all 20 ranges.
+CUTS = (1, 6, 12)
 ALL = set(range(0, SIZE, CHUNK))
 
 
