@@ -16,7 +16,7 @@ permissions:
 
 jobs:
   analyze:
-    name: Analyze (${{ matrix.language }})
+    name: Analyze (${{ matrix.platform || matrix.language }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     strategy:
@@ -29,7 +29,8 @@ jobs:
           - {language: python, os: ubuntu-24.04, mode: none}
           - {language: rust, os: ubuntu-24.04, mode: none}
           - {language: java-kotlin, os: ubuntu-24.04, mode: manual}
-          - {language: swift, os: macos-latest, mode: manual}
+          - {language: swift, os: macos-15, mode: manual, platform: macos}
+          - {language: swift, os: macos-15, mode: manual, platform: ios}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -45,14 +46,19 @@ jobs:
           flutter-version: '3.50.1'
       - if: matrix.mode == 'manual'
         run: flutter pub get --enforce-lockfile
-      - name: Build macos dependencies
+      - name: Generate Flutter workspace for Xcode
         if: matrix.language == 'swift'
-        timeout-minutes: 10
-        run: bash tool/codeql-apple.sh macos prepare
-      - name: Build ios dependencies
-        if: matrix.language == 'swift'
-        timeout-minutes: 10
-        run: bash tool/codeql-apple.sh ios prepare
+        env:
+          PLATFORM: ${{ matrix.platform }}
+          DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
+        run: |
+          echo "DEVELOPER_DIR=$DEVELOPER_DIR" >> "$GITHUB_ENV"
+          echo "XCODEBUILD=$(xcrun --find xcodebuild)" >> "$GITHUB_ENV"
+          if [[ "$PLATFORM" == macos ]]; then
+            flutter build macos --debug --config-only --no-pub
+          else
+            flutter build ios --simulator --debug --config-only --no-pub
+          fi
       - uses: github/codeql-action/init@v4
         with:
           languages: ${{ matrix.language }}
@@ -61,15 +67,24 @@ jobs:
         run: flutter build apk --debug --no-pub
         env:
           GRADLE_OPTS: -Dorg.gradle.daemon=false -Dorg.gradle.caching=false -Dkotlin.compiler.execution.strategy=in-process
-      - name: Trace macos application sources
+      - name: Compile the Apple app and its dependencies with Xcode
         if: matrix.language == 'swift'
-        timeout-minutes: 12
-        run: bash tool/codeql-apple.sh macos trace
-      - name: Trace ios application sources
+        env:
+          PLATFORM: ${{ matrix.platform }}
+        run: |
+          destination='platform=macOS'
+          if [[ "$PLATFORM" == ios ]]; then destination='generic/platform=iOS Simulator'; fi
+          "$XCODEBUILD" -workspace "$PLATFORM/Runner.xcworkspace" -scheme Runner \
+            -configuration Debug -destination "$destination" \
+            -derivedDataPath "$RUNNER_TEMP/dd-$PLATFORM" \
+            CODE_SIGNING_ALLOWED=NO ONLY_ACTIVE_ARCH=YES ARCHS=arm64 build
+      - name: Verify that the application entry point was extracted
         if: matrix.language == 'swift'
-        timeout-minutes: 12
-        run: bash tool/codeql-apple.sh ios trace
+        env:
+          PLATFORM: ${{ matrix.platform }}
+        run: |
+          find "$CODEQL_EXTRACTOR_SWIFT_SOURCE_ARCHIVE_DIR" -path "*/$PLATFORM/Runner/AppDelegate.swift*" | grep AppDelegate
       - uses: github/codeql-action/analyze@v4
         with:
-          category: /language:${{ matrix.language }}
+          category: /language:${{ matrix.language }}${{ matrix.platform && format('-{0}', matrix.platform) || '' }}
           upload: ${{ github.ref == 'refs/heads/security/scan-flutter' && 'never' || 'always' }}
