@@ -53,12 +53,7 @@ jobs:
           DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
         run: |
           echo "DEVELOPER_DIR=$DEVELOPER_DIR" >> "$GITHUB_ENV"
-          echo "XCODEBUILD=$(xcrun --find xcodebuild)" >> "$GITHUB_ENV"
-          if [[ "$PLATFORM" == macos ]]; then
-            flutter build macos --debug --config-only --no-pub
-          else
-            flutter build ios --simulator --debug --config-only --no-pub
-          fi
+          bash tool/codeql-apple.sh "$PLATFORM" prepare
       - uses: github/codeql-action/init@v4
         with:
           languages: ${{ matrix.language }}
@@ -67,23 +62,26 @@ jobs:
         run: flutter build apk --debug --no-pub
         env:
           GRADLE_OPTS: -Dorg.gradle.daemon=false -Dorg.gradle.caching=false -Dkotlin.compiler.execution.strategy=in-process
-      - name: Compile the Apple app and its dependencies with Xcode
+      - name: Trace the Swift sources from the Xcode build
+        if: matrix.language == 'swift'
+        env:
+          PLATFORM: ${{ matrix.platform }}
+        run: bash tool/codeql-apple.sh "$PLATFORM" trace
+      - name: Check Swift source coverage
         if: matrix.language == 'swift'
         env:
           PLATFORM: ${{ matrix.platform }}
         run: |
-          destination='platform=macOS'
-          if [[ "$PLATFORM" == ios ]]; then destination='generic/platform=iOS Simulator'; fi
-          "$XCODEBUILD" -workspace "$PLATFORM/Runner.xcworkspace" -scheme Runner \
-            -configuration Debug -destination "$destination" \
-            -derivedDataPath "$RUNNER_TEMP/dd-$PLATFORM" \
-            CODE_SIGNING_ALLOWED=NO ONLY_ACTIVE_ARCH=YES ARCHS=arm64 build
-      - name: Verify that the application entry point was extracted
-        if: matrix.language == 'swift'
-        env:
-          PLATFORM: ${{ matrix.platform }}
-        run: |
-          find "$CODEQL_EXTRACTOR_SWIFT_SOURCE_ARCHIVE_DIR" -path "*/$PLATFORM/Runner/AppDelegate.swift*" | grep AppDelegate
+          find "$CODEQL_EXTRACTOR_SWIFT_SOURCE_ARCHIVE_DIR" -iname '*.swift*' > "$RUNNER_TEMP/sources"
+          grep -E "/$PLATFORM/(Runner|Share|TransferActivity)/" "$RUNNER_TEMP/sources" || true
+          missing=0
+          while read -r file; do
+            if ! grep -Fq "/$file" "$RUNNER_TEMP/sources"; then
+              echo "::error::Missing $file"
+              missing=1
+            fi
+          done < <(git ls-files "$PLATFORM/Runner/*.swift" "$PLATFORM/Share/*.swift" "$PLATFORM/TransferActivity/*.swift")
+          exit "$missing"
       - uses: github/codeql-action/analyze@v4
         with:
           category: /language:${{ matrix.language }}${{ matrix.platform && format('-{0}', matrix.platform) || '' }}
