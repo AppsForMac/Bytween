@@ -25,13 +25,13 @@ jobs:
         include:
           - {language: actions, os: ubuntu-24.04, mode: none}
           - {language: c-cpp, os: ubuntu-24.04, mode: none}
-          - {language: go, os: ubuntu-24.04, mode: none}
+          - {language: go, os: ubuntu-24.04, mode: autobuild}
           - {language: python, os: ubuntu-24.04, mode: none}
           - {language: rust, os: ubuntu-24.04, mode: none}
           - {language: java-kotlin, os: ubuntu-24.04, mode: manual}
           - {language: swift, os: macos-latest, mode: manual}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
         with:
           persist-credentials: false
       - if: matrix.language == 'java-kotlin'
