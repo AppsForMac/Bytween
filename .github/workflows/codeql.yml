@@ -1,0 +1,87 @@
+name: CodeQL
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  schedule:
+    - cron: '31 11 * * 3'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  security-events: write
+  actions: read
+  packages: read
+
+jobs:
+  analyze:
+    name: Analyze (${{ matrix.platform || matrix.language }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {language: actions, os: ubuntu-24.04, mode: none}
+          - {language: c-cpp, os: ubuntu-24.04, mode: none}
+          - {language: go, os: ubuntu-24.04, mode: autobuild}
+          - {language: python, os: ubuntu-24.04, mode: none}
+          - {language: rust, os: ubuntu-24.04, mode: none}
+          - {language: java-kotlin, os: ubuntu-24.04, mode: manual}
+          - {language: swift, os: macos-15, mode: manual, platform: macos}
+          - {language: swift, os: macos-15, mode: manual, platform: ios}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - if: matrix.language == 'java-kotlin'
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - if: matrix.mode == 'manual'
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.50.1'
+      - if: matrix.mode == 'manual'
+        run: flutter pub get --enforce-lockfile
+      - name: Generate Flutter workspace for Xcode
+        if: matrix.language == 'swift'
+        env:
+          PLATFORM: ${{ matrix.platform }}
+          DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
+        run: |
+          echo "DEVELOPER_DIR=$DEVELOPER_DIR" >> "$GITHUB_ENV"
+          bash tool/codeql-apple.sh "$PLATFORM" prepare
+      - uses: github/codeql-action/init@v4
+        with:
+          languages: ${{ matrix.language }}
+          build-mode: ${{ matrix.mode }}
+      - if: matrix.language == 'java-kotlin'
+        run: flutter build apk --debug --no-pub
+        env:
+          GRADLE_OPTS: -Dorg.gradle.daemon=false -Dorg.gradle.caching=false -Dkotlin.compiler.execution.strategy=in-process
+      - name: Trace the Swift sources from the Xcode build
+        if: matrix.language == 'swift'
+        env:
+          PLATFORM: ${{ matrix.platform }}
+        run: bash tool/codeql-apple.sh "$PLATFORM" trace
+      - name: Check Swift source coverage
+        if: matrix.language == 'swift'
+        env:
+          PLATFORM: ${{ matrix.platform }}
+        run: |
+          find "$CODEQL_EXTRACTOR_SWIFT_SOURCE_ARCHIVE_DIR" -iname '*.swift*' > "$RUNNER_TEMP/sources"
+          grep -E "/$PLATFORM/(Runner|Share|TransferActivity)/" "$RUNNER_TEMP/sources" || true
+          missing=0
+          while read -r file; do
+            if ! grep -Fq "/$file" "$RUNNER_TEMP/sources"; then
+              echo "::error::Missing $file"
+              missing=1
+            fi
+          done < <(git ls-files "$PLATFORM/Runner/*.swift" "$PLATFORM/Share/*.swift" "$PLATFORM/TransferActivity/*.swift")
+          exit "$missing"
+      - uses: github/codeql-action/analyze@v4
+        with:
+          category: /language:${{ matrix.language }}${{ matrix.platform && format('-{0}', matrix.platform) || '' }}

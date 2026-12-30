@@ -6,9 +6,11 @@ import (
 	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/sha256"
+	"crypto/tls"
 	"crypto/x509"
 	"encoding/hex"
 	"encoding/pem"
+	"errors"
 	"io"
 	"math/big"
 	"net"
@@ -445,5 +447,44 @@ func TestInvalidReceiverKeyBeforeAccept(t *testing.T) {
 	}
 	if _, err := ln.Accept(); err == nil {
 		t.Fatal("listener left open")
+	}
+}
+
+// A receiver with any other certificate must see neither the ticket nor file data.
+func TestUnpinnedReceiverGetsNoApplicationBytes(t *testing.T) {
+	s, _ := pair(t)
+	_, other := pair(t)
+	cert, err := tls.X509KeyPair([]byte(other.Cert), []byte(other.Key))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ln, err := listen("127.0.0.1", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	s.Port = ln.Addr().(*net.TCPAddr).Port
+	if err := ln.SetDeadline(time.Now().Add(10 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	result := make(chan int, 1)
+	go func() {
+		raw, err := ln.Accept()
+		if err != nil {
+			result <- -1
+			return
+		}
+		defer raw.Close()
+		raw.SetDeadline(time.Now().Add(10 * time.Second))
+		conn := tls.Server(raw, &tls.Config{MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{cert}})
+		var first [1]byte
+		n, _ := conn.Read(first[:])
+		result <- n
+	}()
+	done := make(chan struct{})
+	defer close(done)
+	err = (&operation{stop: make(chan struct{})}).transfer(s, nil, done)
+	if n := <-result; n != 0 || !errors.Is(err, invalid) {
+		t.Fatalf("expected pin rejection before application data, read %d bytes, sender error %v", n, err)
 	}
 }
