@@ -1,5 +1,5 @@
 <div align="center">
-  <img src="docs/visuals/bytween.svg" width="100%" alt="Bytween 1.2.0 · Encrypted file transfer over your local network">
+  <img src="docs/visuals/bytween.svg" width="100%" alt="Bytween 1.2.1 · Encrypted file transfer over your local network">
   <h1>Bytween · Local file sharing for phones, computers and TVs</h1>
   <p>Send a folder from your laptop to a phone or a video straight to Android TV.<br>Use Wi-Fi, Ethernet or a private hotspot. No account, cloud storage or internet connection required.</p>
   <p>
@@ -18,22 +18,22 @@
 
 ## Supported platforms
 
-**[Bytween 1.2.0](https://github.com/AppsForMac/Bytween/releases/tag/v1.2.0)** · [Installation and upgrades](docs/INSTALL.md) · [Changelog](CHANGELOG.md) · [Build record](docs/RELEASE-1.2.0.md)
+**[Bytween 1.2.1](https://github.com/AppsForMac/Bytween/releases/tag/v1.2.1)** · [Installation and upgrades](docs/INSTALL.md) · [Changelog](CHANGELOG.md) · [Build record](docs/RELEASE-1.2.1.md)
 
 | Device | Choose a download | Requirements |
 | :--- | :--- | :--- |
-| Android phones, tablets and TV | [Universal APK](https://github.com/AppsForMac/Bytween/releases/download/v1.2.0/Bytween-1.2.0-Android-and-TV.apk) · [ARM64](https://github.com/AppsForMac/Bytween/releases/download/v1.2.0/Bytween-1.2.0-Android-arm64-v8a.apk) · [ARMv7](https://github.com/AppsForMac/Bytween/releases/download/v1.2.0/Bytween-1.2.0-Android-armeabi-v7a.apk) · [x86-64](https://github.com/AppsForMac/Bytween/releases/download/v1.2.0/Bytween-1.2.0-Android-x86_64.apk) | Android 7+, including compatible Google TV and Fire TV devices |
-| Windows x64 | [Installer](https://github.com/AppsForMac/Bytween/releases/download/v1.2.0/Bytween-1.2.0-Windows-x64-Setup.exe) · [Portable ZIP](https://github.com/AppsForMac/Bytween/releases/download/v1.2.0/Bytween-1.2.0-Windows-x64-Portable.zip) | Windows 10 or 11 |
-| Windows ARM64 | [Installer](https://github.com/AppsForMac/Bytween/releases/download/v1.2.0/Bytween-1.2.0-Windows-arm64-Setup.exe) · [Portable ZIP](https://github.com/AppsForMac/Bytween/releases/download/v1.2.0/Bytween-1.2.0-Windows-arm64-Portable.zip) | Windows 11 on ARM |
-| Mac | [Universal DMG](https://github.com/AppsForMac/Bytween/releases/download/v1.2.0/Bytween-1.2.0-macOS.dmg) | macOS 12+, Apple silicon or Intel |
-| Linux x86-64 | [AppImage](https://github.com/AppsForMac/Bytween/releases/download/v1.2.0/Bytween-1.2.0-Linux-x86_64.AppImage) · [Debian](https://github.com/AppsForMac/Bytween/releases/download/v1.2.0/Bytween-1.2.0-Linux-amd64.deb) · [Archive](https://github.com/AppsForMac/Bytween/releases/download/v1.2.0/Bytween-1.2.0-Linux-x86_64.tar.gz) | GTK 3 and an unlocked Secret Service keyring |
-| Linux ARM64 | [AppImage](https://github.com/AppsForMac/Bytween/releases/download/v1.2.0/Bytween-1.2.0-Linux-aarch64.AppImage) · [Debian](https://github.com/AppsForMac/Bytween/releases/download/v1.2.0/Bytween-1.2.0-Linux-arm64.deb) · [Archive](https://github.com/AppsForMac/Bytween/releases/download/v1.2.0/Bytween-1.2.0-Linux-aarch64.tar.gz) | 64-bit ARM desktop with the same Linux dependencies |
-| iPhone and iPad | [Xcode Simulator ZIP](https://github.com/AppsForMac/Bytween/releases/download/v1.2.0/Bytween-1.2.0-iOS-Simulator.zip) · [Build for a device](docs/BUILD.md#ios) | iOS 15+. A physical device requires Apple signing |
+| Android phones, tablets and TV | [Universal APK](https://github.com/AppsForMac/Bytween/releases/download/v1.2.1/Bytween-1.2.1-Android-and-TV.apk) · [ARM64](https://github.com/AppsForMac/Bytween/releases/download/v1.2.1/Bytween-1.2.1-Android-arm64-v8a.apk) · [ARMv7](https://github.com/AppsForMac/Bytween/releases/download/v1.2.1/Bytween-1.2.1-Android-armeabi-v7a.apk) · [x86-64](https://github.com/AppsForMac/Bytween/releases/download/v1.2.1/Bytween-1.2.1-Android-x86_64.apk) | Android 7+, including compatible Google TV and Fire TV devices |
+| Windows x64 | [Installer](https://github.com/AppsForMac/Bytween/releases/download/v1.2.1/Bytween-1.2.1-Windows-x64-Setup.exe) · [Portable ZIP](https://github.com/AppsForMac/Bytween/releases/download/v1.2.1/Bytween-1.2.1-Windows-x64-Portable.zip) | Windows 10 or 11 |
+| Windows ARM64 | [Installer](https://github.com/AppsForMac/Bytween/releases/download/v1.2.1/Bytween-1.2.1-Windows-arm64-Setup.exe) · [Portable ZIP](https://github.com/AppsForMac/Bytween/releases/download/v1.2.1/Bytween-1.2.1-Windows-arm64-Portable.zip) | Windows 11 on ARM |
+| Mac | [Universal DMG](https://github.com/AppsForMac/Bytween/releases/download/v1.2.1/Bytween-1.2.1-macOS.dmg) | macOS 12+, Apple silicon or Intel |
+| Linux x86-64 | [AppImage](https://github.com/AppsForMac/Bytween/releases/download/v1.2.1/Bytween-1.2.1-Linux-x86_64.AppImage) · [Debian](https://github.com/AppsForMac/Bytween/releases/download/v1.2.1/Bytween-1.2.1-Linux-amd64.deb) · [Archive](https://github.com/AppsForMac/Bytween/releases/download/v1.2.1/Bytween-1.2.1-Linux-x86_64.tar.gz) | GTK 3 and an unlocked Secret Service keyring |
+| Linux ARM64 | [AppImage](https://github.com/AppsForMac/Bytween/releases/download/v1.2.1/Bytween-1.2.1-Linux-aarch64.AppImage) · [Debian](https://github.com/AppsForMac/Bytween/releases/download/v1.2.1/Bytween-1.2.1-Linux-arm64.deb) · [Archive](https://github.com/AppsForMac/Bytween/releases/download/v1.2.1/Bytween-1.2.1-Linux-aarch64.tar.gz) | 64-bit ARM desktop with the same Linux dependencies |
+| iPhone and iPad | [Xcode Simulator ZIP](https://github.com/AppsForMac/Bytween/releases/download/v1.2.1/Bytween-1.2.1-iOS-Simulator.zip) · [Build for a device](docs/BUILD.md#ios) | iOS 15+. A physical device requires Apple signing |
 
 Choose the **universal APK** if you’re unsure which Android processor you have. On Linux, run `uname -m` to choose between `x86_64` and `aarch64` (ARM64). The `.zsync` files are for AppImage updaters.
 
 > [!IMPORTANT]
-> Check your download against [Linux and Windows ARM64 checksums](https://github.com/AppsForMac/Bytween/releases/download/v1.2.0/SHA256SUMS-ARM64.txt) or [all original 1.2.0 checksums](https://github.com/AppsForMac/Bytween/releases/download/v1.2.0/SHA256SUMS.txt). Windows downloads are unsigned. The Mac app is ad hoc signed and has no Apple notarization. [Verification commands](docs/INSTALL.md#check-your-download)
+> Check your download against [Linux and Windows ARM64 checksums](https://github.com/AppsForMac/Bytween/releases/download/v1.2.1/SHA256SUMS-ARM64.txt) or [all 1.2.1 checksums](https://github.com/AppsForMac/Bytween/releases/download/v1.2.1/SHA256SUMS.txt). Windows downloads are unsigned. The Mac app is ad hoc signed and has no Apple notarization. [Verification commands](docs/INSTALL.md#check-your-download)
 
 ## First transfer
 
@@ -50,11 +50,19 @@ Choose the **universal APK** if you’re unsure which Android processor you have
 
 <p align="center"><a href="docs/screens/send.png">Light desktop</a> · <a href="docs/screens/night.png">Dark desktop</a> · <a href="docs/screens/transfers.png">Transfer history</a> · <a href="docs/screens/phone.png">Phone</a> · <a href="docs/screens/lounge.png">TV</a><br><sub>Rendered in Bytween with sample files and devices.</sub></p>
 
-## Bytween 1.2.0
+## Bytween 1.2.1
+
+- **Choose App lock once.** Start without a passphrase or set one in Settings. Existing Windows Portable vaults still require their current passphrase. If you disable the lock, anyone with access to that folder can copy the device key.
+- **Send to any screen.** Choose a TV like any other destination. Transfers opens as the copy starts. On TV, OK activates the highlighted button, starting on Accept. For repeat transfers verify and save the sender, then enable **Settings → Receiving files → Auto-accept** for that device.
+- **Find the saved copy.** New Android 10+ profiles automatically export to Downloads/Bytween. Existing preferences stay in place. Select another folder or Inbox only in Settings. Allow room for the private original too.
+- **Update from Settings.** Install 1.2.1 manually once. Use **Check for updates** for future direct Android and desktop releases. Startup checks are optional. Review the download and follow the [platform instructions](docs/INSTALL.md#future-updates).
+- **Meet the project.** Open **About Bytween** in Settings for the project story, dated GitHub counts and optional support.
+
+### Other transfer features
 
 - **Send from a file manager.** Windows **Send to** and Mac **Services** offer **Send with Bytween**. The Debian package adds actions for Dolphin and Thunar. Each opens a draft for review.
 - **Send a note.** Choose **Paste text**, review or edit up to 64 KiB, then **Add to transfer**. The receiver gets a UTF-8 text file and can choose **Transfers → Copy text**. Android also accepts text from the Share menu. Clipboard sharing is manual.
-- **Receive on TV.** Use the remote to accept a batch, export it to Downloads and open it in your preferred player. TVs without a file picker can send a previously received batch from the inbox.
+- **Receive on TV.** Use the remote to accept a batch and open the saved copy in your preferred player. TVs without a file picker can send a previously received batch from the inbox.
 - **Find your files.** Installed desktop apps use **Downloads → Bytween** for new transfers. Custom folders and paused transfers keep their locations. The optional desktop notch on Windows and Mac starts off.
 - **Resume a large transfer.** Bytween can send several parts of a file in parallel and record completed ranges on disk. Leave the source unchanged and reconnect to resume.
 

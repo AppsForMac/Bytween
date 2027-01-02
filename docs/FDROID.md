@@ -1,13 +1,15 @@
 # Android build for F-Droid
 
-**Status** · Preparing to apply. The proposed [build metadata](../tool/fdroid/metadata/io.github.appsformac.bytween.yml) targets `v1.2.0`. The GitHub Android packages use the regular build. F-Droid has not reviewed or published this variant.
+**Status** · Preparing to apply. The proposed [build metadata](../tool/fdroid/metadata/io.github.appsformac.bytween.yml) targets `v1.2.1`. The GitHub Android packages use the regular build. The F-Droid variant disables the updater and omits the package installation permission. F-Droid has not reviewed or published this variant.
 
-[Two independent Ubuntu builds](https://github.com/AppsForMac/Bytween/actions/runs/52519570441) produced the same unsigned APK. All 125 entries matched. The [build record](RELEASE-1.2.0.md) includes the digest and cross-platform limitations.
+For 1.2.1, [two fresh Ubuntu builds](https://github.com/AppsForMac/Bytween/actions/runs/53256359259) matched. See the [build record](RELEASE-1.2.1.md) for the digest.
+
+For 1.2.0, [two independent Ubuntu builds](https://github.com/AppsForMac/Bytween/actions/runs/52519570441) produced the same unsigned APK. All 125 entries matched. The [build record](RELEASE-1.2.0.md) includes the digest and cross-platform limitations.
 
 | Field | Value |
 | --- | --- |
 | Application ID | `io.github.appsformac.bytween` |
-| Version | 1.2.0, Android code 9 |
+| Version | 1.2.1, Android code 10 |
 | Supported systems | Android 7 and later, including Android TV |
 | Architectures | arm64-v8a, armeabi-v7a, x86_64 |
 | Store text and icon | [English listing](../fastlane/metadata/android/en-US/) and [version notes](../fastlane/metadata/android/en-US/changelogs/9.txt) |

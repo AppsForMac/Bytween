@@ -1,5 +1,15 @@
 # Release history
 
+## 1.2.1 · 2 January 2027
+
+[Downloads](https://github.com/AppsForMac/Bytween/releases/tag/v1.2.1) · [Build and verification record](docs/RELEASE-1.2.1.md)
+
+- Choose App lock on first launch or change it in Settings. Windows Portable retains existing locked identities and requires the current passphrase to disable protection.
+- Use Send on TV and other devices. The TV remote starts on Accept and the highlight follows focus. Transfers opens on start, including trusted transfers. Auto-accept remains opt-in for each verified device.
+- Export completed Android batches to the selected folder. New Android 10+ profiles default to Downloads/Bytween and keep an inbox copy. Existing preferences stay intact.
+- Read the project story, dated GitHub counts and optional support links in About Bytween.
+- Check for updates in Settings or opt into startup checks. Direct Android and desktop builds verify a signed list and the package before handing off installation. F-Droid builds omit this update channel.
+
 ## 1.2.0 · 29 December 2026
 
 [Downloads](https://github.com/AppsForMac/Bytween/releases/tag/v1.2.0) · [Builds, checksums and test coverage](docs/RELEASE-1.2.0.md)

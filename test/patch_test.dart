@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:bytween/core/models.dart';
 import 'package:bytween/core/receiver.dart';
 import 'package:bytween/core/updates.dart';
 import 'package:bytween/main.dart';
@@ -15,7 +16,123 @@ import 'package:material_ui/material_ui.dart';
 
 import 'ui_latency_test.dart' show Sample;
 
+class _HostSample extends Sample {
+  void refreshHost() => notifyListeners();
+}
+
 void main() {
+  testWidgets('TV overlay takes focus from Send and opens Transfers on OK', (
+    tester,
+  ) async {
+    final app = _HostSample();
+    final key = GlobalKey<NavigatorState>();
+    final routes = <String>[];
+    final sub = shellNavigation.stream.listen(routes.add);
+    addTearDown(sub.cancel);
+    var behind = false;
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: bytweenTheme(),
+        shortcuts: tvShortcuts,
+        navigatorKey: key,
+        builder: (_, child) => IncomingRequestsHost(
+          app: app,
+          tv: true,
+          navigatorKey: key,
+          child: child!,
+        ),
+        home: Scaffold(
+          body: FilledButton(
+            autofocus: true,
+            onPressed: () => behind = true,
+            child: const Text('Send'),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final offer = ReceiveOffer(app.jobs.first);
+    app.pendingOffers.add(offer);
+    app.refreshHost();
+    await tester.pumpAndSettle();
+    await tester.sendKeyEvent(LogicalKeyboardKey.select, platform: 'android');
+    await tester.pumpAndSettle();
+    expect(behind, isFalse);
+    expect(offer.decided, isTrue);
+    expect(offer.explicitlyDeclined, isFalse);
+    expect(routes, [shellOpenTransfers]);
+    await tester.pumpWidget(const SizedBox.shrink());
+    app.dispose();
+  });
+  testWidgets('A trusted transfer opens Transfers only once per start', (
+    tester,
+  ) async {
+    final app = _HostSample();
+    final key = GlobalKey<NavigatorState>();
+    final routes = <String>[];
+    final sub = shellNavigation.stream.listen(routes.add);
+    addTearDown(sub.cancel);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: bytweenTheme(),
+        navigatorKey: key,
+        builder: (_, child) => IncomingRequestsHost(
+          app: app,
+          tv: true,
+          navigatorKey: key,
+          child: child!,
+        ),
+        home: const Scaffold(body: Text('Send')),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final sample = app.jobs.first;
+    final incoming = Job(
+      id: 'trusted',
+      token: 't',
+      peer: sample.peer,
+      entries: sample.entries,
+      encrypted: true,
+      incoming: true,
+      state: JobState.receiving,
+      created: sample.created,
+      offsets: [0],
+    );
+    app.receiver.jobs[incoming.id] = incoming;
+    app.refreshHost();
+    await tester.pump();
+    app.refreshHost();
+    await tester.pump();
+    expect(routes, [shellOpenTransfers]);
+    incoming.state = JobState.paused;
+    app.refreshHost();
+    incoming.state = JobState.receiving;
+    app.refreshHost();
+    await tester.pump();
+    expect(routes, [shellOpenTransfers, shellOpenTransfers]);
+    await tester.pumpWidget(const SizedBox.shrink());
+    app.dispose();
+  });
+  test('Installed lock authenticates before it can be disabled', () async {
+    FlutterSecureStorage.setMockInitialValues({});
+    final first = AppLock();
+    await first.read();
+    await first.change('long test passphrase');
+    final next = AppLock();
+    await next.read();
+    expect(next.enabled.value, isTrue);
+    await expectLater(
+      next.change(null, current: 'incorrect'),
+      throwsA(anything),
+    );
+    expect(next.enabled.value, isTrue);
+    await next.change(null, current: 'long test passphrase');
+    final last = AppLock();
+    await last.read();
+    expect(last.enabled.value, isFalse);
+    expect(last.first, isFalse);
+  });
+
   testWidgets('Remote OK accepts the focused TV request and left declines', (
     tester,
   ) async {

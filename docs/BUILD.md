@@ -1,6 +1,6 @@
 # Build and release Bytween
 
-See the [1.2.0 build record](RELEASE-1.2.0.md) for package contents, signing and test coverage.
+See the [1.2.1 build record](RELEASE-1.2.1.md) for package contents, signing and test coverage.
 
 The downloadable source archive includes the app, tests, licenses and platform build scripts. The [README replay](measurements/README.md) and its trial logs are included. The complete lab and comparison workflows require a full Git checkout. Neither is required to build the app.
 
@@ -9,7 +9,7 @@ Use Flutter 3.50.1 with its bundled Dart SDK. The [native workflow](../.github/w
 ```sh
 git clone https://github.com/AppsForMac/Bytween.git
 cd Bytween
-git checkout --detach v1.2.0  # original packages
+git checkout --detach v1.2.1
 flutter doctor -v
 flutter pub get --enforce-lockfile
 dart format --output=none --set-exit-if-changed lib test tool
@@ -61,7 +61,7 @@ For your own release, provision an external PKCS12 keystore with key alias `bytw
 
 ```sh
 bash tool/build-android.sh
-for apk in build/packages/Bytween-1.2.0-Android-*.apk; do
+for apk in build/packages/Bytween-1.2.1-Android-*.apk; do
   apksigner verify --print-certs "$apk" || exit 1
 done
 ```
@@ -84,7 +84,7 @@ On a Mac with Xcode and CocoaPods, run `bash tool/build-macos-dmg.sh`. Find the 
 
 ## ARM64 desktops
 
-Use a native ARM64 host. For the extra Linux and Windows 1.2.0 packages, replace the tag checkout above with `git checkout --detach e2387136ed44197d826a88f13c5889f962378e36` before building. The [ARM64 workflow](https://github.com/AppsForMac/Bytween/blob/e2387136ed44197d826a88f13c5889f962378e36/.github/workflows/arm64.yml) pins the Flutter revision and the Windows compiler archive. For 1.2.0 these packaging scripts were added after the release tag. The app source and locked dependencies match the tag.
+Use the same release tag on a native ARM64 host. The [ARM64 workflow](../.github/workflows/arm64.yml) pins the Flutter revision and Windows compiler archive.
 
 - On Linux `uname -m` should report `aarch64`. Build the packages below. Run `bash tool/check-appimage.sh` with zsync, desktop-file-utils, xvfb, xdotool, gnome-keyring and dbus-x11 installed. It checks the update channel, compares binaries across all three formats and tests file handoff to a running app.
 - On Windows 11 use native ARM64 PowerShell, Visual Studio ARM64 C++ build tools and the ARM64 redistributable files. Put `aarch64-w64-mingw32-clang` on PATH. Run `./tool/build-windows.ps1`. The 32-bit installer checks for Windows on ARM before installing the native ARM64 app. Extract the portable ZIP before running it.
@@ -128,3 +128,15 @@ Find the archive and package in `build/packages/`. For runtime prerequisites see
 Run the Windows script above for both Setup and the portable ZIP. Distribute the ZIP intact.
 On Linux x86-64 or ARM64 run bash tool/build-linux.sh then bash tool/build-appimage.sh from the repository root with appimagetool and zsyncmake on PATH. Publish both the AppImage and its .zsync under the matching stable vVERSION tag without renaming them. Check the update channel after publishing.
 For direct Android downloads set BYTWEEN_KEYSTORE and BYTWEEN_PASSWORD_FILE to the existing release files, set ANDROID_HOME and put Go on PATH. Run bash tool/build-android.sh. All four builds share the same version code so switching to universal in a future release remains possible. Increment the build number for every release. Verify all four APKs with `apksigner verify --print-certs`. Compare the signing certificate fingerprint with the previous published build and check that the application ID matches and the version code increased before testing an in-place upgrade.
+
+## Publishing the update list
+
+Build and test the release packages before signing. Match the version in pubspec.yaml and lib/core/updates.dart. Include both Windows PortableUpdate executables and the regular ZIPs. The direct Android APKs are signed with the existing Android distribution key. Android signing and update list signing use different keys.
+
+With the final packages and checksums in a dedicated directory, use Python 3 and OpenSSL 3+ to sign the version, file sizes and SHA-256 hashes. Store the Ed25519 private key outside all checkouts, CI and release assets. The script checks the matching embedded public key. Keep the output separate from the packages.
+
+```sh
+python3 tool/sign-update.py "$PACKAGE_DIR" "$PRIVATE_SIGNING_KEY_PATH" > stable.json
+```
+
+Verify the envelope with Package.verify and compare all file digests against the uploaded packages. Once the release is public, publish that same file at https://bytween.app/updates/stable.json. Verify it again over HTTPS, including the version comparison. Changing the pinned key requires a transition release trusted by current clients. The iOS simulator and zsync metadata are outside this channel. The F-Droid build disables it.

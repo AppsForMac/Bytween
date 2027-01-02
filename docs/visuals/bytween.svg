@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1200" height="342" viewBox="0 0 1200 342" role="img" aria-labelledby="title desc">
-  <title id="title">Bytween 1.2.0</title>
+  <title id="title">Bytween 1.2.1</title>
   <desc id="desc">A turquoise and violet paper plane flies between connected points on a dark grid. Encrypted file transfer over your own network.</desc>
   <defs>
     <linearGradient id="night" x2="1" y2=".5"><stop stop-color="#090f20"/><stop offset="1" stop-color="#111c38"/></linearGradient>
@@ -33,7 +33,7 @@
       </g>
       <text x="59" y="186" font-size="110" letter-spacing="-5" font-weight="bold" fill="#f6f8ff">Bytween</text>
       <rect x="511" y="133" width="92" height="38" rx="19" fill="#222c52" stroke="#6375ad"/>
-      <text x="557" y="159" font-size="21" text-anchor="middle" fill="#cad1ff" font-weight="bold">v1.2.0</text>
+      <text x="557" y="159" font-size="21" text-anchor="middle" fill="#cad1ff" font-weight="bold">v1.2.1</text>
       <text x="66" y="251" font-size="31" fill="#f5f8ff">Encrypted file transfer.</text>
       <text x="66" y="292" font-size="31" fill="#8caccd">From one device to another.</text>
     </g>
