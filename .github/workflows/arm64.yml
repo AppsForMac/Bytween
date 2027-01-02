@@ -1,7 +1,7 @@
 name: ARM64 desktop packages
 on:
   push:
-    branches: [build/arm64-1.2, main]
+    branches: [build/arm64-1.2, release/v1.2.1, main]
     paths: ['.github/workflows/arm64.yml', 'tool/**', 'native/**', 'lib/**', 'windows/**', 'linux/**', 'pubspec.*']
   workflow_dispatch:
 permissions:
@@ -81,4 +81,5 @@ jobs:
             build/packages/*
             build/*-arm64-Setup.exe
             build/*-arm64-Portable.zip
+            build/*-arm64-PortableUpdate.exe
           if-no-files-found: error

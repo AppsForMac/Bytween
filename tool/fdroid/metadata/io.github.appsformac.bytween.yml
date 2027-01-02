@@ -11,9 +11,9 @@ RepoType: git
 Repo: https://github.com/AppsForMac/Bytween.git
 
 Builds:
-  - versionName: 1.2.0
-    versionCode: 9
-    commit: v1.2.0
+  - versionName: 1.2.1
+    versionCode: 10
+    commit: v1.2.1
     sudo:
       - echo "deb https://deb.debian.org/debian trixie main" > /etc/apt/sources.list.d/bytween.list
       - echo "deb https://deb.debian.org/debian trixie-backports main" >> /etc/apt/sources.list.d/bytween.list
@@ -45,5 +45,5 @@ Builds:
 AutoUpdateMode: None
 UpdateCheckMode: Tags
 UpdateCheckData: pubspec.yaml|version:\s.+\+(\d+)|.|version:\s(.+)\+
-CurrentVersion: 1.2.0
-CurrentVersionCode: 9
+CurrentVersion: 1.2.1
+CurrentVersionCode: 10

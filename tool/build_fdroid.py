@@ -41,6 +41,7 @@ def validate(apk, sdk, version, code):
                   f"versionCode='{code}'", "sdkVersion:'24'", "targetSdkVersion:'36'",
                   'leanback-launchable-activity:', "uses-feature-not-required: name='android.hardware.camera'"]:
         require(field in manifest, 'Unexpected manifest, missing ' + field)
+    require('android.permission.REQUEST_INSTALL_PACKAGES' not in manifest, 'Unexpected self-update permission')
     require('application-debuggable' not in manifest, 'Debug build')
     require("uses-permission: name='android.permission.CAMERA'" in manifest, 'Missing camera permission')
     subprocess.run([tools / 'zipalign', '-c', '-P', '16', '4', apk], check=True)

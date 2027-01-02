@@ -75,9 +75,10 @@ jobs:
             files: |
               build/*Setup.exe
               build/*Portable.zip
+              build/*PortableUpdate.exe
           - target: macos
             os: macos-latest
-            build: bash tool/build-macos-dmg.sh build/Bytween-1.2.0-macOS.dmg
+            build: bash tool/build-macos-dmg.sh build/Bytween-1.2.1-macOS.dmg
             files: build/*.dmg
           - target: ios-simulator
             os: macos-latest
@@ -134,8 +135,25 @@ jobs:
           for abi in x86_64 arm64-v8a armeabi-v7a; do
             grep -Fx "lib/$abi/libbytween_lanes.so" build/apk.list
           done
+      - if: matrix.target == 'android-tv' && startsWith(github.ref, 'refs/heads/release/')
+        name: Stage direct distribution builds for offline signing
+        run: |
+          set -euo pipefail
+          mkdir -p build/unsigned
+          flutter build apk --release --no-pub --split-per-abi
+          for abi in arm64-v8a armeabi-v7a x86_64; do
+            cp "build/app/outputs/flutter-apk/app-$abi-release.apk" "build/unsigned/Android-$abi.apk"
+          done
+          flutter build apk --release --no-pub
+          cp build/app/outputs/flutter-apk/app-release.apk build/unsigned/Android-and-TV.apk
+      - if: matrix.target == 'android-tv' && startsWith(github.ref, 'refs/heads/release/')
+        uses: actions/upload-artifact@v4
+        with:
+          name: bytween-android-unsigned
+          path: build/unsigned/*.apk
+          if-no-files-found: error
       - if: matrix.target == 'ios-simulator'
-        run: ditto -c -k --sequesterRsrc --keepParent build/ios/iphonesimulator/Runner.app build/Bytween-1.2.0-iOS-Simulator.zip
+        run: ditto -c -k --sequesterRsrc --keepParent build/ios/iphonesimulator/Runner.app build/Bytween-1.2.1-iOS-Simulator.zip
       - uses: actions/upload-artifact@v4
         with:
           name: bytween-${{ matrix.target }}

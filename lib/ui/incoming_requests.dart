@@ -162,10 +162,16 @@ class _IncomingRequestsHostState extends State<IncomingRequestsHost>
       _receipt = null;
     }
     unawaited(_notifications.setBadge(pending.length));
+    var started = false;
     for (final job in _jobs(app)) {
       final before = _jobStates[job];
       if (before == job.state) continue;
       _jobStates[job] = job.state;
+      if (job.transferring &&
+          before != JobState.sending &&
+          before != JobState.receiving) {
+        started = true;
+      }
       if (before == null || before.terminal || job.state != JobState.complete) {
         continue;
       }
@@ -179,6 +185,8 @@ class _IncomingRequestsHostState extends State<IncomingRequestsHost>
         unawaited(_notifications.showFinished(job));
       }
     }
+    // Trusted sends and resumed jobs can start without an approval tap.
+    if (started) shellNavigation.add(shellOpenTransfers);
     final host = app.receiver.verificationHost;
     final changed =
         _hadOffers ||
@@ -258,7 +266,7 @@ class _IncomingRequestsHostState extends State<IncomingRequestsHost>
     if (offer.decided) return;
     final route = DialogRoute<bool>(
       context: context,
-      builder: (context) => OfferDetailsDialog(offer: offer),
+      builder: (context) => OfferDetailsDialog(offer: offer, tv: widget.tv),
     );
     setState(() => _showing = offer);
     // The sender can cancel or time out while the details are open.
@@ -285,7 +293,10 @@ class _IncomingRequestsHostState extends State<IncomingRequestsHost>
     return Stack(
       fit: StackFit.expand,
       children: [
-        widget.child,
+        ExcludeFocus(
+          excluding: widget.tv && offers.isNotEmpty && _showing == null,
+          child: widget.child,
+        ),
         if (offers.isEmpty &&
             _showing == null &&
             _comparison != null &&
@@ -484,6 +495,27 @@ class IncomingRequestsPanel extends StatelessWidget {
   }
 }
 
+ButtonStyle _remoteButton(BuildContext context) => ButtonStyle(
+  backgroundColor: WidgetStateProperty.resolveWith(
+    (states) => states.contains(WidgetState.focused)
+        ? context.palette.accent
+        : context.palette.panel,
+  ),
+  foregroundColor: WidgetStateProperty.resolveWith(
+    (states) => states.contains(WidgetState.focused)
+        ? context.palette.ink
+        : context.palette.text,
+  ),
+  side: WidgetStateProperty.resolveWith(
+    (states) => BorderSide(
+      width: 2,
+      color: states.contains(WidgetState.focused)
+          ? context.palette.text
+          : context.palette.line,
+    ),
+  ),
+);
+
 class IncomingRequestCard extends StatelessWidget {
   const IncomingRequestCard({
     super.key,
@@ -564,15 +596,18 @@ class IncomingRequestCard extends StatelessWidget {
                 spacing: 4,
                 children: [
                   TextButton(
+                    style: autofocus ? _remoteButton(context) : null,
                     onPressed: onDetails,
                     child: const Text('Details'),
                   ),
                   TextButton(
-                    autofocus: autofocus,
+                    style: autofocus ? _remoteButton(context) : null,
                     onPressed: () => onAnswer(false),
                     child: const Text('Decline'),
                   ),
                   FilledButton(
+                    style: autofocus ? _remoteButton(context) : null,
+                    autofocus: autofocus,
                     onPressed: () => onAnswer(true),
                     child: const Text('Accept'),
                   ),
@@ -588,7 +623,8 @@ class IncomingRequestCard extends StatelessWidget {
 
 /// Full request details with Accept and Decline. Returns the answer.
 class OfferDetailsDialog extends StatelessWidget {
-  const OfferDetailsDialog({super.key, required this.offer});
+  const OfferDetailsDialog({super.key, required this.offer, this.tv = false});
+  final bool tv;
 
   final ReceiveOffer offer;
 
@@ -621,6 +657,13 @@ class OfferDetailsDialog extends StatelessWidget {
                 '${job.fileCount} files · ${readableSize(job.total)} · ${job.peer.host}',
                 style: TextStyle(color: context.palette.muted),
               ),
+              if (job.encrypted)
+                const Padding(
+                  padding: EdgeInsets.only(top: 10),
+                  child: Text(
+                    'For future transfers, verify and save the sender, then use Settings → Receiving files → Auto-accept.',
+                  ),
+                ),
               ...[
                 const SizedBox(height: 12),
                 for (final item in roots.take(12))
@@ -647,10 +690,13 @@ class OfferDetailsDialog extends StatelessWidget {
       ),
       actions: [
         TextButton(
+          style: tv ? _remoteButton(context) : null,
           onPressed: () => Navigator.pop(context, false),
           child: const Text('Decline'),
         ),
         FilledButton(
+          style: tv ? _remoteButton(context) : null,
+          autofocus: tv,
           onPressed: () => Navigator.pop(context, true),
           child: const Text('Accept'),
         ),

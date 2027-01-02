@@ -15,3 +15,8 @@ if grep -q 'mobile_scanner' pubspec.yaml pubspec.lock lib/ui/qr_camera.dart; the
   echo 'Unexpected camera dependency in Android build' >&2
   exit 1
 fi
+# F-Droid manages installation and updates.
+echo 'const directDistribution = false;' > lib/distribution.dart
+manifest=android/app/src/main/AndroidManifest.xml
+sed '/android.permission.REQUEST_INSTALL_PACKAGES/d' "$manifest" > "$manifest.tmp"
+mv "$manifest.tmp" "$manifest"

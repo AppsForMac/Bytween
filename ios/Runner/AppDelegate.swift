@@ -51,6 +51,12 @@ import UniformTypeIdentifiers
   }
 
   private func handle(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
+    if call.method == "openProject", let link = call.arguments as? String,
+       ["https://buymeacoffee.com/samaypandey", "https://github.com/AppsForMac/Bytween"].contains(link),
+       let url = URL(string: link) {
+      UIApplication.shared.open(url, options: [:]) { ok in result(ok) }
+      return
+    }
     if call.method == "takeSharedItems" {
       guard let arguments = call.arguments as? [String: String], let target = arguments["target"] else {
         result(failure("A local folder was not supplied."))

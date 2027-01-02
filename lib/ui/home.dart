@@ -9,10 +9,13 @@ import 'package:nsd/nsd.dart' as nsd;
 import 'package:path/path.dart' as p;
 
 import '../app_state.dart';
+import '../portable.dart';
 import '../core/models.dart';
 import '../core/pickup.dart';
 import '../core/receiver.dart';
 import '../core/sender.dart';
+import '../core/updates.dart';
+import 'project.dart';
 import 'clipboard_text.dart';
 import 'connect_device.dart';
 import 'desktop_dock.dart';
@@ -105,6 +108,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    unawaited(startupUpdate(context, app));
     unawaited(runNetworkSelfCheck(context, app)); // v3 winreach
     if (DesktopDock.supported) {
       _desktopDock = DesktopDock(
@@ -1215,7 +1219,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     final spacious = desktop && size.height > 775;
     final gap = spacious ? 24.0 : 16.0;
     final title = Text(
-      widget.tv ? app.name : 'Send files',
+      'Send files',
       style: Theme.of(context).textTheme.headlineLarge,
     );
     final pickers = Wrap(
@@ -1414,34 +1418,30 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
       children: [
         Row(
           children: [
-            Expanded(child: title),
+            Expanded(
+              child: widget.tv
+                  ? Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        title,
+                        Text(
+                          app.listening
+                              ? '${app.name} · Ready to receive · ${app.verificationCode}'
+                              : '${app.name} · Receive is off',
+                          style: Theme.of(context).textTheme.bodyMedium,
+                        ),
+                      ],
+                    )
+                  : title,
+            ),
+            if (widget.tv && !app.listening)
+              OutlinedButton(
+                onPressed: () => action(() => app.receive(true)),
+                child: const Text('Turn on Receive'),
+              ),
             ?qr,
           ],
         ),
-        if (widget.tv) ...[
-          const SizedBox(height: 10),
-          Surface(
-            padding: const EdgeInsets.all(14),
-            child: Row(
-              children: [
-                Icon(Icons.tv_rounded, color: c.accent),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Text(
-                    app.listening
-                        ? 'Ready to receive  ·  ${app.verificationCode}'
-                        : 'Receive is off',
-                  ),
-                ),
-                if (!app.listening)
-                  FilledButton(
-                    onPressed: () => action(() => app.receive(true)),
-                    child: const Text('Turn on'),
-                  ),
-              ],
-            ),
-          ),
-        ],
         if (desktop) const SizedBox(height: 16),
         if (preparingFiles) ...[
           const LinearProgressIndicator(),
@@ -1909,6 +1909,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             const SectionTitle('This device'),
+            const LockTile(),
             const SizedBox(height: 9),
             ListTile(
               contentPadding: EdgeInsets.zero,
@@ -2010,6 +2011,45 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
       ),
       const SizedBox(height: 16),
       _receiveSettings(),
+      const SizedBox(height: 16),
+      Surface(
+        child: Column(
+          children: [
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              leading: const Icon(Icons.info_outline),
+              title: const Text('About Bytween'),
+              subtitle: const Text(
+                'Version $appVersion · Project, developer and support',
+              ),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () => Navigator.push(
+                context,
+                MaterialPageRoute<void>(builder: (_) => const ProjectPage()),
+              ),
+            ),
+            if (updatePackage != null) ...[
+              const Divider(),
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('Check for updates'),
+                subtitle: const Text('Check bytween.app for a signed release.'),
+                trailing: const Icon(Icons.system_update_alt),
+                onTap: () => showUpdate(context, app),
+              ),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('Check at startup'),
+                subtitle: const Text(
+                  'Contact bytween.app when Bytween opens. Downloads always need your approval.',
+                ),
+                value: app.startupUpdates,
+                onChanged: (v) => action(() => app.setStartupUpdates(v)),
+              ),
+            ],
+          ],
+        ),
+      ),
       ...[const SizedBox(height: 16), NetworkCheckCard(app: app)], // winreach
     ],
   );
@@ -2136,7 +2176,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
           if (Platform.isWindows || Platform.isLinux || Platform.isAndroid) ...[
             Text(
               Platform.isAndroid
-                  ? 'Completed transfers stay in the inbox. Choose a folder to save an additional copy automatically. This uses extra space.'
+                  ? 'Bytween keeps the inbox original and automatically exports completed transfers to the selected folder. Choose Inbox only to stop extra copies.'
                   : 'New transfers use this folder. Existing files and paused transfers stay where they are.',
             ),
             const SizedBox(height: 10),
@@ -2173,8 +2213,8 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
           const SizedBox(height: 8),
           Text(
             app.savedDevices.isEmpty
-                ? 'Save a verified device first. All new senders need approval.'
-                : 'Allow encrypted transfers without asking for each file. Only enable this for devices you trust.',
+                ? 'On Send, add and verify a device to trust it here. New senders always need approval.'
+                : 'Trusted devices can send encrypted files without asking. Turn off a device to require approval again.',
           ),
           for (final peer in app.savedDevices)
             SwitchListTile(

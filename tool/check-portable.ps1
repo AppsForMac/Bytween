@@ -18,3 +18,19 @@ try {
 } finally {
     if (!$app.HasExited) { $app.Kill() }
 }
+
+# Exercise the no-elevation in-place update with a space in the path.
+Wait-Process -Id $app.Id -ErrorAction SilentlyContinue
+$profileDir = New-Item -ItemType Directory -Path (Join-Path $dir 'BytweenData') -Force
+$probe = Join-Path $profileDir.FullName 'keep.txt'
+Set-Content -Path $probe -Value 'retained'
+$binary = Join-Path $dir 'data/app.so'
+$expected = (Get-FileHash $binary).Hash
+Set-Content -Path $binary -Value 'old version'
+$updater = (Get-Item 'build/*PortableUpdate.exe').FullName
+$env:BYTWEEN_PORTABLE_DIR = $dir
+$proc = Start-Process $updater -ArgumentList '/S' -PassThru -Wait
+if ($proc.ExitCode -or (Get-Content $probe) -ne 'retained' -or (Get-FileHash $binary).Hash -ne $expected) {
+    throw 'Portable update or data preservation failed.'
+}
+Write-Host 'Verified portable update and data preservation'

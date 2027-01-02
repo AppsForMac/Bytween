@@ -95,6 +95,20 @@ class AppState extends ChangeNotifier {
     notifyListeners();
   }
 
+  bool startupUpdates = false;
+
+  Future<void> setStartupUpdates(bool enabled) async {
+    final previous = startupUpdates;
+    startupUpdates = enabled;
+    try {
+      await _saveSettings();
+    } catch (_) {
+      startupUpdates = previous;
+      rethrow;
+    }
+    notifyListeners();
+  }
+
   bool desktopDockEnabled = false;
   ReceiveOffer? offer;
   String? discoveryNotice;
@@ -425,6 +439,7 @@ class AppState extends ChangeNotifier {
           : (host.isEmpty ? 'Bytween device' : host.charactersSafe(60)),
       false,
     );
+    state.startupUpdates = config['startupUpdates'] == true;
     final verified = config['verified'];
     if (verified is List) {
       state.verified.addAll(verified.whereType<String>().where(isPin));
@@ -467,6 +482,15 @@ class AppState extends ChangeNotifier {
           (target == 'downloads' || target.startsWith('content://'))) {
         state._androidTarget = target;
         state._androidLabel = label;
+      } else if (config['inboxOnly'] != true && target == null) {
+        // Older versions did not record an explicit Inbox only choice.
+        // Never publish a previously private inbox on upgrade.
+        if (config.isEmpty &&
+            await platformFiles.invokeMethod<bool>('supportsDownloads') ==
+                true) {
+          state._androidTarget = 'downloads';
+          state._androidLabel = 'Downloads/Bytween';
+        }
       }
     } else if (Platform.isWindows || Platform.isLinux || Platform.isMacOS) {
       if (!isPortable) {
@@ -515,6 +539,7 @@ class AppState extends ChangeNotifier {
   Future<void> _saveSettings() {
     final data = {
       'name': name,
+      'startupUpdates': startupUpdates,
       'allowPlain': allowPlain,
       'experimentalDockEnabled': desktopDockEnabled,
       'appearance': appearance.value,
@@ -524,6 +549,7 @@ class AppState extends ChangeNotifier {
       'autoAccept': _automatic.toList(),
       if (journal.selectedFolder != null)
         'saveFolder': journal.selectedFolder!.path,
+      if (Platform.isAndroid && _androidTarget == null) 'inboxOnly': true,
       if (_androidTarget != null) 'androidTarget': _androidTarget,
       if (_androidLabel != null) 'androidLabel': _androidLabel,
       'savedDevices': savedDevices.map((peer) => peer.toJson()).toList(),

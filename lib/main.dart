@@ -28,12 +28,13 @@ Future<void> main() async {
       'Go standard library',
     ], await rootBundle.loadString('native/lanes/GO-LICENSE'));
   });
-  if (portable) {
-    runApp(PortableUnlock((id) => runApp(BytweenApp(portableIdentity: id))));
-    return;
-  }
-  // Android TV, Google TV and Fire TV get the 10-foot layout.
-  runApp(BytweenApp(tv: await TvPlatform.isTv()));
+  final tv = await TvPlatform.isTv();
+  runApp(
+    LaunchGate(
+      shortcuts: tv ? tvShortcuts : null,
+      open: (identity) => BytweenApp(tv: tv, portableIdentity: identity),
+    ),
+  );
 }
 
 // A held remote OK must not answer the next request when the first closes.

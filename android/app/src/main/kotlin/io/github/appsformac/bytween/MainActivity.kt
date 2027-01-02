@@ -22,6 +22,8 @@ import java.io.File
 import java.util.UUID
 import java.util.concurrent.Executors
 
+class UpdateProvider : androidx.core.content.FileProvider()
+
 class MainActivity : FlutterActivity() {
     // Select the renderer before the first Flutter engine starts. See flutter/flutter#157113.
     override fun getFlutterEngineFlags(): List<String> {
@@ -79,6 +81,31 @@ class MainActivity : FlutterActivity() {
         TransferService.pauseTransfers = { channel?.invokeMethod("pauseActiveTransfers", null) }
         bridge.setMethodCallHandler { call, result ->
                 val method = call.method
+                if (method == "openProject" || method == "installUpdate") {
+                    try {
+                        if (method == "openProject") {
+                            val link = call.arguments as String
+                            require(link in listOf("https://buymeacoffee.com/samaypandey", "https://github.com/AppsForMac/Bytween"))
+                            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(link)))
+                        } else {
+                            val apk = File(call.arguments as String).canonicalFile
+                            require(apk.parentFile?.parentFile == File(cacheDir, "bytween-updates").canonicalFile)
+                            require(apk.isFile && apk.extension == "apk")
+                            if (Build.VERSION.SDK_INT >= 26 && !packageManager.canRequestPackageInstalls()) {
+                                startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:$packageName")))
+                                result.success(false)
+                                return@setMethodCallHandler
+                            }
+                            val uri = androidx.core.content.FileProvider.getUriForFile(this, "$packageName.updates", apk)
+                            startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri, "application/vnd.android.package-archive")
+                                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
+                        }
+                        result.success(true)
+                    } catch (_: Exception) {
+                        result.error("unavailable", "No suitable system handler.", null)
+                    }
+                    return@setMethodCallHandler
+                }
                 if (method == "openTransferNotificationSettings") {
                     try {
                         val settings = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {

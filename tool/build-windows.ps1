@@ -58,6 +58,9 @@ try {
     New-Item -ItemType File -Path (Join-Path $bundle 'portable.flag') | Out-Null
     (Get-Content 'tool/PORTABLE.txt') -replace 'Windows x64', "Windows $arch" |
         Set-Content (Join-Path $bundle 'PORTABLE.txt') -Encoding Ascii
+    $patch = Join-Path $PWD "build\Bytween-$version-Windows-$arch-PortableUpdate.exe"
+    & $makensis /WX "/DVERSION=$version" "/DBUNDLE=$bundle" "/DAPP_ICON=$icon" "/DOUTPUT=$patch" 'tool\portable-update.nsi'
+    if ($LASTEXITCODE -ne 0) { throw 'Portable update build failed.' }
     $zip = Join-Path $PWD "build\Bytween-$version-Windows-$arch-Portable.zip"
     [System.Reflection.Assembly]::LoadWithPartialName('System.IO.Compression.FileSystem') | Out-Null
     if (Test-Path $zip) { Remove-Item -LiteralPath $zip }
